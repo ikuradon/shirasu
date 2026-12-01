@@ -1,11 +1,12 @@
-"""Source notice and controlled hashtags shared by posts and offline checks.
+"""Controlled hashtags shared by posts and offline checks.
 
 Only the footer created here becomes Nostr hashtag metadata. Hashtags quoted
 inside a bulletin, attachment URL or raw NMEA record are not indexed.
 """
 
 
-ATTRIBUTION = '出典・利用条件：https://github.com/ikuradon/shirasu/blob/main/licenses/README.md'
+# Posts before 2026-12 ended with this notice; it is only read back now.
+LEGACY_ATTRIBUTION = '出典・利用条件：https://github.com/ikuradon/shirasu/blob/main/licenses/README.md'
 _DCR_TAGS = {
     'Typhoon': '台風',
     'Hypocenter': '地震', 'SeismicIntensity': '地震', 'EarthquakeEarlyWarning': '地震',
@@ -59,17 +60,7 @@ def post_message(text, sentences, *, hashtags=()):
     """Append metadata while retaining the bulletin and original record order."""
     tags = _hashtags(hashtags)
     if tags:
-        # A supplied source notice is already ours; keep one notice and insert
-        # tags before it. Do not strip or normalize received body whitespace.
-        if text == ATTRIBUTION:
-            text = ''
-        elif text.endswith('\n\n' + ATTRIBUTION):
-            text = text[:-len('\n\n' + ATTRIBUTION)]
-        elif text.endswith('\n' + ATTRIBUTION):
-            text = text[:-len('\n' + ATTRIBUTION)]
-        text += '\n\n' + ' '.join('#' + tag for tag in tags) + '\n\n' + ATTRIBUTION
-    elif text != ATTRIBUTION and not text.endswith('\n' + ATTRIBUTION):
-        text += '\n\n' + ATTRIBUTION
+        text += '\n\n' + ' '.join('#' + tag for tag in tags)
     return '\n'.join((text, '---', *(f'NMEA: {sentence}' for sentence in sentences)))
 
 
@@ -78,10 +69,8 @@ def message_hashtags(message):
     body, separator, records = message.rpartition('\n---\n')
     if not separator or not records or not all(line.startswith('NMEA: ') for line in records.split('\n')):
         return ()
-    notice = '\n\n' + ATTRIBUTION
-    if not body.endswith(notice):
-        return ()
-    _, separator, line = body[:-len(notice)].rpartition('\n\n')
+    body = body.removesuffix('\n\n' + LEGACY_ATTRIBUTION)
+    _, separator, line = body.rpartition('\n\n')
     if not separator:
         return ()
     tokens = line.split(' ')

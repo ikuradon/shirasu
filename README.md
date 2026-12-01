@@ -61,3 +61,4 @@ docker compose exec -T shirasu python -m shirasu --history
 shirasuの自作コードは[MITライセンス](LICENSE)です。依存ライブラリ、地図・フォント、
 受信サンプル・公式資料の転載には、それぞれの権利と利用条件が適用されます。
 出典、同梱ライセンス、確認が残る事項は[`licenses/`](licenses/README.md)にまとめています。
+投稿の本文には出典リンクを付けず、出典・利用条件はボットのプロフィールとこのREADMEで示します。

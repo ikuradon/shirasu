@@ -1,6 +1,6 @@
 """Shared expectations for signed post metadata and formatter suffixes."""
 
-from shirasu.reports.publication import ATTRIBUTION, message_hashtags, report_hashtags
+from shirasu.reports.publication import message_hashtags, report_hashtags
 
 
 def hashtag_tags(event):
@@ -12,4 +12,4 @@ def image_tags(event):
 
 
 def post_footer(report):
-    return ' '.join('#' + value for value in report_hashtags(report)) + '\n\n' + ATTRIBUTION
+    return ' '.join('#' + value for value in report_hashtags(report))

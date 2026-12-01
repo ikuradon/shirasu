@@ -12,7 +12,6 @@ import unittest
 from unittest.mock import patch
 
 from shirasu.images.protocol import make_path
-from shirasu.reports.publication import ATTRIBUTION
 from tools.release import check_release_images as check
 
 
@@ -110,7 +109,7 @@ class ReleaseImageTests(unittest.TestCase):
 
     def test_footer_hashtags_match_signed_tags_exactly_for_image_and_text_only_exports(self):
         from shirasu.images import protocol as image_protocol
-        text = TEXT.replace('\n---\n', '\n\n#QZSS #気象情報\n\n' + ATTRIBUTION + '\n---\n')
+        text = TEXT.replace('\n---\n', '\n\n#QZSS #気象情報\n---\n')
         for image in (True, False):
             row = post()
             t_tags = [['t', 'qzss'], ['t', '気象情報']]

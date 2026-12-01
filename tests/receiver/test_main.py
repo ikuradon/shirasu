@@ -16,7 +16,6 @@ from nostr_sdk import Event, Keys, RelayUrl
 from shirasu import service as main
 from tests.posting_helpers import hashtag_tags, image_tags, post_footer
 from shirasu.health import healthy
-from shirasu.reports.format import ATTRIBUTION
 from shirasu.images.protocol import ProtocolError, parse_path
 from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
@@ -713,8 +712,7 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_hashtags_are_signed_for_plain_and_image_posts_without_tagging_raw_records(self):
         url = 'https://images.example.test/v1/k1/payload.signature.png'
-        text = ('台風の通報本文。\n\n#QZSS #台風 #訓練\n\n' + ATTRIBUTION
-                + '\n---\nNMEA: #受信原文')
+        text = '台風の通報本文。\n\n#QZSS #台風 #訓練\n---\nNMEA: #受信原文'
         expected = [['t', 'qzss'], ['t', '台風'], ['t', '訓練']]
         for image_url in (None, url):
             with self.subTest(image=image_url is not None):

@@ -20,7 +20,6 @@ from tests.posting_helpers import hashtag_tags, post_footer
 from shirasu.images.publication import ImagePublisher
 from shirasu.images.alt import image_alt_text
 from shirasu.outbox import Outbox
-from shirasu.reports.format import ATTRIBUTION
 from tools.preview.gallery_catalog import load_cases
 from tools.preview.gallery_posts import plan_posts
 from tests.qzqsm_samples import decode_reports, expected_nankai_text
@@ -86,8 +85,6 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(post=index, kind=post.kind):
                     self.assertTrue(event.verify())
                     content = event.content()
-                    self.assertEqual(content.count(ATTRIBUTION), 1)
-                    self.assertEqual(post.text.count(ATTRIBUTION), 1)
                     self.assertEqual([tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 't'],
                                      hashtag_tags(event))
                     urls = [url for url in image_inputs if content.startswith(url + '\n\n')]
