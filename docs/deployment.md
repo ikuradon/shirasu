@@ -14,7 +14,7 @@
 正式イメージは、受信機`shirasu-receiver`が`linux/arm64`、画像`shirasu-images`が`linux/amd64`です。
 `release.json`の`platform`は受信機の値です。`latest`は復元確認を通った最新の正式版を指し、mainのHEADではありません。
 本番の取得にはReleaseの`release.json`に記録されたdigestを使います。
-GitHub Releaseにはmanifest・検証結果・復元結果を保存します。期限付きActions artifactは正式保管の代用にしません。
+GitHub Releaseにはmanifest・検証結果（ARM64は`public-verification.tar.gz`、画像のAMD64は`public-verification-amd64.tar.gz`）・復元結果を保存します。期限付きActions artifactは正式保管の代用にしません。
 
 ### 初回設定
 
@@ -138,8 +138,19 @@ services:
   `/healthz`とエラー応答は`no-store`です。
 - URLには通報の内容が入ります。アプリはアクセスログを出しません。プロキシのログにも注意します。
 
-公開ドメインで`/healthz`と既存の画像URLを確認してから、受信側の`.env`の
-`SHIRASU_IMAGE_BASE_URL`を新しいドメインに変え、受信サービスを再作成します。
+切り替える前に、公開ドメイン（リバースプロキシ経由）で次を確認します。
+
+1. `/healthz`が200を返す。
+2. 保存済みの投稿から、現在の版（v5のWebP）と旧版（v1〜v4のPNG）の画像URLをそれぞれ取得でき、
+   `Content-Type`と`Cache-Control: public, max-age=31536000, immutable`が付く。
+3. CDNを置く場合、同じURLの2回目の取得がキャッシュのHITになる（例：Cloudflareは`cf-cache-status: HIT`）。
+
+```sh
+curl -sS -o /dev/null -D - https://<新しいドメイン>/healthz
+curl -sS -o /dev/null -D - https://<新しいドメイン>/<保存済みの画像URLのパス>
+```
+
+確認できたら、受信側の`.env`の`SHIRASU_IMAGE_BASE_URL`を新しいドメインに変え、受信サービスを再作成します。
 
 旧Vercelドメインは関数を持たないリダイレクト専用のデプロイにし、同じパスで新しいドメインへ転送します。
 

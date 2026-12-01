@@ -17,7 +17,7 @@ from tools.release import publish_ci_release as publication
 from tools.release.prepare_release_candidate import MAX_MANIFEST_BYTES, verify_bundle
 from tools.release.prepare_release_compose import prepare as prepare_compose
 from tools.release.restore_release_candidate import read_json, restore, validate_receipt
-from tools.release.release_identity import receipt_tag
+from tools.release.release_identity import PLATFORMS, receipt_tag
 
 
 def require(condition, message):
@@ -57,8 +57,9 @@ def current_release(repository, tag, source):
 def verify_anonymous_pull(images):
     """Prove the fixed public images can be pulled with an empty client config."""
     with tempfile.TemporaryDirectory(prefix='shirasu-anonymous-ghcr-') as directory:
-        for image in images.values():
-            publication.run(['docker', '--config', directory, 'pull', image['reference']])
+        for role, image in images.items():
+            publication.run(['docker', '--config', directory, 'pull', '--platform', PLATFORMS[role],
+                             image['reference']])
             actual = publication.run(['docker', 'image', 'inspect', '--format', '{{.Id}}',
                                       image['reference']]).strip()
             require(actual == image['image_id'], 'Anonymous pull returned a different image ID')

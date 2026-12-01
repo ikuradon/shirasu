@@ -281,7 +281,7 @@ class AnonymousPullTests(unittest.TestCase):
                 directory = Path(command[2])
                 self.assertTrue(directory.is_dir())
                 self.assertEqual(list(directory.iterdir()), [])
-                self.assertEqual(command[3:], ['pull', image['reference']])
+                self.assertEqual(command[3:], ['pull', '--platform', 'linux/amd64', image['reference']])
                 paths.append(directory)
                 return ''
             self.assertEqual(command, ['docker', 'image', 'inspect', '--format', '{{.Id}}',

@@ -18,6 +18,8 @@ jobs:
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      image_artifact: ${{ steps.save.outputs.image_artifact }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,6 +28,57 @@ jobs:
           fetch-depth: 0
       - name: Check image service and candidate
         uses: ./.github/actions/check-images
+      - name: Save the amd64 image service image
+        id: save
+        run: |
+          echo "image_artifact=renderer-amd64-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          mkdir dist/renderer-amd64
+          docker save shirasu-images:rehearsal | gzip > dist/renderer-amd64/image.tar.gz
+          docker image inspect --format '{{.Id}}' shirasu-images:rehearsal > dist/renderer-amd64/image-id
+          cp dist/release-check/candidate/candidate-manifest.json dist/renderer-amd64/
+      - name: Hand the image to the arm64 extraction check
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.save.outputs.image_artifact }}
+          path: dist/renderer-amd64/
+          retention-days: 1
+          if-no-files-found: error
+  amd64-image-on-arm64:
+    # The arm64 release runner publishes and restores the amd64 image service
+    # image without running it. Check that with a real registry digest.
+    needs: image-service
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the amd64 image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.image-service.outputs.image_artifact }}
+          path: dist/renderer-amd64
+      - name: Pull the amd64 digest from a local registry and compare its files
+        run: |
+          image_id=$(cat dist/renderer-amd64/image-id)
+          docker load --input dist/renderer-amd64/image.tar.gz
+          docker run -d --name registry -p 127.0.0.1:5000:5000 \
+            registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+          docker tag "$image_id" localhost:5000/shirasu-images:check
+          digest=$(docker push localhost:5000/shirasu-images:check | grep -o 'digest: sha256:[0-9a-f]\{64\}' | cut -d' ' -f2)
+          docker rmi shirasu-images:rehearsal localhost:5000/shirasu-images:check
+          reference="localhost:5000/shirasu-images@$digest"
+          docker pull --platform linux/amd64 "$reference"
+          test "$(docker image inspect --format '{{.Id}}' "$reference")" = "$image_id"
+          python3 -B -c '
+          import json, sys
+          from tools.release.publish_ci_release import verify_image_files
+          manifest = json.load(open("dist/renderer-amd64/candidate-manifest.json"))
+          verify_image_files(sys.argv[1], "linux/amd64", {name.split("/", 1)[1]: value
+                             for name, value in manifest["files"].items() if name.startswith("images/")})
+          print("amd64 image files match the candidate")
+          ' "$image_id"
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
