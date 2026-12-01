@@ -4,15 +4,16 @@ GPSD_PORT=2947
 SECRET_KEY = "nsec1zzzzzzzzzzzzzzzzzzzzzzzzzzz"
 RELAY_URLS = "wss://yabu.me/"
 
-# Retry an undelivered report until this age or 60 failed attempts, whichever
-# comes first (0 disables only the age limit). 60 attempts take about 54 minutes
-# when each fails at once and about 84 minutes when each times out after 30 s,
-# so with the default hour a fast-failing outage hits the attempt limit first.
+# Retry an undelivered report until this age or 66 failed attempts, whichever
+# comes first. The 66th attempt comes about 60 minutes after the first when each
+# fails at once and about 93 minutes when each times out after 30 s, so with the
+# default hour the age ends retries. With 0 (no age limit) or more than an hour,
+# the 66 attempts still end them.
 # A report every configured relay refuses with invalid:, pow:, blocked: or
 # restricted: is set aside at once, so later reports are not held back.
 RETRY_MAX_AGE_SECONDS = 60 * 60
 # Suppress a report until it has not been received for this long.
-# Keep at least 60 seconds longer than RETRY_MAX_AGE_SECONDS.
+# Keep at least 60 seconds longer than RETRY_MAX_AGE_SECONDS (3600 when omitted).
 DEDUP_SECONDS = 24 * 60 * 60
 MAX_PENDING = 1000
 GPSD_READ_TIMEOUT = 30
