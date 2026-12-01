@@ -21,6 +21,7 @@ from shirasu.images.protocol import ProtocolError, parse_path
 from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.outbox import Outbox, read_status
+from tests.receiver import test_typhoon as typhoon_fixtures
 
 
 # Valid synthetic null/unknown DCX frames and real DCR examples.
@@ -570,6 +571,49 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.typhoons.pending_count(), 0)
         for report in self.typhoons:
             self.assertEqual(await self.service.accept(report), 'duplicate')
+
+    async def test_points_arriving_after_a_failed_summary_are_posted_as_text(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        self.clock.now += 180
+        with patch('shirasu.reports.typhoon.typhoon_summary', side_effect=ValueError('broken summary')):
+            await self.service.publish_one()
+        late = typhoon_fixtures.report(2)
+        self.assertEqual(await self.service.accept(late), 'queued')
+        self.assertEqual(await self.service.accept(late), 'duplicate')
+        for report in self.typhoons:
+            self.assertEqual(await self.service.accept(report), 'duplicate')
+        while await self.service.publish_one():
+            pass
+        event = self.nostr.send.await_args.args[0]
+        self.assertEqual(event.content(), main.report_message(late))
+        self.assertEqual(image_tags(event), [])
+        self.assertEqual(self.nostr.send.await_count, 3)
+
+    async def test_image_failure_keeps_the_summary_as_text(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        self.clock.now += 180
+        with patch.object(main, 'with_image', side_effect=RuntimeError('image bug')):
+            self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        event = self.nostr.send.await_args.args[0]
+        self.assertIn('受信した2時点', event.content())
+        self.assertEqual(image_tags(event), [])
+        self.assertEqual(self.service.typhoons.pending_count(), 0)
+
+    async def test_signing_failure_keeps_the_collection_for_a_later_attempt(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        self.clock.now += 180
+        build_event = self.nostr.build_event.side_effect
+        self.nostr.build_event.side_effect = RuntimeError('signer unavailable')
+        self.assertFalse(await self.service.publish_one())
+        self.assertEqual(self.service.typhoons.pending_count(), 2)
+        self.assertNotIn('discarded_reports', self.service.state)
+        self.nostr.build_event.side_effect = build_event
+        self.assertTrue(await self.service.publish_one())
+        self.assertIn('受信した2時点', self.nostr.send.await_args.args[0].content())
 
     async def test_undecodable_saved_point_does_not_stop_publication(self):
         for report in self.typhoons:

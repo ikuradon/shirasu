@@ -24,8 +24,24 @@ from shirasu.reports.format import JST, _header
 from shirasu.reports.publication import post_message
 
 
-SCHEMA_VERSION = '1'
-GROUP_STATES = ('active', 'done', 'superseded', 'cancelled', 'expired')
+# Version 2 adds the failed group state; version 1 tables are rebuilt on open.
+SCHEMA_VERSION = '2'
+GROUP_STATES = ('active', 'done', 'superseded', 'cancelled', 'expired', 'failed')
+GROUPS_TABLE = '''
+    CREATE TABLE IF NOT EXISTS {} (
+        identity TEXT NOT NULL, group_key TEXT NOT NULL,
+        issued_at REAL NOT NULL, classification INTEGER NOT NULL,
+        information_type INTEGER NOT NULL, serial INTEGER NOT NULL,
+        total INTEGER NOT NULL, first_at REAL NOT NULL,
+        deadline REAL, last_seen REAL NOT NULL,
+        generation INTEGER NOT NULL DEFAULT 0,
+        notified INTEGER NOT NULL DEFAULT 0,
+        batches INTEGER NOT NULL DEFAULT 0,
+        legacy INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL CHECK(state IN ('active','done','superseded','cancelled','expired','failed')),
+        PRIMARY KEY(identity, group_key)
+    )
+'''
 REPORT_STATES = ('pending', 'done', 'superseded', 'expired')
 
 
@@ -87,25 +103,20 @@ class NankaiCollector:
         if outbox.max_age_seconds and self.wait_seconds >= outbox.max_age_seconds:
             raise ValueError('Nankai collection wait must be shorter than the delivery retry age')
         with self.connection:
+            self.connection.execute('BEGIN')
             version = self.connection.execute(
                 "SELECT value FROM metadata WHERE name = 'nankai_schema_version'").fetchone()
-            if version is not None and version['value'] != SCHEMA_VERSION:
+            if version is not None and version['value'] not in ('1', SCHEMA_VERSION):
                 raise RuntimeError('Unsupported Nankai collection schema version')
-            self.connection.execute('''
-                CREATE TABLE IF NOT EXISTS nankai_groups (
-                    identity TEXT NOT NULL, group_key TEXT NOT NULL,
-                    issued_at REAL NOT NULL, classification INTEGER NOT NULL,
-                    information_type INTEGER NOT NULL, serial INTEGER NOT NULL,
-                    total INTEGER NOT NULL, first_at REAL NOT NULL,
-                    deadline REAL, last_seen REAL NOT NULL,
-                    generation INTEGER NOT NULL DEFAULT 0,
-                    notified INTEGER NOT NULL DEFAULT 0,
-                    batches INTEGER NOT NULL DEFAULT 0,
-                    legacy INTEGER NOT NULL DEFAULT 0,
-                    state TEXT NOT NULL CHECK(state IN ('active','done','superseded','cancelled','expired')),
-                    PRIMARY KEY(identity, group_key)
-                )
-            ''')
+            if version is not None and version['value'] == '1':
+                # SQLite cannot change a CHECK constraint in place.
+                self.connection.execute(GROUPS_TABLE.format('nankai_groups_v2'))
+                self.connection.execute('INSERT INTO nankai_groups_v2 SELECT * FROM nankai_groups ORDER BY rowid')
+                self.connection.execute('DROP TABLE nankai_groups')
+                self.connection.execute('ALTER TABLE nankai_groups_v2 RENAME TO nankai_groups')
+                self.connection.execute("UPDATE metadata SET value=? WHERE name='nankai_schema_version'",
+                                        (SCHEMA_VERSION,))
+            self.connection.execute(GROUPS_TABLE.format('nankai_groups'))
             self.connection.execute('''
                 CREATE TABLE IF NOT EXISTS nankai_reports (
                     identity TEXT NOT NULL, report_key TEXT NOT NULL,
@@ -191,6 +202,8 @@ class NankaiCollector:
             # buffered before the previously posted one arrived.
             if self.connection.execute('UPDATE events SET last_seen=MAX(last_seen,?) WHERE identity=? AND key=?',
                                        (now, self.identity, key)).rowcount:
+                if known is not None and known['state'] == 'failed':
+                    return 'duplicate'  # A page already posted singly after a failed summary.
                 self._supersede(classification, issued, information)
                 self._store_group(group, issued, classification, information, serial, total, now)
                 self.connection.execute("UPDATE nankai_groups SET legacy=1,state='done',deadline=NULL WHERE identity=? AND group_key=?",
@@ -218,6 +231,10 @@ class NankaiCollector:
                 self.connection.execute('UPDATE nankai_groups SET last_seen=MAX(last_seen,?) WHERE identity=? AND group_key=?',
                                         (now, self.identity, group))
                 return 'duplicate'
+            if known is not None and known['state'] == 'failed':
+                self.connection.execute('UPDATE nankai_groups SET last_seen=MAX(last_seen,?) WHERE identity=? AND group_key=?',
+                                        (now, self.identity, group))
+                return 'immediate'  # This text could not be summarized: post new pages singly.
             generation = known['generation'] if known is not None else 0
             conflict = self.connection.execute('''SELECT 1 FROM nankai_reports WHERE identity=? AND group_key=?
                 AND generation=? AND page=? AND state IN ('pending','done')''',
@@ -279,10 +296,14 @@ class NankaiCollector:
                 mode = ('cancelled' if group['information_type'] == 2 else
                         'complete' if len(rows) == group['total'] else 'missing')
                 keys = tuple(row['report_key'] for row in rows)
+                try:
+                    body = b''.join(row['text'] for row in rows)
+                except TypeError:
+                    body = None  # A damaged saved page fails the summary; fail() then removes it.
                 key = hashlib.sha256(('nankai:' + group['group_key'] + ':' + mode + ':' + ':'.join(keys)).encode()).hexdigest()
                 return NankaiBatch(key, group['group_key'], group['generation'], keys,
                                    tuple((row['nmea'], row['received_ms']) for row in rows),
-                                   tuple(row['page'] for row in rows), b''.join(row['text'] for row in rows),
+                                   tuple(row['page'] for row in rows), body,
                                    group['issued_at'], group['classification'], group['information_type'],
                                    group['serial'], group['total'], mode, bool(group['batches']), group['first_at'])
         return None
@@ -322,40 +343,71 @@ class NankaiCollector:
             return 'duplicate' if existing else 'queued'
 
     def fail(self, batch, sign, now):
-        """Give up a text that cannot be summarized; post its pages one by one.
+        """Give up a text that cannot be summarized; post its new pages one by one.
 
-        sign(nmea, received_ms) returns (event_json, event_id), or None to drop
-        a page. Like an issuance already posted page by page, it is not
-        collected again.
+        sign(row) returns (event_json, event_id), or None to drop a page. Pages
+        a missing-page notice already listed stay saved for deduplication but
+        are not posted again; later pages are posted singly (accept returns
+        'immediate'). A damaged saved page is removed so backups still verify.
+        Returns how many unpublished pages were removed.
         """
         now = _finite(now)
+        removed = 0
         with self.connection:
-            rows = self.connection.execute('''SELECT report_key,nmea,received_ms FROM nankai_reports
+            group = self.connection.execute('SELECT * FROM nankai_groups WHERE identity=? AND group_key=?',
+                                            (self.identity, batch.group_key)).fetchone()
+            rows = self.connection.execute('''SELECT * FROM nankai_reports
                 WHERE identity=? AND group_key=? AND generation=? AND state IN ('pending','done') ORDER BY page''',
                 (self.identity, batch.group_key, batch.generation)).fetchall()
             for row in rows:
-                signed = sign(row['nmea'], row['received_ms'])
-                if signed is not None:
-                    self.connection.execute('''INSERT OR IGNORE INTO events
-                        (identity,key,event_json,event_id,state,created_at,last_seen,next_attempt_at)
-                        VALUES (?,?,?,?,'pending',?,?,?)''', (self.identity, row['report_key'], *signed, now, now, now))
+                try:
+                    _check_stored(row, group)
+                except ValueError:
+                    self.connection.execute('DELETE FROM nankai_reports WHERE identity=? AND report_key=?',
+                                            (self.identity, row['report_key']))
+                    removed += row['state'] == 'pending'
+                    continue
+                if row['state'] == 'pending':
+                    signed = sign(row)
+                    if signed is not None:
+                        self.outbox._save(row['report_key'], *signed, now)
             self.connection.execute("UPDATE nankai_reports SET state='done' WHERE identity=? AND group_key=? AND state='pending'",
                                     (self.identity, batch.group_key))
-            self.connection.execute("UPDATE nankai_groups SET legacy=1,state='done',deadline=NULL WHERE identity=? AND group_key=?",
+            self.connection.execute("UPDATE nankai_groups SET state='failed',deadline=NULL WHERE identity=? AND group_key=?",
                                     (self.identity, batch.group_key))
+        return removed
 
 
-def nankai_summary(batch):
-    """Publish only a complete text, keeping every original page for inspection."""
+def _heading(batch, marker=''):
     metadata = SimpleNamespace(report_classification_no=batch.classification,
                                report_classification=report_classification[batch.classification],
                                information_type_no=batch.information,
                                information_type=information_type[batch.information])
-    marker = '【本文未受信】' if batch.mode == 'missing' else '【追加更新】' if batch.update else ''
     at = datetime.fromtimestamp(batch.issued_at, timezone.utc).astimezone(JST)
-    lines = [marker + _header(metadata, '南海トラフ地震関連情報'),
-             f'情報種別：{information_serial_code[batch.serial]}',
-             f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST', '']
+    return [marker + _header(metadata, '南海トラフ地震関連情報'),
+            f'情報種別：{information_serial_code[batch.serial]}',
+            f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST', '']
+
+
+def _hashtags(batch):
+    return ('QZSS', '南海トラフ') + (('訓練',) if batch.classification == 7 else ())
+
+
+def nankai_page_message(batch, page, text, nmea):
+    """One saved page of a text that could not be summarized, with its issuance."""
+    lines = _heading(batch)
+    lines.append(f'本文をまとめられなかったため、{page}/{batch.total}ページ目を個別に投稿します。')
+    # A single page may cut a multibyte character at either end.
+    fragment = text.replace(b'\0', b'').decode('utf-8', 'ignore')
+    if fragment.strip():
+        lines.extend(('', fragment))
+    return post_message('\n'.join(lines), (nmea,), hashtags=_hashtags(batch))
+
+
+def nankai_summary(batch):
+    """Publish only a complete text, keeping every original page for inspection."""
+    marker = '【本文未受信】' if batch.mode == 'missing' else '【追加更新】' if batch.update else ''
+    lines = _heading(batch, marker)
     if batch.mode == 'cancelled':
         lines.append('この情報は取り消されました。')
     elif batch.mode == 'missing':
@@ -371,8 +423,7 @@ def nankai_summary(batch):
             lines.append('全ページを受信しましたが、本文の文字コードを読み取れませんでした。')
     else:
         raise ValueError('A complete Nankai text requires every page')
-    hashtags = ('QZSS', '南海トラフ') + (('訓練',) if batch.classification == 7 else ())
-    return post_message('\n'.join(lines), (nmea for nmea, _ in batch.entries), hashtags=hashtags)
+    return post_message('\n'.join(lines), (nmea for nmea, _ in batch.entries), hashtags=_hashtags(batch))
 
 
 def _stored_frame(sentence, received_ms):
@@ -405,13 +456,24 @@ def _stored_frame(sentence, received_ms):
             bytes(bits(57 + index * 8, 8) for index in range(18)))
 
 
+def _check_stored(row, group):
+    try:
+        derived = _stored_frame(row['nmea'], row['received_ms'])
+    except Exception as error:
+        raise ValueError('Cannot read stored Nankai report') from error
+    expected = (row['group_key'],row['report_key'],group['issued_at'],group['classification'],
+                group['information_type'],group['serial'],row['page'],group['total'],row['text'])
+    if derived != expected:
+        raise ValueError('Stored Nankai report does not match its identity or group')
+
+
 def validate_storage(connection):
     """Validate optional persisted collections when creating or restoring backups."""
     version = connection.execute("SELECT value FROM metadata WHERE name='nankai_schema_version'").fetchone()
     tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('nankai_groups','nankai_reports')")}
     if version is None and not tables:
         return
-    if version is None or version[0] != SCHEMA_VERSION or tables != {'nankai_groups','nankai_reports'}:
+    if version is None or version[0] not in ('1', SCHEMA_VERSION) or tables != {'nankai_groups','nankai_reports'}:
         raise ValueError('Invalid Nankai collection schema')
     columns = {
         'nankai_groups': {'identity','group_key','issued_at','classification','information_type','serial','total','first_at','deadline','last_seen','generation','notified','batches','legacy','state'},
@@ -455,14 +517,7 @@ def validate_storage(connection):
             raise ValueError('Invalid stored Nankai report')
         for name in ('created_at','last_seen'):
             _finite(row[name])
-        try:
-            derived = _stored_frame(row['nmea'], row['received_ms'])
-        except Exception as error:
-            raise ValueError('Cannot read stored Nankai report') from error
-        expected = (row['group_key'],row['report_key'],group['issued_at'],group['classification'],
-                    group['information_type'],group['serial'],row['page'],group['total'],row['text'])
-        if derived != expected:
-            raise ValueError('Stored Nankai report does not match its identity or group')
+        _check_stored(row, group)
         if row['state'] in ('pending','done'):
             slot = (row['identity'],row['group_key'],row['page'])
             if slot in slots or row['generation'] != group['generation']:
