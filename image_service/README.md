@@ -5,7 +5,7 @@
 
 - [仕様・対応する通報](../docs/specification.md)
 - [開発環境・プレビュー・テスト](../docs/development.md)
-- [Vercelへの公開](../docs/deployment.md)
+- [公開・自前ホスト](../docs/deployment.md)
 - [固定地図・フォント・出典](../vendor/README.md)
 
 入口は`app.py`（HTTP）と`__main__.py`（オフライン描画）です。

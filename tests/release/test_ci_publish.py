@@ -232,13 +232,16 @@ class CIPublishTests(unittest.TestCase):
                 api.assert_not_called()
                 run.assert_not_called()
 
-    def test_wrong_cpu_platform_cannot_publish_an_unusable_receiver(self):
+    def test_wrong_cpu_platform_cannot_publish_an_unusable_image(self):
         root = self.fixture()
-        with patch.object(publish, 'run', side_effect=[RENDERER, 'linux/amd64']), \
-                patch.object(publish, 'api') as api:
-            with self.assertRaisesRegex(ValueError, 'receiver platform'):
-                publish.publish(root, 'receiver:test', 'renderer:test')
-            api.assert_not_called()
+        for outputs, message in (([RENDERER, 'linux/amd64'], 'receiver release image must be linux/arm64'),
+                                 ([RENDERER, 'linux/arm64', 'verified', 'linux/arm64'],
+                                  'images release image must be linux/amd64')):
+            with self.subTest(message=message), patch.object(publish, 'run', side_effect=outputs), \
+                    patch.object(publish, 'api') as api:
+                with self.assertRaisesRegex(ValueError, message):
+                    publish.publish(root, 'receiver:test', 'renderer:test')
+                api.assert_not_called()
 
     def simulate(self, root, *, fail_upload=False, tag_push=False, main_status='ahead',
                  existing_image_tag=False, existing_git_tag=False, expected_error=None, release_tag=None):
@@ -272,7 +275,7 @@ class CIPublishTests(unittest.TestCase):
             commands.append(command)
             if command[:3] == ['docker', 'image', 'inspect']:
                 if command[-2] == '{{.Os}}/{{.Architecture}}':
-                    return 'linux/arm64'
+                    return 'linux/arm64' if command[-1] == RECEIVER else 'linux/amd64'
                 return RECEIVER if '-receiver@' in command[-1] else RENDERER
             if command[:2] == ['docker', 'run']:
                 self.assertIn('--read-only', command)
