@@ -19,6 +19,8 @@ MANIFEST = 'legacy-manifest.json'
 # Routing changes require an explicit opt-in and separate runtime comparisons.
 # Every renderer, asset and dependency lock remains byte-identical.
 PROFILE_FILES = {'image_protocol.py', 'image_service/app.py', 'image_versions.py'}
+# The HTTP server entry point does not draw; the release checks start it.
+SERVER_FILES = {'image_service/__main__.py'}
 
 
 def _logic(data, *, profile=None):
@@ -142,7 +144,7 @@ def compare_sources(baseline, candidate_images, *, allow_routing_changes=False):
             profile_changes.append(name)
         elif name.endswith('.py') and name not in PROFILE_FILES and _logic((baseline / name).read_bytes()) == _logic(current.read_bytes()):
             relocated.append(name)
-        elif allow_routing_changes and name in PROFILE_FILES:
+        elif allow_routing_changes and name in PROFILE_FILES | SERVER_FILES:
             routing_changes.append(name)
         else:
             raise ValueError('Frozen renderer, asset or dependency changed: ' + name)
