@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 from types import SimpleNamespace
@@ -295,6 +296,30 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.nostr.send.await_args.args[0].as_json(), original_json)
 
 
+    async def test_unformattable_report_is_published_as_decoder_text(self):
+        with patch.object(main, 'report_message', side_effect=ValueError('broken report')):
+            self.assertEqual(await self.service.accept(self.marine), 'queued')
+        event = Event.from_json(self.outbox.next_due(self.clock())['event_json'])
+        self.assertTrue(event.verify())
+        self.assertTrue(event.content().startswith(str(self.marine)))
+        self.assertTrue(event.content().endswith('NMEA: ' + MARINE_NMEA))
+        self.assertEqual(self.service.state['text_fallbacks'], 1)
+        self.assertEqual(await self.service.accept(self.marine), 'duplicate')
+
+    async def test_report_that_cannot_be_signed_is_discarded_and_reception_continues(self):
+        build_event = self.nostr.build_event.side_effect
+        self.nostr.build_event.side_effect = ValueError('cannot sign')
+        self.assertEqual(await self.service.accept(self.marine), 'failed')
+        self.assertEqual(self.service.state['discarded_reports'], 1)
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['pending'], 0)
+        self.nostr.build_event.side_effect = build_event
+        self.assertEqual(await self.service.accept(self.report), 'queued')
+
+    async def test_storage_failure_still_stops_reception(self):
+        with patch.object(self.outbox, 'enqueue', side_effect=sqlite3.OperationalError('disk I/O error')):
+            with self.assertRaises(sqlite3.OperationalError):
+                await self.service.accept(self.report)
+
 class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -482,6 +507,34 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         for nmea in TYPHOON_NMEA:
             self.assertIn(nmea, event.content())
         self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+        self.assertEqual(self.service.typhoons.pending_count(), 0)
+
+    async def test_typhoon_summary_failure_posts_each_point_as_text_and_closes_the_collection(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        self.clock.now += 180
+        with patch('shirasu.reports.typhoon.typhoon_summary', side_effect=ValueError('broken summary')):
+            self.assertTrue(await self.service.publish_one())
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
+        self.assertCountEqual(contents, [main.report_message(report) for report in self.typhoons])
+        self.assertEqual(self.service.state['text_fallbacks'], 1)
+        self.assertEqual(self.service.typhoons.pending_count(), 0)
+        for report in self.typhoons:
+            self.assertEqual(await self.service.accept(report), 'duplicate')
+
+    async def test_undecodable_saved_point_does_not_stop_publication(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        with self.outbox.connection:
+            self.outbox.connection.execute('UPDATE typhoon_reports SET nmea = ? WHERE report_key = ?',
+                                           ('$QZQSM,55,broken*00', main.report_key(self.typhoons[1])))
+        self.clock.now += 180
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        self.assertEqual(self.nostr.send.await_args.args[0].content(), main.report_message(self.typhoons[0]))
+        self.assertEqual(self.service.state['discarded_reports'], 1)
         self.assertEqual(self.service.typhoons.pending_count(), 0)
 
     async def test_retry_and_restart_reuse_the_signed_url_after_key_rotation(self):
@@ -745,6 +798,30 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         snapshot = read_status(self.path)
         self.assertEqual(snapshot['counts']['pending'] + snapshot['counts']['sent'], 1)
         self.assertFalse(snapshot['status']['running'])
+
+    async def test_unformattable_report_does_not_stop_the_receiver(self):
+        stop = asyncio.Event()
+        report = azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT)
+        loop = self.loop
+        callbacks = []
+
+        class Receiver:
+            def __init__(self, host, port, on_report, on_state, thread_stop, **kwargs):
+                self.report = on_report
+                self.stop = thread_stop
+
+            def run(self):
+                callbacks.append(self.report(report))
+                loop.call_soon_threadsafe(stop.set)
+                self.stop.wait(2)
+
+            def close(self):
+                self.stop.set()
+
+        with patch.object(main, 'GpsdReceiver', Receiver), \
+             patch.object(main, 'report_message', side_effect=ValueError('broken report')):
+            await asyncio.wait_for(main.run(self.settings, stop), timeout=3)
+        self.assertEqual(callbacks, ['queued'])
 
     async def test_worker_failure_terminates_run_and_closes_resources(self):
         receiver = SimpleNamespace(run=Mock(side_effect=RuntimeError('receiver failed')), close=Mock())

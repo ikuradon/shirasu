@@ -203,6 +203,24 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         rows = self.outbox.connection.execute('SELECT event_json FROM events').fetchall()
         self.assertEqual([row['event_json'] for row in rows], [saved])
 
+    async def test_summary_failure_posts_each_page_as_text_and_closes_the_issuance(self):
+        self.reopen(images=False)
+        pages = (nankai_page(b'FIRST', number=1, total=2), nankai_page(b'SECOND', number=2, total=2))
+        for page in pages:
+            self.assertEqual(await self.service.accept(page), 'buffered')
+        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+            self.assertTrue(await self.service.publish_one())
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
+        self.assertEqual(len(contents), 2)
+        for page, content in zip(pages, contents):
+            self.assertTrue(content.endswith('NMEA: ' + page.nmea))
+        self.assertEqual(self.service.state['text_fallbacks'], 1)
+        for page in pages:
+            self.assertEqual(await self.service.accept(page), 'duplicate')
+        self.assertFalse(await self.service.publish_one())
+
     async def test_timeout_notifies_once_without_a_fragment_then_late_completion_posts_full_text(self):
         self.reopen(images=False)
         first = nankai_page(b'PARTIAL_TEXT_ONLY', number=1, total=2)

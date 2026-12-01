@@ -321,6 +321,29 @@ class NankaiCollector:
                  self.identity, batch.group_key))
             return 'duplicate' if existing else 'queued'
 
+    def fail(self, batch, sign, now):
+        """Give up a text that cannot be summarized; post its pages one by one.
+
+        sign(nmea, received_ms) returns (event_json, event_id), or None to drop
+        a page. Like an issuance already posted page by page, it is not
+        collected again.
+        """
+        now = _finite(now)
+        with self.connection:
+            rows = self.connection.execute('''SELECT report_key,nmea,received_ms FROM nankai_reports
+                WHERE identity=? AND group_key=? AND generation=? AND state IN ('pending','done') ORDER BY page''',
+                (self.identity, batch.group_key, batch.generation)).fetchall()
+            for row in rows:
+                signed = sign(row['nmea'], row['received_ms'])
+                if signed is not None:
+                    self.connection.execute('''INSERT OR IGNORE INTO events
+                        (identity,key,event_json,event_id,state,created_at,last_seen,next_attempt_at)
+                        VALUES (?,?,?,?,'pending',?,?,?)''', (self.identity, row['report_key'], *signed, now, now, now))
+            self.connection.execute("UPDATE nankai_reports SET state='done' WHERE identity=? AND group_key=? AND state='pending'",
+                                    (self.identity, batch.group_key))
+            self.connection.execute("UPDATE nankai_groups SET legacy=1,state='done',deadline=NULL WHERE identity=? AND group_key=?",
+                                    (self.identity, batch.group_key))
+
 
 def nankai_summary(batch):
     """Publish only a complete text, keeping every original page for inspection."""

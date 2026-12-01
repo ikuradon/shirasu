@@ -72,10 +72,16 @@ class TyphoonBatch:
     group_key: str
     report_keys: tuple[str, ...]
     entries: tuple[tuple[str, int], ...]
-    reports: tuple
     update: bool
     created_at: float
     deadline: float
+
+    @property
+    def reports(self):
+        # Decoded on use: a saved point the decoder no longer accepts fails
+        # only this summary, which the caller can then post point by point.
+        return tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+                     for nmea, ms in self.entries)
 
 
 class TyphoonCollector:
@@ -318,12 +324,10 @@ class TyphoonCollector:
             if not pending:
                 raise RuntimeError('Typhoon collection deadline has no pending reports')
             entries = tuple((row['nmea'], row['received_ms']) for row in rows)
-            reports = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
-                            for nmea, ms in entries)
             keys = tuple(row['report_key'] for row in pending)
             key = hashlib.sha256(('typhoon-summary:' + group['group_key'] + ':'
                                   + ':'.join(sorted(row['report_key'] for row in rows))).encode()).hexdigest()
-            return TyphoonBatch(key, group['group_key'], keys, entries, reports,
+            return TyphoonBatch(key, group['group_key'], keys, entries,
                                 bool(group['batches']), min(row['created_at'] for row in pending), group['deadline'])
 
     def complete(self, batch, event_json, event_id, now):
@@ -358,6 +362,34 @@ class TyphoonCollector:
                 WHERE identity = ? AND group_key = ?
             ''', (self.identity, batch.group_key))
             return 'duplicate' if existing else 'queued'
+
+    def fail(self, batch, sign, now):
+        """Give up a collection that cannot be summarized; post its new points one by one.
+
+        sign(nmea, received_ms) returns (event_json, event_id), or None to drop
+        a point. The issuance is not collected again, and its saved points are
+        removed so a point the decoder rejects cannot fail backups later.
+        """
+        now = _finite(now)
+        with self.connection:
+            rows = self.connection.execute('''
+                SELECT report_key, nmea, received_ms FROM typhoon_reports
+                WHERE identity = ? AND group_key = ? AND state = 'pending' ORDER BY slot_key, report_key
+            ''', (self.identity, batch.group_key)).fetchall()
+            for row in rows:
+                signed = sign(row['nmea'], row['received_ms'])
+                if signed is not None:
+                    self.connection.execute('''
+                        INSERT OR IGNORE INTO events(identity,key,event_json,event_id,state,created_at,last_seen,next_attempt_at)
+                        VALUES (?,?,?,?,'pending',?,?,?)
+                    ''', (self.identity, row['report_key'], *signed, now, now, now))
+            self.connection.execute('''
+                DELETE FROM typhoon_reports WHERE identity = ? AND group_key = ?
+            ''', (self.identity, batch.group_key))
+            self.connection.execute('''
+                UPDATE typhoon_groups SET state = 'superseded', deadline = NULL, last_seen = MAX(last_seen, ?)
+                WHERE identity = ? AND group_key = ?
+            ''', (now, self.identity, batch.group_key))
 
 
 def typhoon_summary(reports, update=False):

@@ -32,6 +32,8 @@ METRICS = {
     'delivery_failed': ('gauge', 'Whether an unresolved delivery error is recorded.'),
     'dropped_reports_total': ('counter', 'Reports that could not be saved because the outbox was full.'),
     'expired_reports': ('gauge', 'Expired reports still retained in the outbox.'),
+    'fallback_reports_total': ('counter', 'Reports or collections published as plain text after a processing error.'),
+    'discarded_reports_total': ('counter', 'Reports that could not be published even as plain text.'),
     'backup_state_readable': ('gauge', 'Whether the saved backup worker state could be read.'),
     'backup_healthy': ('gauge', 'Whether the saved backup worker state passes its health check.'),
     'backup_process_running': ('gauge', 'Whether the backup worker last recorded itself as running.'),
@@ -88,6 +90,8 @@ class Collector:
                 'delivery_failed': int(bool(state.get('last_delivery_error'))),
                 'dropped_reports_total': number(state.get('dropped_full', 0)),
                 'expired_reports': number(snapshot['counts']['expired']),
+                'fallback_reports_total': number(state.get('text_fallbacks', 0)),
+                'discarded_reports_total': number(state.get('discarded_reports', 0)),
             }
         except Exception as error:
             # Keep the endpoint available so DB failure differs from exporter failure.
