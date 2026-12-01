@@ -238,6 +238,28 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
         self.assertEqual(len(contents), 3)
         self.assertTrue(contents[-1].endswith('NMEA: ' + late.nmea))
+        for expected in ('3/3ページ', 'THIRD', '発表時刻：11月10日 09:10 JST'):
+            self.assertIn(expected, contents[-1])
+        for earlier in ('FIRST', 'SECOND', pages[0].nmea):
+            self.assertNotIn(earlier, contents[-1])
+
+    async def test_late_page_text_does_not_depend_on_the_decoder_assembly(self):
+        self.reopen(images=False)
+        first = nankai_page(b'FIRST', number=1, total=2)
+        await self.service.accept(first)
+        self.clock.now += 180
+        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+            self.assertTrue(await self.service.publish_one())
+        # As after a restart: the decoder no longer holds the first page.
+        dcr.NankaiTroughEarthquake.reports = {}
+        late = nankai_page(b'SECOND', number=2, total=2)
+        self.assertEqual(await self.service.accept(late), 'queued')
+        while await self.service.publish_one():
+            pass
+        content = self.nostr.send.await_args.args[0].content()
+        self.assertIn('2/2ページ', content)
+        self.assertIn('SECOND', content)
+        self.assertNotIn('FIRST', content)
 
     async def test_failed_summary_pages_keep_their_issuance_context(self):
         self.reopen(images=False)
@@ -258,6 +280,32 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
                          'NMEA: ' + second.nmea):
             self.assertIn(expected, content)
         self.assertNotIn(first.nmea, content)
+
+    async def test_missing_page_notice_restores_a_damaged_text_column_from_the_frame(self):
+        self.reopen(images=False)
+        first = nankai_page(b'FIRST', number=1, total=2)
+        await self.service.accept(first)
+        with self.outbox.connection:
+            self.outbox.connection.execute("UPDATE nankai_reports SET text = 'FIRST'")
+        self.clock.now += 180
+        self.assertTrue(await self.service.publish_one())
+        self.assertIn('【本文未受信】', self.nostr.send.await_args.args[0].content())
+        validate_storage(self.outbox.connection)
+
+    async def test_missing_page_notice_with_a_damaged_frame_does_not_keep_it(self):
+        self.reopen(images=False)
+        first = nankai_page(b'FIRST', number=1, total=3)
+        second = nankai_page(b'SECOND', number=2, total=3)
+        for page in (first, second):
+            await self.service.accept(page)
+        with self.outbox.connection:
+            self.outbox.connection.execute("UPDATE nankai_reports SET nmea = '$QZQSM,55,broken*00' WHERE page = 1")
+        self.clock.now += 180
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        self.assertIn('NMEA: ' + second.nmea, self.nostr.send.await_args.args[0].content())
+        self.assertEqual(self.service.state['discarded_reports'], 1)
+        validate_storage(self.outbox.connection)
 
     async def test_corrupt_saved_page_does_not_stop_publication_or_backups(self):
         self.reopen(images=False)

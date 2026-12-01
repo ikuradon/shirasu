@@ -319,16 +319,19 @@ class Service:
         if self.typhoons is not None:
             self.typhoons.maintain(now)
         result = self.nankai.accept(report, now)
-        if result != 'immediate':
+        if result not in ('immediate', 'page'):
             if result == 'full':
                 self._full()
             elif result == 'buffered':
                 self.wake.set()
             return result
+        # A later page of a text whose summary failed is posted on its own,
+        # without the decoder's shared assembly of earlier pages.
+        page = result == 'page'
         # Invalid/uncollected Nankai input must remain text-only. Topic images
         # are selected only from validated complete/cancellation batches.
         include_image = not isinstance(report, dcr.NankaiTroughEarthquake)
-        if self.typhoons is not None:
+        if not page and self.typhoons is not None:
             result = self.typhoons.accept(report, now)
             if result == 'text':
                 include_image = False
@@ -345,7 +348,12 @@ class Service:
             except Exception:
                 pass  # _build_event records the error and preserves the text.
         try:
-            event = self._build_event(report_message(report), entries, include_image=include_image)
+            if page:
+                from shirasu.reports.nankai import late_page_message
+                message = late_page_message(report)
+            else:
+                message = report_message(report)
+            event = self._build_event(message, entries, include_image=include_image)
         except Exception:
             # One malformed report must not stop reception of every other
             # report; only a failure to save stops the receiver.
