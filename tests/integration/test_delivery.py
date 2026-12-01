@@ -94,13 +94,23 @@ class Relay:
         self.received = asyncio.Queue()
         self.accepted = asyncio.Queue()
         self.events = []
+        self.connections = set()
+        self.port = 0
 
     async def start(self):
-        self.server = await serve(self.handle, '127.0.0.1', 0,
+        self.server = await serve(self.handle, '127.0.0.1', self.port,
                                   ping_interval=None, close_timeout=1)
         self.port = self.server.sockets[0].getsockname()[1]
 
+    async def go_offline(self):
+        # Like a network outage: connections drop without a close handshake and
+        # new connections fail until the relay is started again on the same port.
+        for websocket in tuple(self.connections):
+            websocket.transport.abort()
+        await self.close()
+
     async def handle(self, websocket):
+        self.connections.add(websocket)
         await self.accepted.put(websocket)
         try:
             async for raw in websocket:
@@ -120,6 +130,8 @@ class Relay:
                 # "hold" deliberately leaves a received event unacknowledged.
         except ConnectionClosed:
             pass
+        finally:
+            self.connections.discard(websocket)
 
     async def close(self):
         self.server.close()
@@ -259,6 +271,32 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(self.records()[0]['attempts'], 1)
         self.assertTrue(all(event == first for event in self.relay.events[:-1]))
         self.assertEqual(self.relay.events[-1], later)
+
+    async def test_unreachable_relay_is_reconnected_and_delivers_the_waiting_event(self):
+        # satori 2026-12-01: while the relay could not be reached, every send
+        # failed at once with "relay not connected"; the SDK must reconnect by
+        # itself and the same signed event must then be delivered.
+        writer = await self.start_daemon()
+        await self.send_report(writer, DCR_NMEA)
+        await self.next_event()
+        await self.wait_for(lambda: self.records()[0]['state'] == 'sent', 'first ACK commit')
+        await self.wait_for(lambda: 'Relay connected' in self.log_path.read_text(), 'connection log')
+
+        await self.relay.go_offline()
+        await self.send_report(writer, MARINE_NMEA)
+        await self.wait_for(lambda: 'reason=relay not connected' in self.log_path.read_text(),
+                            'send failing while the relay is unreachable')
+        await self.wait_for(lambda: 'Relay connection lost' in self.log_path.read_text(), 'lost connection log')
+        queued = self.records()[1]
+        self.assertEqual(queued['state'], 'pending')
+        self.assertGreaterEqual(queued['attempts'], 1)
+
+        await self.relay.start()
+        delivered = await asyncio.wait_for(self.relay.received.get(), timeout=120)
+        self.assertEqual(delivered, json.loads(queued['event_json']))
+        await self.wait_for(lambda: self.records()[1]['state'] == 'sent', 'ACK after reconnection')
+        await self.wait_for(lambda: self.log_path.read_text().count('Relay connected') == 2,
+                            'restored connection log')
 
     async def test_sigkill_before_ack_restores_same_event_and_suppresses_reception(self):
         self.relay.mode = 'hold'
