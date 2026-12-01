@@ -1,0 +1,420 @@
+# Grafana Unified Alerting rules for monitoring/alerts.yml (source for API import).
+# Keep the PromQL in sync with alerts.yml; alerts.test.yml tests it with promtool.
+# Each query returns only firing series, so the math condition (the same one
+# Grafana's own Prometheus rule import uses) fires on any returned value and an
+# empty result means OK. ExporterDown keeps absent() to fire on missing up.
+# No notification policies here: provisioning them replaces the whole tree.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: shirasu-discord
+    receivers:
+      - uid: shirasu-discord
+        type: discord
+        settings:
+          url: $__env{SHIRASU_DISCORD_WEBHOOK_URL}
+
+groups:
+  - orgId: 1
+    name: shirasu
+    folder: shirasu
+    interval: 1m
+    rules:
+      - uid: shirasu-exporter-down
+        title: ShirasuExporterDown
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                up{job="shirasu"} == 0 or absent(up{job="shirasu"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Shirasu の監視に接続できません
+          description: メトリクスの取得が2分以上失敗しています。監視コンテナと収集設定を確認してください。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-state
+        title: ShirasuStateUnavailable
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                shirasu_state_readable{job="shirasu"} == 0 and up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Shirasu の保存状態を読み取れません
+          description: 状態DBを1分以上読み取れません。ボリューム、権限、ディスク容量を確認してください。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-process
+        title: ShirasuProcessStalled
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                (
+                  shirasu_process_running{job="shirasu"} == 0
+                  or time() - shirasu_heartbeat_timestamp_seconds{job="shirasu"} >= 90
+                  or shirasu_heartbeat_timestamp_seconds{job="shirasu"} - time() > 30
+                )
+                and shirasu_state_readable{job="shirasu"} == 1
+                and up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Shirasu 本体が停止または応答しなくなっています
+          description: 本体の停止または状態更新の異常が2分以上続いています。コンテナの状態とログを確認してください。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-reception
+        title: ShirasuReceptionStalled
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                (
+                  shirasu_gpsd_connected{job="shirasu"} == 0
+                  or time() - shirasu_last_received_timestamp_seconds{job="shirasu"} >= 90
+                  or shirasu_last_received_timestamp_seconds{job="shirasu"} - time() > 30
+                )
+                and shirasu_process_running{job="shirasu"} == 1
+                and time() - shirasu_heartbeat_timestamp_seconds{job="shirasu"} < 90
+                and shirasu_heartbeat_timestamp_seconds{job="shirasu"} - time() <= 30
+                and shirasu_state_readable{job="shirasu"} == 1
+                and up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Shirasu の通報受信が止まっています
+          description: gpsd切断または90秒以上受信できない状態が2分以上続いています。受信機とgpsdを確認してください。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-delivery
+        title: ShirasuDeliveryStalled
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                (
+                  shirasu_relay_connected{job="shirasu"} == 0
+                  or shirasu_delivery_failed{job="shirasu"} == 1
+                  or shirasu_oldest_pending_age_seconds{job="shirasu"} >= 90
+                  or shirasu_pending_reports{job="shirasu"} >= 100
+                )
+                and shirasu_process_running{job="shirasu"} == 1
+                and time() - shirasu_heartbeat_timestamp_seconds{job="shirasu"} < 90
+                and shirasu_heartbeat_timestamp_seconds{job="shirasu"} - time() <= 30
+                and shirasu_state_readable{job="shirasu"} == 1
+                and up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Shirasu の通報配送が滞っています
+          description: リレー切断、配送失敗、90秒以上の送信待ち、または100件以上の滞留が2分以上続いています。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-dropped
+        title: ShirasuReportsDropped
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                increase(shirasu_dropped_reports_total{job="shirasu"}[10m]) > 0 and up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Shirasu が通報を保存できませんでした
+          description: 過去10分に送信待ちの容量不足による保存失敗がありました。配送状態とキュー上限を確認してください。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-backup-state
+        title: ShirasuBackupStateUnavailable
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                (
+                  shirasu_backup_state_readable{job="shirasu"} == 0
+                  or (
+                    up{job="shirasu"} == 1
+                    unless on(job, instance) shirasu_backup_state_readable{job="shirasu"}
+                  )
+                )
+                and on(job, instance) up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Shirasu のバックアップ状態を読み取れません
+          description: バックアップ状態が1分以上読めないか、メトリクスがありません。backupサービス、保存先マウント、監視イメージを確認してください。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-backup-worker
+        title: ShirasuBackupWorkerStalled
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                (
+                  shirasu_backup_process_running{job="shirasu"} == 0
+                  or time() - shirasu_backup_heartbeat_timestamp_seconds{job="shirasu"} >= 90
+                  or shirasu_backup_heartbeat_timestamp_seconds{job="shirasu"} - time() > 30
+                  or shirasu_backup_last_attempt_timestamp_seconds{job="shirasu"} - time() > 30
+                )
+                and shirasu_backup_state_readable{job="shirasu"} == 1
+                and up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Shirasu の自動バックアップ処理が停止または停滞しています
+          description: 処理の停止、90秒以上の状態更新停滞、または時計の異常が2分以上続いています。backupサービスの状態とログを確認してください。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-backup-overdue
+        title: ShirasuBackupOverdue
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                (
+                  shirasu_backup_has_success{job="shirasu"} == 0
+                  or (
+                    shirasu_backup_has_success{job="shirasu"} == 1
+                    and (
+                      time() - shirasu_backup_last_success_timestamp_seconds{job="shirasu"}
+                        >= 2 * shirasu_backup_interval_seconds{job="shirasu"}
+                      or shirasu_backup_last_success_timestamp_seconds{job="shirasu"} - time() > 30
+                      or shirasu_backup_last_file_present{job="shirasu"} == 0
+                    )
+                  )
+                )
+                and shirasu_backup_process_running{job="shirasu"} == 1
+                and time() - shirasu_backup_heartbeat_timestamp_seconds{job="shirasu"} < 90
+                and shirasu_backup_heartbeat_timestamp_seconds{job="shirasu"} - time() <= 30
+                and shirasu_backup_last_attempt_timestamp_seconds{job="shirasu"} - time() <= 30
+                and shirasu_backup_state_readable{job="shirasu"} == 1
+                and up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Shirasu の利用可能なバックアップを確認してください
+          description: 未成功、設定間隔の2倍以上成功なし、成功時刻の異常、または最新ファイルの欠落が2分以上続いています。バックアップの実行結果と保存先を確認してください。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-backup-failed
+        title: ShirasuBackupFailed
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                shirasu_backup_failed{job="shirasu"} == 1
+                and shirasu_backup_process_running{job="shirasu"} == 1
+                and time() - shirasu_backup_heartbeat_timestamp_seconds{job="shirasu"} < 90
+                and shirasu_backup_heartbeat_timestamp_seconds{job="shirasu"} - time() <= 30
+                and shirasu_backup_last_attempt_timestamp_seconds{job="shirasu"} - time() <= 30
+                and shirasu_backup_state_readable{job="shirasu"} == 1
+                and up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Shirasu のバックアップ作成・検証が失敗しています
+          description: バックアップの作成・検証エラーが2分以上解消していません。backupサービスのログ、状態DB、保存先容量・権限を確認してください。
+        notification_settings:
+          receiver: shirasu-discord
+
+      - uid: shirasu-backup-retention
+        title: ShirasuBackupRetentionFailed
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                shirasu_backup_retention_failed{job="shirasu"} == 1
+                and shirasu_backup_process_running{job="shirasu"} == 1
+                and time() - shirasu_backup_heartbeat_timestamp_seconds{job="shirasu"} < 90
+                and shirasu_backup_heartbeat_timestamp_seconds{job="shirasu"} - time() <= 30
+                and shirasu_backup_last_attempt_timestamp_seconds{job="shirasu"} - time() <= 30
+                and shirasu_backup_state_readable{job="shirasu"} == 1
+                and up{job="shirasu"} == 1
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: math
+              expression: is_number($A) || is_nan($A) || is_inf($A)
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Shirasu のバックアップ世代整理が失敗しています
+          description: バックアップ取得後の世代整理エラーが2分以上続いています。成功したバックアップは保存されています。保存先の権限とbackupサービスのログを確認してください。
+        notification_settings:
+          receiver: shirasu-discord
