@@ -182,9 +182,9 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.fail(f'Timed out waiting for {label}:\n{self.log_path.read_text()}')
             await asyncio.sleep(0.05)
 
-    async def next_event(self):
+    async def next_event(self, timeout=30):
         try:
-            event = await asyncio.wait_for(self.relay.received.get(), timeout=30)
+            event = await asyncio.wait_for(self.relay.received.get(), timeout=timeout)
         except TimeoutError:
             self.fail(f'Timed out waiting for a relay event:\n{self.log_path.read_text()}')
         parsed = Event.from_json(json.dumps(event))
@@ -284,19 +284,25 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         await self.relay.go_offline()
         await self.send_report(writer, MARINE_NMEA)
+        # The first send can still wait for an ACK (10 s) and the SDK reports
+        # "relay not connected" only after a failed reconnection attempt
+        # (every 10 s, plus up to 3 s of jitter): leave room for both.
         await self.wait_for(lambda: 'reason=relay not connected' in self.log_path.read_text(),
-                            'send failing while the relay is unreachable')
-        await self.wait_for(lambda: 'Relay connection lost' in self.log_path.read_text(), 'lost connection log')
+                            'send failing while the relay is unreachable', timeout=90)
+        await self.wait_for(lambda: 'Relay connection lost' in self.log_path.read_text(), 'lost connection log',
+                            timeout=60)
         queued = self.records()[1]
         self.assertEqual(queued['state'], 'pending')
         self.assertGreaterEqual(queued['attempts'], 1)
 
         await self.relay.start()
-        delivered = await asyncio.wait_for(self.relay.received.get(), timeout=120)
+        # SDK reconnection (at most 60 s plus 3 s jitter) and the outbox retry
+        # backoff (at most 60 s) both have to pass.
+        delivered = await self.next_event(timeout=150)
         self.assertEqual(delivered, json.loads(queued['event_json']))
-        await self.wait_for(lambda: self.records()[1]['state'] == 'sent', 'ACK after reconnection')
+        await self.wait_for(lambda: self.records()[1]['state'] == 'sent', 'ACK after reconnection', timeout=60)
         await self.wait_for(lambda: self.log_path.read_text().count('Relay connected') == 2,
-                            'restored connection log')
+                            'restored connection log', timeout=60)
 
     async def test_sigkill_before_ack_restores_same_event_and_suppresses_reception(self):
         self.relay.mode = 'hold'
