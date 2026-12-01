@@ -7,6 +7,8 @@ import unicodedata
 
 import azarashi
 
+from shirasu.health import delivery_error_active
+
 
 JST = timezone(timedelta(hours=9), 'JST')
 STATES = {'pending': '送信待ち', 'sent': '送信済み', 'expired': '期限切れ', 'rejected': '拒否', 'corrupt': '破損'}
@@ -71,6 +73,13 @@ def _connection(value):
     return ('接続中' if value else '切断') + '（最終記録）'
 
 
+def _delivery_error(snapshot):
+    error = snapshot['status'].get('last_delivery_error')
+    if not error:
+        return 'なし'
+    return error if delivery_error_active(snapshot) else '解消済み: ' + error
+
+
 def format_status(snapshot, now):
     """Render a saved snapshot; never imply stale connections are current."""
     state = snapshot['status']
@@ -99,7 +108,7 @@ def format_status(snapshot, now):
         ('テキストのみで投稿', f"{state.get('text_fallbacks', 0)}件"),
         ('投稿できず破棄', f"{state.get('discarded_reports', 0)}件"),
         ('受信エラー', state.get('last_receiver_error') or 'なし'),
-        ('配送エラー', state.get('last_delivery_error') or 'なし'),
+        ('配送エラー', _delivery_error(snapshot)),
     ]
     if 'images_enabled' in state:
         rows.extend([

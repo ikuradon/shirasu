@@ -372,6 +372,25 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.service.publish_one())
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['sent'], 1)
 
+    async def test_health_recovers_after_an_outage_expires_every_waiting_report(self):
+        await self.service.accept(self.report)
+        self.nostr.send.side_effect = main.DeliveryError('relay unavailable')
+        self.assertTrue(await self.service.publish_one())
+        self.clock.now += 3600
+        self.assertFalse(await self.service.publish_one())
+
+        def connected():
+            self.stop.set()
+            return True
+        self.nostr.connected.side_effect = connected
+        self.service.state.update(gpsd_connected=True, last_received=self.clock())
+        self.clock.now += 1
+        await self.service.monitor()
+        snapshot = read_status(self.path, now=self.clock())
+        self.assertEqual(snapshot['status']['last_delivery_error'], 'relay unavailable')
+        self.assertEqual(snapshot['counts'], {'pending': 0, 'sent': 0, 'expired': 1})
+        self.assertTrue(healthy(snapshot, self.clock()))
+
     async def test_monitor_keeps_saving_status_when_relay_state_is_unavailable(self):
         self.nostr.connected.side_effect = RuntimeError('relay pool closed')
         self.service.state['relay_connected'] = True
@@ -928,6 +947,30 @@ class OperationalTests(unittest.TestCase):
                 self.assertFalse(healthy(dict(snapshot, status=dict(state, **change)), now))
         self.assertFalse(healthy(dict(snapshot, oldest_pending_age_seconds=90), now))
         self.assertTrue(healthy(dict(snapshot, oldest_pending_age_seconds=89), now))
+
+    def test_health_clears_a_delivery_error_once_the_relay_is_confirmed_after_it(self):
+        # After an outage the expired reports leave the last error behind with
+        # nothing left to send that could clear it.
+        now = 1000
+        state = {
+            'running': True, 'gpsd_connected': True, 'relay_connected': True,
+            'heartbeat': now, 'last_received': now, 'last_delivery_error': 'relay unavailable',
+            'last_delivery_error_at': now - 30, 'relay_confirmed_at': now - 10,
+        }
+        snapshot = {'status': state, 'counts': {'pending': 0, 'expired': 4},
+                    'oldest_pending_age_seconds': None}
+        self.assertTrue(healthy(snapshot, now))
+        for change in ({'relay_confirmed_at': now - 30}, {'relay_confirmed_at': now - 31},
+                       {'relay_connected': False}):
+            with self.subTest(change=change):
+                self.assertFalse(healthy(dict(snapshot, status=dict(state, **change)), now))
+        self.assertFalse(healthy(dict(snapshot, counts={'pending': 1, 'expired': 4}), now))
+        self.assertFalse(healthy({'status': state, 'oldest_pending_age_seconds': None}, now))
+        # An error saved before failure times were recorded is cleared too.
+        del state['last_delivery_error_at']
+        self.assertTrue(healthy(snapshot, now))
+        del state['relay_confirmed_at']
+        self.assertFalse(healthy(snapshot, now))
 
     def test_daemon_lock_prevents_two_writers_and_is_released(self):
         with tempfile.TemporaryDirectory() as directory:

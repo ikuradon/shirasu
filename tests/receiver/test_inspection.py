@@ -144,6 +144,18 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(history['events'][0]['last_error'], error)
         self.assertEqual(len(text.splitlines()), 5)
 
+    def test_delivery_error_resolved_by_reconnection_stays_visible_as_resolved(self):
+        snapshot = self.snapshot(1000)
+        snapshot['counts']['pending'] = 0
+        snapshot['status'].update(last_delivery_error='relay unavailable',
+                                  last_delivery_error_at=900, relay_confirmed_at=950)
+        line, = [line for line in format_status(snapshot, 1000).splitlines() if '配送エラー' in line]
+        self.assertIn('解消済み: relay unavailable', line)
+        snapshot['status']['relay_confirmed_at'] = 900
+        line, = [line for line in format_status(snapshot, 1000).splitlines() if '配送エラー' in line]
+        self.assertNotIn('解消済み', line)
+        self.assertIn('期限切れ', format_status(snapshot, 1000))
+
     def test_empty_history_is_understandable(self):
         text = format_history({'identity': 'test', 'total': 0, 'events': []})
         self.assertIn('配送履歴はありません', text)
