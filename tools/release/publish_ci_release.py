@@ -2,6 +2,7 @@
 """Keep the images tested by a release Actions run in public GHCR packages."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,22 +23,11 @@ if __package__ in (None, ''):
 from tools.release.prepare_ci_artifact import verify_public
 from tools.release.prepare_release_candidate import verify_bundle
 from tools.release.prepare_release_compose import inspect_image
-from tools.release.restore_release_candidate import validate_receipt
-from tools.release.release_identity import DEFAULT_RELEASE_TAG, RELEASE_PLATFORM, RELEASE_TAG_RE, validate_release_tag
+from tools.release.restore_release_candidate import extract_app, validate_receipt
+from tools.release.release_identity import DEFAULT_RELEASE_TAG, PLATFORMS, RELEASE_PLATFORM, RENDERER_PLATFORM, RELEASE_TAG_RE, validate_release_tag
 
 
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
-VERIFY_FILES = '''import hashlib,json,pathlib,sys
-expected=json.load(sys.stdin); actual={}
-for p in pathlib.Path('/app').rglob('*'):
- if p.is_symlink(): raise SystemExit('Linked image source')
- if p.is_dir(): continue
- name=p.relative_to('/app').as_posix()
- if not p.is_file() or name not in expected: raise SystemExit('Unexpected image source')
- actual[name]=hashlib.sha256(p.read_bytes()).hexdigest()
-if actual != expected: raise SystemExit('Image source differs')
-print('verified')
-'''
 
 
 def require(condition, message):
@@ -147,7 +137,8 @@ def push_image(image_id, name, tag):
     matches = re.findall(r'digest:\s*(sha256:[0-9a-f]{64})', pushed)
     require(len(set(matches)) == 1, 'Registry did not return one image digest')
     pinned = name + '@' + matches[0]
-    run(['docker', 'pull', pinned])
+    platform = run(['docker', 'image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', image_id]).strip()
+    run(['docker', 'pull', '--platform', platform, pinned])
     require(run(['docker', 'image', 'inspect', '--format', '{{.Id}}', pinned]).strip() == image_id,
             'Pulled registry image differs from the tested image')
     return {'reference': pinned, 'image_id': image_id}
@@ -209,13 +200,30 @@ def require_new_version(repository, tag, source_commit=None):
         page += 1
 
 
+def verify_image_files(image_id, platform, expected):
+    """Compare an image's /app with the candidate on the host, without running it."""
+    with tempfile.TemporaryDirectory(prefix='shirasu-release-image-') as directory:
+        files = Path(directory) / 'app'
+        extract_app(image_id, platform, files)
+        actual = {}
+        for path in files.rglob('*'):
+            require(not path.is_symlink() and (path.is_dir() or path.is_file()),
+                    'Image application files must be regular files')
+            if path.is_file():
+                actual[path.relative_to(files).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    require(actual == expected, 'Image application files differ from the candidate')
+
+
 def publish(check_root, receiver_image, renderer_image, *, release_tag=None):
     ctx = context(os.environ)
     root = Path(check_root).absolute()
     bundle = root / 'candidate'
     public = root / 'public'
+    # The renderer is built and checked on an amd64 runner; keep its evidence too.
+    renderer_public = root / 'renderer-public'
     manifest = verify_bundle(bundle)
     evidence = verify_public(public)
+    renderer_evidence = verify_public(renderer_public)
     requested_tag = (ctx['tag'] or DEFAULT_RELEASE_TAG) if release_tag is None else release_tag
     tag = validate_release_tag(requested_tag, manifest['candidate_version'])
     require(ctx['tag'] is None or tag == ctx['tag'], 'Requested release tag differs from the tag push')
@@ -223,22 +231,23 @@ def publish(check_root, receiver_image, renderer_image, *, release_tag=None):
             'Only the clean Actions checkout can become a formal release')
     require(evidence['candidate_manifest_sha256'] == manifest['manifest_sha256'],
             'Public evidence refers to a different candidate')
+    require(renderer_evidence['candidate_manifest_sha256'] == manifest['manifest_sha256'],
+            'Renderer evidence refers to a different candidate')
     require((public / 'candidate-manifest.json').read_bytes()
+            == (renderer_public / 'candidate-manifest.json').read_bytes()
             == (bundle / 'candidate-manifest.json').read_bytes(), 'Public candidate manifest differs')
     receiver_id = inspect_image(receiver_image)
     renderer_id = run(['docker', 'image', 'inspect', '--format', '{{.Id}}', renderer_image]).strip()
     require(IMAGE_ID.fullmatch(renderer_id) is not None, 'Expected a full renderer image ID')
     compose = json.loads((root / 'results/compose.json').read_text())
     require(compose['image_id'] == receiver_id, 'Receiver differs from the tested Compose image')
-    for package, image_id in [('receiver', receiver_id), ('images', renderer_id)]:
-        platform = run(['docker', 'image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', image_id]).strip()
-        require(platform == RELEASE_PLATFORM, 'Release image must match the receiver platform: ' + RELEASE_PLATFORM)
-        expected = {name.split('/', 1)[1]: value for name, value in manifest['files'].items()
-                    if name.startswith(package + '/')}
-        result = run(['docker', 'run', '--rm', '--pull', 'never', '--network', 'none', '--read-only',
-                      '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--entrypoint',
-                      'python', '-i', image_id, '-B', '-c', VERIFY_FILES], input=json.dumps(expected))
-        require(result.strip() == 'verified', 'Image application files differ from the candidate')
+    for package, image_id, platform in [('receiver', receiver_id, RELEASE_PLATFORM),
+                                        ('images', renderer_id, RENDERER_PLATFORM)]:
+        actual = run(['docker', 'image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', image_id]).strip()
+        require(actual == platform, f'The {package} release image must be {platform}')
+        verify_image_files(image_id, platform, {name.split('/', 1)[1]: value
+                                                for name, value in manifest['files'].items()
+                                                if name.startswith(package + '/')})
 
     repository = ctx['repository']
     require_new_version(repository, tag, ctx['sha'] if ctx['tag'] else None)
@@ -267,24 +276,28 @@ def publish(check_root, receiver_image, renderer_image, *, release_tag=None):
         tag_image(image, tag)
     for package in packages.values():
         ensure_public(repository, repo['owner']['type'], package, ctx['id'] + '-' + ctx['attempt'])
-    require(verify_bundle(bundle) == manifest and verify_public(public) == evidence,
+    require(verify_bundle(bundle) == manifest and verify_public(public) == evidence
+            and verify_public(renderer_public) == renderer_evidence,
             'Candidate or public evidence changed during upload')
     receipt = {'schema_version': 2, 'version': manifest['candidate_version'], 'release_tag': tag,
-               'platform': RELEASE_PLATFORM,
+               'platform': RELEASE_PLATFORM, 'platforms': dict(PLATFORMS),
                'source_commit': ctx['sha'], 'candidate_manifest_sha256': manifest['manifest_sha256'],
                'run': {key: ctx[key] for key in ('repository', 'id', 'attempt')}, 'images': pinned}
     validate_receipt(receipt, (bundle / 'candidate-manifest.json').read_bytes())
     with tempfile.TemporaryDirectory(prefix='shirasu-release-metadata-') as directory:
         receipt_file = Path(directory) / 'release.json'
         receipt_file.write_text(json.dumps(receipt, sort_keys=True, indent=2) + '\n')
-        archive = Path(directory) / 'public-verification.tar.gz'
-        with tarfile.open(archive, 'w:gz') as output:
-            # verify_public has already checked all files, links and hashes.
-            for path in sorted(public.rglob('*')):
-                if path.is_file():
-                    output.add(path, arcname=path.relative_to(public).as_posix(), recursive=False)
+        archives = []
+        for source, name in ((public, 'public-verification.tar.gz'),
+                             (renderer_public, 'public-verification-amd64.tar.gz')):
+            archives.append(Path(directory) / name)
+            with tarfile.open(archives[-1], 'w:gz') as output:
+                # verify_public has already checked all files, links and hashes.
+                for path in sorted(source.rglob('*')):
+                    if path.is_file():
+                        output.add(path, arcname=path.relative_to(source).as_posix(), recursive=False)
         run(['gh', 'release', 'upload', tag, '--repo', repository, str(receipt_file),
-             str(public / 'candidate-manifest.json'), str(archive)])
+             str(public / 'candidate-manifest.json'), *map(str, archives)])
     api('repos/' + repository + '/releases/' + str(draft['id']), method='PATCH', body={'draft': False})
     return receipt
 

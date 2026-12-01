@@ -145,11 +145,11 @@ class CIPublishTests(unittest.TestCase):
 
     def test_registry_digest_and_config_image_id_are_both_checked(self):
         digest = 'sha256:' + 'f' * 64
-        with patch.object(publish, 'run', side_effect=['', 'tag: digest: ' + digest, '', RECEIVER]):
+        with patch.object(publish, 'run', side_effect=['', 'tag: digest: ' + digest, 'linux/arm64', '', RECEIVER]):
             result = publish.push_image(RECEIVER, 'ghcr.io/example/shirasu-receiver', 'run-123-1')
         self.assertEqual(result, {'reference': 'ghcr.io/example/shirasu-receiver@' + digest,
                                   'image_id': RECEIVER})
-        with patch.object(publish, 'run', side_effect=['', 'tag: digest: ' + digest, '', RENDERER]):
+        with patch.object(publish, 'run', side_effect=['', 'tag: digest: ' + digest, 'linux/arm64', '', RENDERER]):
             with self.assertRaisesRegex(ValueError, 'differs'):
                 publish.push_image(RECEIVER, 'ghcr.io/example/shirasu-receiver', 'run-123-1')
 
@@ -186,20 +186,44 @@ class CIPublishTests(unittest.TestCase):
         root = Path(directory.name)
         manifest = {'schema_version': 1, 'candidate_version': 'v5', 'rollback_version': 'v4',
                     'source': {'commit': SOURCE, 'working_tree': dirty},
-                    'files': {'receiver/shirasu/service.py': 'b' * 64, 'images/render.py': 'c' * 64}}
+                    'files': {'receiver/shirasu/service.py': hashlib.sha256(b'receiver').hexdigest(),
+                              'images/render.py': hashlib.sha256(b'images').hexdigest()}}
         raw = (json.dumps(manifest, sort_keys=True) + '\n').encode()
         digest = hashlib.sha256(raw).hexdigest()
-        for directory in ('candidate', 'public', 'results'):
+        for directory in ('candidate', 'public', 'renderer-public', 'results'):
             (root / directory).mkdir()
-        for directory in ('candidate', 'public'):
+        for directory in ('candidate', 'public', 'renderer-public'):
             (root / directory / 'candidate-manifest.json').write_bytes(raw)
-        (root / 'public/public-manifest.json').write_text('{}')
+        for directory in ('public', 'renderer-public'):
+            (root / directory / 'public-manifest.json').write_text('{}')
         (root / 'results/compose.json').write_text(json.dumps({'image_id': RECEIVER}))
         self.enterContext(patch.dict(publish.os.environ, ENV, clear=True))
         self.enterContext(patch.object(publish, 'verify_bundle', return_value=dict(manifest, manifest_sha256=digest)))
         self.enterContext(patch.object(publish, 'verify_public', return_value={'candidate_manifest_sha256': digest}))
         self.enterContext(patch.object(publish, 'inspect_image', return_value=RECEIVER))
+        self.enterContext(patch.object(publish, 'extract_app', side_effect=self.extract))
         return root
+
+    def extract(self, image_id, platform, destination):
+        # Only copies files out; the renderer image is for another CPU.
+        name, content = (('shirasu/service.py', b'receiver') if image_id == RECEIVER
+                         else ('render.py', b'images'))
+        self.assertEqual(platform, 'linux/arm64' if image_id == RECEIVER else 'linux/amd64')
+        (destination / name).parent.mkdir(parents=True)
+        (destination / name).write_bytes(content)
+
+    def test_image_files_are_compared_on_the_host(self):
+        root = self.fixture()
+
+        def changed(image_id, platform, destination):
+            self.extract(image_id, platform, destination)
+            (destination / 'extra.py').write_bytes(b'')
+        with patch.object(publish, 'extract_app', side_effect=changed), \
+                patch.object(publish, 'run', side_effect=[RENDERER, 'linux/arm64']), \
+                patch.object(publish, 'api') as api:
+            with self.assertRaisesRegex(ValueError, 'differ from the candidate'):
+                publish.publish(root, 'receiver:test', 'renderer:test')
+            api.assert_not_called()
 
     def test_dirty_candidate_is_rejected_before_any_network_call(self):
         root = self.fixture(dirty=True)
@@ -232,13 +256,16 @@ class CIPublishTests(unittest.TestCase):
                 api.assert_not_called()
                 run.assert_not_called()
 
-    def test_wrong_cpu_platform_cannot_publish_an_unusable_receiver(self):
+    def test_wrong_cpu_platform_cannot_publish_an_unusable_image(self):
         root = self.fixture()
-        with patch.object(publish, 'run', side_effect=[RENDERER, 'linux/amd64']), \
-                patch.object(publish, 'api') as api:
-            with self.assertRaisesRegex(ValueError, 'receiver platform'):
-                publish.publish(root, 'receiver:test', 'renderer:test')
-            api.assert_not_called()
+        for outputs, message in (([RENDERER, 'linux/amd64'], 'receiver release image must be linux/arm64'),
+                                 ([RENDERER, 'linux/arm64', 'linux/arm64'],
+                                  'images release image must be linux/amd64')):
+            with self.subTest(message=message), patch.object(publish, 'run', side_effect=outputs), \
+                    patch.object(publish, 'api') as api:
+                with self.assertRaisesRegex(ValueError, message):
+                    publish.publish(root, 'receiver:test', 'renderer:test')
+                api.assert_not_called()
 
     def simulate(self, root, *, fail_upload=False, tag_push=False, main_status='ahead',
                  existing_image_tag=False, existing_git_tag=False, expected_error=None, release_tag=None):
@@ -272,20 +299,17 @@ class CIPublishTests(unittest.TestCase):
             commands.append(command)
             if command[:3] == ['docker', 'image', 'inspect']:
                 if command[-2] == '{{.Os}}/{{.Architecture}}':
-                    return 'linux/arm64'
+                    return 'linux/arm64' if command[-1] == RECEIVER else 'linux/amd64'
                 return RECEIVER if '-receiver@' in command[-1] else RENDERER
-            if command[:2] == ['docker', 'run']:
-                self.assertIn('--read-only', command)
-                self.assertIn('none', command)
-                self.assertIn(command[-4], (RECEIVER, RENDERER))
-                return 'verified\n'
             if command[:2] == ['docker', 'push']:
                 return 'digest: sha256:' + ('d' if '-receiver:' in command[-1] else 'e') * 64
             if command[:3] == ['gh', 'release', 'upload']:
-                receipt = json.loads(Path(command[-3]).read_text())
+                receipt = json.loads(Path(command[-4]).read_text())
                 uploads.append(receipt)
-                with tarfile.open(command[-1]) as archive:
-                    self.assertEqual(set(archive.getnames()), {'candidate-manifest.json', 'public-manifest.json'})
+                for path in command[-2:]:
+                    with tarfile.open(path) as archive:
+                        self.assertEqual(set(archive.getnames()), {'candidate-manifest.json', 'public-manifest.json'})
+                self.assertEqual(Path(command[-1]).name, 'public-verification-amd64.tar.gz')
                 if fail_upload:
                     raise ValueError('fixture upload failure')
             return ''
@@ -303,6 +327,7 @@ class CIPublishTests(unittest.TestCase):
                 self.assertEqual(result['version'], 'v5')
                 self.assertEqual(result['release_tag'], expected_tag)
                 self.assertEqual(result['platform'], 'linux/arm64')
+                self.assertEqual(result['platforms'], {'receiver': 'linux/arm64', 'renderer': 'linux/amd64'})
                 self.assertNotEqual(result['images']['receiver']['reference'].split('@')[1], RECEIVER)
         return calls, commands
 

@@ -18,7 +18,7 @@ if __package__ in (None, ''):
 from tools.release.prepare_release_candidate import (CANDIDATE_VERSION, MANIFEST_NAME,
                                                      SUPPORTED_MANIFEST_SCHEMAS,
                                                      MAX_MANIFEST_BYTES, verify_bundle)
-from tools.release.release_identity import RELEASE_PLATFORM, receipt_tag
+from tools.release.release_identity import RELEASE_PLATFORM, image_platforms, receipt_tag
 
 
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
@@ -60,6 +60,7 @@ def validate_receipt(receipt, manifest_bytes):
     receipt_tag(receipt)
     if receipt['schema_version'] == 2:
         require(receipt.get('platform') == RELEASE_PLATFORM, 'Unsupported release platform')
+    image_platforms(receipt)
     require(receipt.get('version') == CANDIDATE_VERSION, 'Unsupported release version')
     source = receipt.get('source_commit')
     require(isinstance(source, str) and COMMIT.fullmatch(source), 'Invalid release source commit')
@@ -108,6 +109,18 @@ def docker(arguments):
     return result.stdout.strip()
 
 
+def extract_app(image_id, platform, destination):
+    """Copy /app out of an image without starting it, so any CPU can check it."""
+    container = docker(['create', '--platform', platform, '--network', 'none', '--read-only',
+                        '--entrypoint', '/bin/true', image_id])
+    require(re.fullmatch(r'[0-9a-f]{64}', container), 'Docker returned an invalid container ID')
+    try:
+        destination.mkdir()
+        docker(['cp', container + ':/app/.', str(destination)])
+    finally:
+        docker(['rm', '--volumes', container])
+
+
 def restore(release, manifest, output):
     output = Path(output).absolute()
     require(not output.exists() and not output.is_symlink(), 'Restore destination already exists')
@@ -120,20 +133,13 @@ def restore(release, manifest, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix='.restore-release-', dir=output.parent))
     try:
+        platforms = image_platforms(receipt)
         for role, package in (('receiver', 'receiver'), ('renderer', 'images')):
             image = receipt['images'][role]
-            docker(['pull', image['reference']])
+            docker(['pull', '--platform', platforms[role], image['reference']])
             image_id = docker(['image', 'inspect', '--format', '{{.Id}}', image['reference']])
             require(image_id == image['image_id'], 'Pulled image ID differs from the tested image')
-            container = docker(['create', '--network', 'none', '--read-only',
-                                '--entrypoint', '/bin/true', image_id])
-            require(re.fullmatch(r'[0-9a-f]{64}', container), 'Docker returned an invalid container ID')
-            try:
-                destination = stage / package
-                destination.mkdir()
-                docker(['cp', container + ':/app/.', str(destination)])
-            finally:
-                docker(['rm', '--volumes', container])
+            extract_app(image_id, platforms[role], stage / package)
         (stage / MANIFEST_NAME).write_bytes(raw)
         checked = verify_bundle(stage)
         require(checked['manifest_sha256'] == receipt['candidate_manifest_sha256'],
