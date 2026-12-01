@@ -34,6 +34,7 @@ METRICS = {
     'dropped_reports_total': ('counter', 'Reports that could not be saved because the outbox was full.'),
     'expired_reports': ('gauge', 'Expired reports still retained in the outbox.'),
     'rejected_reports': ('gauge', 'Reports permanently refused by every relay, still retained in the outbox.'),
+    'corrupt_reports': ('gauge', 'Saved events quarantined because their signed JSON is damaged.'),
     'fallback_reports_total': ('counter', 'Reports or collections published as plain text after a processing error.'),
     'discarded_reports_total': ('counter', 'Reports that could not be published even as plain text.'),
     'backup_state_readable': ('gauge', 'Whether the saved backup worker state could be read.'),
@@ -94,6 +95,7 @@ class Collector:
                 'dropped_reports_total': number(state.get('dropped_full', 0)),
                 'expired_reports': number(snapshot['counts']['expired']),
                 'rejected_reports': number(snapshot['counts'].get('rejected', 0)),
+                'corrupt_reports': number(snapshot['counts'].get('corrupt', 0)),
                 'fallback_reports_total': number(state.get('text_fallbacks', 0)),
                 'discarded_reports_total': number(state.get('discarded_reports', 0)),
             }

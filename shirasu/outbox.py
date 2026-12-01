@@ -27,7 +27,7 @@ EVENTS_TABLE = '''
         key TEXT NOT NULL,
         event_json TEXT NOT NULL,
         event_id TEXT NOT NULL,
-        state TEXT NOT NULL CHECK (state IN ('pending', 'sent', 'expired', 'rejected')),
+        state TEXT NOT NULL CHECK (state IN ('pending', 'sent', 'expired', 'rejected', 'corrupt')),
         attempts INTEGER NOT NULL DEFAULT 0,
         created_at REAL NOT NULL,
         last_seen REAL NOT NULL,
@@ -124,8 +124,8 @@ def read_history(path, *, state=None, limit=20, identity=None):
     total is the filtered count before limiting. Newest received records appear
     first, with reverse insertion order breaking ties in receipt timestamps.
     """
-    if state not in (None, 'pending', 'sent', 'expired', 'rejected'):
-        raise ValueError('state must be pending, sent, expired, rejected, or None')
+    if state not in (None, 'pending', 'sent', 'expired', 'rejected', 'corrupt'):
+        raise ValueError('state must be pending, sent, expired, rejected, corrupt, or None')
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
         raise ValueError('limit must be an integer between 1 and 1000')
     with _read_connection(path, identity) as (connection, identity):
@@ -379,6 +379,20 @@ class Outbox:
                                   last_seen = MAX(last_seen, ?)
                 WHERE identity = ? AND key = ? AND state = 'pending'
             ''', (str(error)[:1000], now, self.identity, key))
+
+    def mark_corrupt(self, key, now):
+        """Quarantine a saved event whose JSON, ID, signature or author is damaged.
+
+        It can never be sent. Backups skip its signature check, and its key
+        still suppresses the report within the deduplication window.
+        """
+        now = _timestamp(now)
+        with self.connection:
+            self.connection.execute('''
+                UPDATE events SET state = 'corrupt', last_error = 'Invalid signed event in outbox',
+                                  last_seen = MAX(last_seen, ?)
+                WHERE identity = ? AND key = ? AND state = 'pending'
+            ''', (now, self.identity, key))
 
     def set_status(self, name, value, now):
         now = _timestamp(now)

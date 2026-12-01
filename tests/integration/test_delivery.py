@@ -296,7 +296,7 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         archive = self.directory_path / 'backup.sqlite3'
         summary = create_backup(self.path, archive)
-        self.assertEqual(summary['counts'], {'pending': 1, 'sent': 1, 'expired': 0, 'rejected': 0})
+        self.assertEqual(summary['counts'], {'pending': 1, 'sent': 1, 'expired': 0, 'rejected': 0, 'corrupt': 0})
         await self.stop_daemon()
         self.assertEqual(verify_backup(archive), summary)
         original_path = self.path

@@ -20,6 +20,7 @@ from shirasu.reports.format import ATTRIBUTION
 from shirasu.images.protocol import ProtocolError, parse_path
 from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
+from shirasu.backup import create_backup, verify_backup
 from shirasu.outbox import Outbox, read_status
 from tests.receiver import test_typhoon as typhoon_fixtures
 
@@ -335,7 +336,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.service.accept(self.report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
 
-    async def test_unreadable_saved_event_is_set_aside_so_later_reports_go_out(self):
+    async def test_damaged_saved_event_is_quarantined_so_delivery_and_backups_continue(self):
         await self.service.accept(self.report)
         self.clock.now += 0.1
         await self.service.accept(self.marine)
@@ -346,7 +347,22 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.service.publish_one())
         self.assertEqual([call.args[0].content() for call in self.nostr.send.await_args_list],
                          [main.report_message(self.marine)])
-        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['rejected'], 1)
+        counts = self.outbox.snapshot(self.clock())['counts']
+        self.assertEqual((counts['corrupt'], counts.get('rejected', 0)), (1, 0))
+        archive = Path(self.directory.name) / 'backup.sqlite3'
+        self.assertEqual(verify_backup(create_backup(self.path, archive)['path'])['counts']['corrupt'], 1)
+        self.assertEqual(await self.service.accept(self.report), 'duplicate')
+
+    async def test_saved_event_signed_by_another_account_is_quarantined(self):
+        await self.service.accept(self.report)
+        other = Keys.generate()
+        foreign = main.Nostr.build_event(SimpleNamespace(keys=other), main.report_message(self.report))
+        with self.outbox.connection:
+            self.outbox.connection.execute('UPDATE events SET event_json = ?, event_id = ?',
+                                           (foreign.as_json(), foreign.id().to_hex()))
+        self.assertTrue(await self.service.publish_one())
+        self.nostr.send.assert_not_awaited()
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['corrupt'], 1)
 
     async def test_unexpected_send_error_is_retried_instead_of_stopping_the_publisher(self):
         await self.service.accept(self.report)

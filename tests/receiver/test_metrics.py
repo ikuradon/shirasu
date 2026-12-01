@@ -40,9 +40,12 @@ class MetricsTests(unittest.TestCase):
         box.mark_rejected('rejected', 'blocked: banned', self.now - 45)
         box.enqueue('warning', '{}', 'event-id', self.now - 20)
         box.mark_failed('warning', 'timeout', self.now - 19, 1)
+        box.enqueue('corrupt', '{}', 'corrupt-event', self.now - 10)
+        box.mark_corrupt('corrupt', self.now - 5)
         values = self.collector.collect()
         self.assertEqual(values['retrying_head_age_seconds'], 20)
         self.assertEqual(values['rejected_reports'], 1)
+        self.assertEqual(values['corrupt_reports'], 1)
 
     def test_missing_database_is_visible_and_is_not_created(self):
         with self.assertLogs('shirasu.metrics', level='WARNING'):

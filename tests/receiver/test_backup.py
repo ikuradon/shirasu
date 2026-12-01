@@ -50,7 +50,7 @@ class BackupTests(unittest.TestCase):
     def test_version_1_archive_verifies_then_restores_and_migrates(self):
         summary = backup.verify_backup(V1_ARCHIVE)
         self.assertEqual(summary['schema_version'], 1)
-        self.assertEqual(summary['counts'], {'pending': 3, 'sent': 2, 'expired': 0, 'rejected': 0})
+        self.assertEqual(summary['counts'], {'pending': 3, 'sent': 2, 'expired': 0, 'rejected': 0, 'corrupt': 0})
         restored = self.root / 'restored' / 'state.sqlite3'
         restored.parent.mkdir()
         shutil.copyfile(V1_ARCHIVE, restored)
@@ -76,7 +76,7 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(box.next_due(1002)['key'], 'same-2')
         migrated = backup.verify_backup(backup.create_backup(restored, self.destination)['path'])
         self.assertEqual(migrated['schema_version'], 2)
-        self.assertEqual(migrated['counts'], {'pending': 2, 'sent': 2, 'expired': 0, 'rejected': 1})
+        self.assertEqual(migrated['counts'], {'pending': 2, 'sent': 2, 'expired': 0, 'rejected': 1, 'corrupt': 0})
 
     def test_online_backup_preserves_wal_records_and_all_accounts_without_source_changes(self):
         pending = self.enqueue('pending')
@@ -97,13 +97,13 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(list(self.box.connection.iterdump()), before)
 
         self.assertEqual(result['identity'], other_identity)
-        self.assertEqual(result['counts'], {'pending': 1, 'sent': 1, 'expired': 1, 'rejected': 0})
+        self.assertEqual(result['counts'], {'pending': 1, 'sent': 1, 'expired': 1, 'rejected': 0, 'corrupt': 0})
         self.assertEqual(result['events_verified'], 3)
         self.assertEqual(result['schema_version'], 2)
         self.assertGreater(result['backup_created_at'], 1901)
         self.assertEqual(result['status_updated_at'], 1901)
         accounts = {row['identity']: row for row in result['accounts']}
-        self.assertEqual(accounts[self.identity]['counts'], {'pending': 1, 'sent': 1, 'expired': 0, 'rejected': 0})
+        self.assertEqual(accounts[self.identity]['counts'], {'pending': 1, 'sent': 1, 'expired': 0, 'rejected': 0, 'corrupt': 0})
         self.assertEqual(accounts[self.identity]['status_updated_at'], 1003)
         self.assertEqual(accounts[other_identity]['status_updated_at'], 1901)
         self.assertEqual(os.stat(self.destination).st_mode & 0o777, 0o600)
@@ -211,7 +211,7 @@ class BackupTests(unittest.TestCase):
 
     def test_empty_initialized_database_is_a_valid_backup(self):
         result = backup.create_backup(self.source, self.destination)
-        self.assertEqual(result['counts'], {'pending': 0, 'sent': 0, 'expired': 0, 'rejected': 0})
+        self.assertEqual(result['counts'], {'pending': 0, 'sent': 0, 'expired': 0, 'rejected': 0, 'corrupt': 0})
         self.assertEqual(result['events_verified'], 0)
         self.assertIsNone(result['status_updated_at'])
         self.assertEqual(result['accounts'], [{'identity': self.identity,
