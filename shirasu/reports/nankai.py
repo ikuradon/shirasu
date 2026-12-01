@@ -234,7 +234,7 @@ class NankaiCollector:
             if known is not None and known['state'] == 'failed':
                 self.connection.execute('UPDATE nankai_groups SET last_seen=MAX(last_seen,?) WHERE identity=? AND group_key=?',
                                         (now, self.identity, group))
-                return 'immediate'  # This text could not be summarized: post new pages singly.
+                return 'page'  # This text could not be summarized: post new pages singly.
             generation = known['generation'] if known is not None else 0
             conflict = self.connection.execute('''SELECT 1 FROM nankai_reports WHERE identity=? AND group_key=?
                 AND generation=? AND page=? AND state IN ('pending','done')''',
@@ -296,10 +296,19 @@ class NankaiCollector:
                 mode = ('cancelled' if group['information_type'] == 2 else
                         'complete' if len(rows) == group['total'] else 'missing')
                 keys = tuple(row['report_key'] for row in rows)
-                try:
-                    body = b''.join(row['text'] for row in rows)
-                except TypeError:
-                    body = None  # A damaged saved page fails the summary; fail() then removes it.
+                texts = []
+                for row in rows:
+                    try:
+                        text = _stored_text(row, group)
+                    except ValueError:
+                        texts = None  # In every mode the summary then fails, and fail() removes the page.
+                        break
+                    if text != row['text']:
+                        # Only the text column is damaged: restore it from the saved frame.
+                        self.connection.execute('UPDATE nankai_reports SET text=? WHERE identity=? AND report_key=?',
+                                                (text, self.identity, row['report_key']))
+                    texts.append(text)
+                body = None if texts is None else b''.join(texts)
                 key = hashlib.sha256(('nankai:' + group['group_key'] + ':' + mode + ':' + ':'.join(keys)).encode()).hexdigest()
                 return NankaiBatch(key, group['group_key'], group['generation'], keys,
                                    tuple((row['nmea'], row['received_ms']) for row in rows),
@@ -348,7 +357,8 @@ class NankaiCollector:
         sign(row) returns (event_json, event_id), or None to drop a page. Pages
         a missing-page notice already listed stay saved for deduplication but
         are not posted again; later pages are posted singly (accept returns
-        'immediate'). A damaged saved page is removed so backups still verify.
+        'page'). A damaged text column is restored from the saved frame; a page
+        whose frame is damaged is removed so backups still verify.
         Returns how many unpublished pages were removed.
         """
         now = _finite(now)
@@ -361,14 +371,17 @@ class NankaiCollector:
                 (self.identity, batch.group_key, batch.generation)).fetchall()
             for row in rows:
                 try:
-                    _check_stored(row, group)
+                    text = _stored_text(row, group)
                 except ValueError:
                     self.connection.execute('DELETE FROM nankai_reports WHERE identity=? AND report_key=?',
                                             (self.identity, row['report_key']))
                     removed += row['state'] == 'pending'
                     continue
+                if text != row['text']:
+                    self.connection.execute('UPDATE nankai_reports SET text=? WHERE identity=? AND report_key=?',
+                                            (text, self.identity, row['report_key']))
                 if row['state'] == 'pending':
-                    signed = sign(row)
+                    signed = sign(dict(row, text=text))
                     if signed is not None:
                         self.outbox._save(row['report_key'], *signed, now)
             self.connection.execute("UPDATE nankai_reports SET state='done' WHERE identity=? AND group_key=? AND state='pending'",
@@ -404,8 +417,18 @@ def nankai_page_message(batch, page, text, nmea):
     return post_message('\n'.join(lines), (nmea,), hashtags=_hashtags(batch))
 
 
+def late_page_message(report):
+    """A page that arrived after its text's summary failed, without the decoder's assembly."""
+    _, issued, classification, information, serial, page, total, _ = _metadata(report)
+    issuance = SimpleNamespace(issued_at=issued, classification=classification, information=information,
+                               serial=serial, total=total)
+    return nankai_page_message(issuance, page, report.text_information, report.nmea)
+
+
 def nankai_summary(batch):
     """Publish only a complete text, keeping every original page for inspection."""
+    if batch.body is None:
+        raise ValueError('A saved page of this text is damaged')
     marker = '【本文未受信】' if batch.mode == 'missing' else '【追加更新】' if batch.update else ''
     lines = _heading(batch, marker)
     if batch.mode == 'cancelled':
@@ -456,14 +479,21 @@ def _stored_frame(sentence, received_ms):
             bytes(bits(57 + index * 8, 8) for index in range(18)))
 
 
-def _check_stored(row, group):
+def _stored_text(row, group):
+    """Return a saved page's text from its frame, which must match the row and group."""
     try:
         derived = _stored_frame(row['nmea'], row['received_ms'])
     except Exception as error:
         raise ValueError('Cannot read stored Nankai report') from error
     expected = (row['group_key'],row['report_key'],group['issued_at'],group['classification'],
-                group['information_type'],group['serial'],row['page'],group['total'],row['text'])
-    if derived != expected:
+                group['information_type'],group['serial'],row['page'],group['total'])
+    if derived[:-1] != expected:
+        raise ValueError('Stored Nankai report does not match its identity or group')
+    return derived[-1]
+
+
+def _check_stored(row, group):
+    if _stored_text(row, group) != row['text']:
         raise ValueError('Stored Nankai report does not match its identity or group')
 
 
