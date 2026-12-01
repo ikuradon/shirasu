@@ -1,16 +1,18 @@
-"""Offline previews and a localhost-only WSGI development server."""
+"""Offline previews and a small threaded WSGI server."""
 
 import argparse
 import json
 from pathlib import Path
+import sys
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--records', type=Path, help='JSON array of {nmea, received_ms} records')
-    group.add_argument('--serve', action='store_true', help='serve on 127.0.0.1; requires SHIRASU_IMAGE_KEYS')
+    group.add_argument('--serve', action='store_true', help='serve over HTTP; requires SHIRASU_IMAGE_KEYS')
     parser.add_argument('--output', type=Path, help='new PNG output path for an offline preview')
+    parser.add_argument('--host', default='127.0.0.1', help='listen address for --serve (default: 127.0.0.1)')
     parser.add_argument('--port', type=int, default=8080)
     rendering = parser.add_mutually_exclusive_group()
     rendering.add_argument('--version', choices=('v1', 'v2', 'v3', 'v4'), default=None,
@@ -26,16 +28,48 @@ def main():
             parser.error('--preview requires --records; unpublished images are offline only')
         if args.output:
             parser.error('--output requires --records')
-        from wsgiref.simple_server import make_server, WSGIRequestHandler
+        from socketserver import ThreadingMixIn
+        from threading import BoundedSemaphore
+        from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
         from image_service.app import app
 
+        class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
+            # Renderers share one lock (conditional GETs render too), so threads
+            # only let health checks through while a slot is free. Bound them;
+            # further connections wait in the listen queue and are refused beyond it.
+            daemon_threads = True
+            request_queue_size = 16
+            slots = BoundedSemaphore(8)
+
+            def process_request(self, request, client_address):
+                self.slots.acquire()
+                try:
+                    super().process_request(request, client_address)
+                except BaseException:
+                    self.slots.release()
+                    raise
+
+            def process_request_thread(self, request, client_address):
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    self.slots.release()
+
+            def handle_error(self, request, client_address):
+                # Timed-out or dropped clients are expected; keep other errors.
+                if not isinstance(sys.exc_info()[1], OSError):
+                    super().handle_error(request, client_address)
+
         class QuietHandler(WSGIRequestHandler):
+            timeout = 30  # seconds for each socket read or write, not for rendering
+
             def log_message(self, format, *args):
                 # Signed URLs contain report payloads; omit access logging.
                 pass
 
-        with make_server('127.0.0.1', args.port, app, handler_class=QuietHandler) as server:
-            print(f'Image service listening on http://127.0.0.1:{server.server_port}', flush=True)
+        with make_server(args.host, args.port, app, server_class=ThreadingWSGIServer,
+                         handler_class=QuietHandler) as server:
+            print(f'Image service listening on http://{args.host}:{server.server_port}', flush=True)
             server.serve_forever()
     else:
         if not args.output:
