@@ -334,6 +334,19 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.service.accept(self.report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
 
+    async def test_unreadable_saved_event_is_set_aside_so_later_reports_go_out(self):
+        await self.service.accept(self.report)
+        self.clock.now += 0.1
+        await self.service.accept(self.marine)
+        with self.outbox.connection:
+            self.outbox.connection.execute("UPDATE events SET event_json = '{}' WHERE key = ?",
+                                           (main.report_key(self.report),))
+        self.assertTrue(await self.service.publish_one())
+        self.assertTrue(await self.service.publish_one())
+        self.assertEqual([call.args[0].content() for call in self.nostr.send.await_args_list],
+                         [main.report_message(self.marine)])
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['rejected'], 1)
+
     async def test_unexpected_send_error_is_retried_instead_of_stopping_the_publisher(self):
         await self.service.accept(self.report)
         self.nostr.send.side_effect = [RuntimeError('internal SDK error'), None]
