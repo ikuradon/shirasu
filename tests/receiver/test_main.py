@@ -637,6 +637,13 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.service.state['last_signing_error'])
         self.assertIn('受信した2時点', self.nostr.send.await_args.args[0].content())
 
+    def test_signing_failure_stays_reported_until_every_kind_recovers(self):
+        self.service._signing_failed('Nankai', RuntimeError('signer unavailable'), self.clock())
+        self.service._signing_ok('typhoon')
+        self.assertIn('signer unavailable', self.service.state['last_signing_error'])
+        self.service._signing_ok('Nankai')
+        self.assertIsNone(self.service.state['last_signing_error'])
+
     async def test_undecodable_saved_point_does_not_stop_publication(self):
         for report in self.typhoons:
             await self.service.accept(report)

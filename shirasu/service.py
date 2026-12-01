@@ -201,6 +201,7 @@ class Service:
         # Per collection kind: failed signing attempts and when to try again.
         self.signing_failures = {}
         self.signing_retry_at = {}
+        self.signing_errors = {}
         self.state = outbox.snapshot(clock())['status']
         self.state.update(running=True, gpsd_connected=False, relay_connected=False)
         self.state['images_enabled'] = images is not None
@@ -302,7 +303,8 @@ class Service:
         failures = self.signing_failures.get(label, 0) + 1
         self.signing_failures[label] = failures
         self.signing_retry_at[label] = now + min(60, 2 ** min(failures - 1, 6))
-        self.state['last_signing_error'] = f'{type(error).__name__}: {error}'[:1000]
+        self.signing_errors[label] = f'{type(error).__name__}: {error}'[:1000]
+        self.state['last_signing_error'] = self.signing_errors[label]
         if failures & (failures - 1) == 0:
             logger.error('%s summary could not be signed (failure %s); keeping it for a later attempt',
                          label, failures, exc_info=error)
@@ -311,7 +313,9 @@ class Service:
         if self.signing_failures.pop(label, None):
             logger.info('%s summaries can be signed again', label)
         self.signing_retry_at.pop(label, None)
-        self.state['last_signing_error'] = None
+        self.signing_errors.pop(label, None)
+        # Another kind may still be failing.
+        self.state['last_signing_error'] = next(iter(self.signing_errors.values()), None)
 
     def _full(self):
         self.state['dropped_full'] = self.state.get('dropped_full', 0) + 1
@@ -495,6 +499,9 @@ class Service:
             except Exception as error:
                 logger.warning('Relay status unavailable: %s: %s', type(error).__name__, error, exc_info=True)
                 self.state['relay_connected'] = False
+            removed = self.nankai.repair_saved()
+            if removed:
+                logger.error('Removed %s damaged saved Nankai reports; backups could not verify them', removed)
             self.save_status()
             now = self.clock()
             if now - last_log >= 60:
