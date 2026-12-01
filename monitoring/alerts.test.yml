@@ -313,6 +313,43 @@ tests:
   - eval_time: 11m
     alertname: ShirasuReportsDropped
     exp_alerts: []
+- name: Expired reports notify for the recent window and then resolve
+  interval: 1m
+  input_series:
+  - series: up{job="shirasu",instance="receiver:9016"}
+    values: 1x12
+  - series: shirasu_expired_reports_total{job="shirasu",instance="receiver:9016"}
+    values: 0 4x11
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: ShirasuReportsExpired
+    exp_alerts: []
+  - eval_time: 2m
+    alertname: ShirasuReportsExpired
+    exp_alerts:
+    - exp_labels:
+        job: shirasu
+        severity: critical
+        instance: receiver:9016
+      exp_annotations:
+        summary: Shirasu が通報を配送できないまま期限切れにしました
+        description: 過去10分に再送期限または試行上限に達した通報がありました。--status と --history で期限切れの通報を確認し、必要なら手動で周知してください。
+  - eval_time: 11m
+    alertname: ShirasuReportsExpired
+    exp_alerts: []
+- name: Purging expired reports does not hide or repeat the expiry notice
+  interval: 1m
+  input_series:
+  - series: up{job="shirasu",instance="receiver:9016"}
+    values: 1x12
+  - series: shirasu_expired_reports_total{job="shirasu",instance="receiver:9016"}
+    values: 2x12
+  - series: shirasu_expired_reports{job="shirasu",instance="receiver:9016"}
+    values: 2x5 0x6
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: ShirasuReportsExpired
+    exp_alerts: []
 
 - name: Backup unreadable and missing series are detected per target and recover
   interval: 1m

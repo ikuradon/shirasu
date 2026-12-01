@@ -11,7 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 from shirasu.backup_worker import _archive_path, _read_status as read_backup_status
-from shirasu.health import healthy
+from shirasu.health import delivery_error_active, healthy
 from shirasu.outbox import read_status
 
 
@@ -33,6 +33,7 @@ METRICS = {
     'delivery_failed': ('gauge', 'Whether an unresolved delivery error is recorded.'),
     'dropped_reports_total': ('counter', 'Reports that could not be saved because the outbox was full.'),
     'expired_reports': ('gauge', 'Expired reports still retained in the outbox.'),
+    'expired_reports_total': ('counter', 'Reports given up undelivered at the retry deadline or attempt limit.'),
     'rejected_reports': ('gauge', 'Reports permanently refused by every relay, still retained in the outbox.'),
     'corrupt_reports': ('gauge', 'Saved events quarantined because their signed JSON is damaged.'),
     'signing_failed': ('gauge', 'Whether collection summaries currently cannot be signed.'),
@@ -92,9 +93,10 @@ class Collector:
                 'pending_reports': number(snapshot['counts']['pending']),
                 'oldest_pending_age_seconds': number(snapshot['oldest_pending_age_seconds'] or 0),
                 'retrying_head_age_seconds': number(snapshot['retrying_head_age_seconds']),
-                'delivery_failed': int(bool(state.get('last_delivery_error'))),
+                'delivery_failed': int(delivery_error_active(snapshot)),
                 'dropped_reports_total': number(state.get('dropped_full', 0)),
                 'expired_reports': number(snapshot['counts']['expired']),
+                'expired_reports_total': number(snapshot['expired_total']),
                 'rejected_reports': number(snapshot['counts'].get('rejected', 0)),
                 'corrupt_reports': number(snapshot['counts'].get('corrupt', 0)),
                 'signing_failed': int(bool(state.get('last_signing_error'))),
