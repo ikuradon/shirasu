@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 from types import SimpleNamespace
@@ -19,7 +20,9 @@ from shirasu.reports.format import ATTRIBUTION
 from shirasu.images.protocol import ProtocolError, parse_path
 from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
+from shirasu.backup import create_backup, verify_backup
 from shirasu.outbox import Outbox, read_status
+from tests.receiver import test_typhoon as typhoon_fixtures
 
 
 # Valid synthetic null/unknown DCX frames and real DCR examples.
@@ -295,6 +298,92 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.nostr.send.await_args.args[0].as_json(), original_json)
 
 
+    async def test_unformattable_report_is_published_as_decoder_text(self):
+        with patch.object(main, 'report_message', side_effect=ValueError('broken report')):
+            self.assertEqual(await self.service.accept(self.marine), 'queued')
+        event = Event.from_json(self.outbox.next_due(self.clock())['event_json'])
+        self.assertTrue(event.verify())
+        self.assertTrue(event.content().startswith(str(self.marine)))
+        self.assertTrue(event.content().endswith('NMEA: ' + MARINE_NMEA))
+        self.assertEqual(self.service.state['text_fallbacks'], 1)
+        self.assertEqual(await self.service.accept(self.marine), 'duplicate')
+
+    async def test_report_that_cannot_be_signed_is_discarded_and_reception_continues(self):
+        build_event = self.nostr.build_event.side_effect
+        self.nostr.build_event.side_effect = ValueError('cannot sign')
+        self.assertEqual(await self.service.accept(self.marine), 'failed')
+        self.assertEqual(self.service.state['discarded_reports'], 1)
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['pending'], 0)
+        self.nostr.build_event.side_effect = build_event
+        self.assertEqual(await self.service.accept(self.report), 'queued')
+
+    async def test_storage_failure_still_stops_reception(self):
+        with patch.object(self.outbox, 'enqueue', side_effect=sqlite3.OperationalError('disk I/O error')):
+            with self.assertRaises(sqlite3.OperationalError):
+                await self.service.accept(self.report)
+
+    async def test_permanently_rejected_head_is_set_aside_so_later_reports_go_out(self):
+        await self.service.accept(self.report)
+        self.clock.now += 0.1
+        await self.service.accept(self.marine)
+        self.nostr.send.side_effect = [main.RejectedError('blocked: banned'), None]
+        self.assertTrue(await self.service.publish_one())
+        self.assertTrue(await self.service.publish_one())
+        contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
+        self.assertEqual(contents, [main.report_message(self.report), main.report_message(self.marine)])
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
+                         {'pending': 0, 'sent': 1, 'expired': 0, 'rejected': 1})
+        self.assertEqual(await self.service.accept(self.report), 'duplicate')
+        self.assertFalse(await self.service.publish_one())
+
+    async def test_damaged_saved_event_is_quarantined_so_delivery_and_backups_continue(self):
+        await self.service.accept(self.report)
+        self.clock.now += 0.1
+        await self.service.accept(self.marine)
+        with self.outbox.connection:
+            self.outbox.connection.execute("UPDATE events SET event_json = '{}' WHERE key = ?",
+                                           (main.report_key(self.report),))
+        self.assertTrue(await self.service.publish_one())
+        self.assertTrue(await self.service.publish_one())
+        self.assertEqual([call.args[0].content() for call in self.nostr.send.await_args_list],
+                         [main.report_message(self.marine)])
+        counts = self.outbox.snapshot(self.clock())['counts']
+        self.assertEqual((counts['corrupt'], counts.get('rejected', 0)), (1, 0))
+        archive = Path(self.directory.name) / 'backup.sqlite3'
+        self.assertEqual(verify_backup(create_backup(self.path, archive)['path'])['counts']['corrupt'], 1)
+        self.assertEqual(await self.service.accept(self.report), 'duplicate')
+
+    async def test_saved_event_signed_by_another_account_is_quarantined(self):
+        await self.service.accept(self.report)
+        other = Keys.generate()
+        foreign = main.Nostr.build_event(SimpleNamespace(keys=other), main.report_message(self.report))
+        with self.outbox.connection:
+            self.outbox.connection.execute('UPDATE events SET event_json = ?, event_id = ?',
+                                           (foreign.as_json(), foreign.id().to_hex()))
+        self.assertTrue(await self.service.publish_one())
+        self.nostr.send.assert_not_awaited()
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['corrupt'], 1)
+
+    async def test_unexpected_send_error_is_retried_instead_of_stopping_the_publisher(self):
+        await self.service.accept(self.report)
+        self.nostr.send.side_effect = [RuntimeError('internal SDK error'), None]
+        self.assertTrue(await self.service.publish_one())
+        self.assertIn('internal SDK error', self.service.state['last_delivery_error'])
+        self.clock.now += 1
+        self.assertTrue(await self.service.publish_one())
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['sent'], 1)
+
+    async def test_monitor_keeps_saving_status_when_relay_state_is_unavailable(self):
+        self.nostr.connected.side_effect = RuntimeError('relay pool closed')
+        self.service.state['relay_connected'] = True
+        task = asyncio.create_task(self.service.monitor())
+        await asyncio.sleep(0.05)
+        self.assertFalse(task.done())
+        self.stop.set()
+        await task
+        self.assertFalse(read_status(self.path, now=self.clock())['status']['relay_connected'])
+
+
 class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -484,6 +573,84 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
         self.assertEqual(self.service.typhoons.pending_count(), 0)
 
+    async def test_typhoon_summary_failure_posts_each_point_as_text_and_closes_the_collection(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        self.clock.now += 180
+        with patch('shirasu.reports.typhoon.typhoon_summary', side_effect=ValueError('broken summary')):
+            self.assertTrue(await self.service.publish_one())
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
+        self.assertCountEqual(contents, [main.report_message(report) for report in self.typhoons])
+        self.assertEqual(self.service.state['text_fallbacks'], 1)
+        self.assertEqual(self.service.typhoons.pending_count(), 0)
+        for report in self.typhoons:
+            self.assertEqual(await self.service.accept(report), 'duplicate')
+
+    async def test_points_arriving_after_a_failed_summary_are_posted_as_text(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        self.clock.now += 180
+        with patch('shirasu.reports.typhoon.typhoon_summary', side_effect=ValueError('broken summary')):
+            await self.service.publish_one()
+        late = typhoon_fixtures.report(2)
+        self.assertEqual(await self.service.accept(late), 'queued')
+        self.assertEqual(await self.service.accept(late), 'duplicate')
+        for report in self.typhoons:
+            self.assertEqual(await self.service.accept(report), 'duplicate')
+        while await self.service.publish_one():
+            pass
+        event = self.nostr.send.await_args.args[0]
+        self.assertEqual(event.content(), main.report_message(late))
+        self.assertEqual(image_tags(event), [])
+        self.assertEqual(self.nostr.send.await_count, 3)
+
+    async def test_image_failure_keeps_the_summary_as_text(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        self.clock.now += 180
+        with patch.object(main, 'with_image', side_effect=RuntimeError('image bug')):
+            self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        event = self.nostr.send.await_args.args[0]
+        self.assertIn('受信した2時点', event.content())
+        self.assertEqual(image_tags(event), [])
+        self.assertEqual(self.service.typhoons.pending_count(), 0)
+
+    async def test_signing_failure_keeps_the_collection_for_a_later_attempt(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        self.clock.now += 180
+        build_event = self.nostr.build_event.side_effect
+        self.nostr.build_event.side_effect = RuntimeError('signer unavailable')
+        self.assertFalse(await self.service.publish_one())
+        self.assertEqual(self.service.typhoons.pending_count(), 2)
+        self.assertNotIn('discarded_reports', self.service.state)
+        self.assertIn('signer unavailable', self.service.state['last_signing_error'])
+        # The collection backs off instead of trying the signer on every loop.
+        attempts = self.nostr.build_event.call_count
+        self.assertFalse(await self.service.publish_one())
+        self.assertEqual(self.nostr.build_event.call_count, attempts)
+        self.nostr.build_event.side_effect = build_event
+        self.clock.now += 1
+        self.assertTrue(await self.service.publish_one())
+        self.assertIsNone(self.service.state['last_signing_error'])
+        self.assertIn('受信した2時点', self.nostr.send.await_args.args[0].content())
+
+    async def test_undecodable_saved_point_does_not_stop_publication(self):
+        for report in self.typhoons:
+            await self.service.accept(report)
+        with self.outbox.connection:
+            self.outbox.connection.execute('UPDATE typhoon_reports SET nmea = ? WHERE report_key = ?',
+                                           ('$QZQSM,55,broken*00', main.report_key(self.typhoons[1])))
+        self.clock.now += 180
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        self.assertEqual(self.nostr.send.await_args.args[0].content(), main.report_message(self.typhoons[0]))
+        self.assertEqual(self.service.state['discarded_reports'], 1)
+        self.assertEqual(self.service.typhoons.pending_count(), 0)
+
     async def test_retry_and_restart_reuse_the_signed_url_after_key_rotation(self):
         await self.service.accept(self.report)
         self.nostr.send.side_effect = main.DeliveryError('relay unavailable')
@@ -577,6 +744,41 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(main.DeliveryError):
                     await self.nostr.send(self.event)
 
+    async def test_permanent_relay_rejections_are_not_retried(self):
+        other = RelayUrl.parse('wss://other.example.test')
+        for reason in ('blocked: banned', 'invalid: event too large', 'pow: difficulty 30 required',
+                       'restricted: not allowed', 'blocked:'):
+            with self.subTest(reason=reason):
+                self.client.send_event.return_value = SimpleNamespace(success=[], failed={self.relay: reason})
+                with self.assertRaises(main.RejectedError):
+                    await self.nostr.send(self.event)
+        for failures in ({self.relay: 'rate-limited: slow down'}, {self.relay: 'timeout'},
+                         {self.relay: 'rate-limited: current backlog too large'},
+                         {self.relay: 'event too large'}, {self.relay: 'error: blocked: by upstream'},
+                         {self.relay: 'blocked: banned', other: 'relay not connected'}, {}):
+            with self.subTest(failures=failures):
+                self.client.send_event.return_value = SimpleNamespace(success=[], failed=failures)
+                with self.assertRaises(main.DeliveryError) as raised:
+                    await self.nostr.send(self.event)
+                self.assertNotIsInstance(raised.exception, main.RejectedError)
+
+    async def test_rejection_requires_every_configured_relay_to_refuse(self):
+        other = RelayUrl.parse('wss://other.example.test')
+        builder = Mock()
+        builder.authenticator.return_value = builder
+        builder.build.return_value = self.client
+        with patch.object(main, 'ClientBuilder', return_value=builder):
+            nostr = main.Nostr(self.keys.secret_key().to_bech32(),
+                               'wss://relay.example.test,wss://other.example.test')
+        self.client.send_event.return_value = SimpleNamespace(success=[], failed={self.relay: 'blocked: banned'})
+        with self.assertRaises(main.DeliveryError) as raised:
+            await nostr.send(self.event)
+        self.assertNotIsInstance(raised.exception, main.RejectedError)
+        self.client.send_event.return_value = SimpleNamespace(
+            success=[], failed={self.relay: 'blocked: banned', other: 'invalid: bad tag'})
+        with self.assertRaises(main.RejectedError):
+            await nostr.send(self.event)
+
     async def test_hung_send_is_bounded_by_the_outer_timeout(self):
         async def blocked_send(*args, **kwargs):
             await asyncio.Event().wait()
@@ -651,6 +853,16 @@ class OperationalTests(unittest.TestCase):
             config.RETRY_MAX_AGE_SECONDS = 0
             config.DEDUP_SECONDS = 60
             self.assertEqual(main.Settings.load(config).retry_max_age, 0)
+
+    def test_disabled_retry_deadline_is_warned_at_startup(self):
+        config = SimpleNamespace(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
+                                 GPSD_HOST='gpsd.example.test', GPSD_PORT=2947)
+        with patch.object(main, 'logger') as logger:
+            main.Settings.load(config)
+            logger.warning.assert_not_called()
+            config.RETRY_MAX_AGE_SECONDS = 0
+            main.Settings.load(config)
+            logger.warning.assert_called_once()
 
     def test_settings_reject_invalid_limits_and_premature_dedup_expiry(self):
         base = dict(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
@@ -745,6 +957,30 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         snapshot = read_status(self.path)
         self.assertEqual(snapshot['counts']['pending'] + snapshot['counts']['sent'], 1)
         self.assertFalse(snapshot['status']['running'])
+
+    async def test_unformattable_report_does_not_stop_the_receiver(self):
+        stop = asyncio.Event()
+        report = azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT)
+        loop = self.loop
+        callbacks = []
+
+        class Receiver:
+            def __init__(self, host, port, on_report, on_state, thread_stop, **kwargs):
+                self.report = on_report
+                self.stop = thread_stop
+
+            def run(self):
+                callbacks.append(self.report(report))
+                loop.call_soon_threadsafe(stop.set)
+                self.stop.wait(2)
+
+            def close(self):
+                self.stop.set()
+
+        with patch.object(main, 'GpsdReceiver', Receiver), \
+             patch.object(main, 'report_message', side_effect=ValueError('broken report')):
+            await asyncio.wait_for(main.run(self.settings, stop), timeout=3)
+        self.assertEqual(callbacks, ['queued'])
 
     async def test_worker_failure_terminates_run_and_closes_resources(self):
         receiver = SimpleNamespace(run=Mock(side_effect=RuntimeError('receiver failed')), close=Mock())

@@ -26,6 +26,29 @@ class MetricsTests(unittest.TestCase):
             box.set_status(name, value, self.now)
         return box
 
+    def test_text_fallbacks_and_discarded_reports_are_counted(self):
+        box = self.open()
+        box.set_status('text_fallbacks', 2, self.now)
+        box.set_status('discarded_reports', 1, self.now)
+        values = self.collector.collect()
+        self.assertEqual(values['fallback_reports_total'], 2)
+        self.assertEqual(values['discarded_reports_total'], 1)
+
+    def test_blocked_head_and_rejected_reports_are_visible(self):
+        box = self.open()
+        box.enqueue('rejected', '{}', 'rejected-event', self.now - 50)
+        box.mark_rejected('rejected', 'blocked: banned', self.now - 45)
+        box.enqueue('warning', '{}', 'event-id', self.now - 20)
+        box.mark_failed('warning', 'timeout', self.now - 19, 1)
+        box.enqueue('corrupt', '{}', 'corrupt-event', self.now - 10)
+        box.mark_corrupt('corrupt', self.now - 5)
+        box.set_status('last_signing_error', 'RuntimeError: signer unavailable', self.now)
+        values = self.collector.collect()
+        self.assertEqual(values['retrying_head_age_seconds'], 20)
+        self.assertEqual(values['rejected_reports'], 1)
+        self.assertEqual(values['corrupt_reports'], 1)
+        self.assertEqual(values['signing_failed'], 1)
+
     def test_missing_database_is_visible_and_is_not_created(self):
         with self.assertLogs('shirasu.metrics', level='WARNING'):
             self.assertEqual(self.collector.collect(), {'state_readable': 0, 'healthy': 0})
