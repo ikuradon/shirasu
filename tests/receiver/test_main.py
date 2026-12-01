@@ -639,8 +639,12 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_signing_failure_stays_reported_until_every_kind_recovers(self):
         self.service._signing_failed('Nankai', RuntimeError('signer unavailable'), self.clock())
+        self.service._signing_failed('typhoon', RuntimeError('signer unavailable'), self.clock())
         self.service._signing_ok('typhoon')
         self.assertIn('signer unavailable', self.service.state['last_signing_error'])
+        self.service.save_status()
+        status = self.outbox.snapshot(self.clock())['status']
+        self.assertIn('signer unavailable', status['last_signing_error'])
         self.service._signing_ok('Nankai')
         self.assertIsNone(self.service.state['last_signing_error'])
 
