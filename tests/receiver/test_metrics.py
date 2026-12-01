@@ -81,6 +81,22 @@ class MetricsTests(unittest.TestCase):
         self.assertIn('# TYPE shirasu_dropped_reports_total counter\n', text)
         self.assertTrue(text.endswith('\n'))
 
+    def test_delivery_error_resolved_by_reconnection_keeps_expired_and_rejected_counts(self):
+        box = self.open()
+        box.enqueue('expired', '{}', 'expired-event', self.now - 4000)
+        box.maintain(self.now)
+        box.enqueue('rejected', '{}', 'rejected-event', self.now - 50)
+        box.mark_rejected('rejected', 'blocked: banned', self.now - 45)
+        box.set_status('last_delivery_error', 'relay unavailable', self.now)
+        box.set_status('last_delivery_error_at', self.now - 30, self.now)
+        box.set_status('relay_confirmed_at', self.now - 40, self.now)
+        values = self.collector.collect()
+        self.assertEqual((values['healthy'], values['delivery_failed']), (0, 1))
+        box.set_status('relay_confirmed_at', self.now - 10, self.now)
+        values = self.collector.collect()
+        self.assertEqual((values['healthy'], values['delivery_failed']), (1, 0))
+        self.assertEqual((values['expired_reports'], values['rejected_reports']), (1, 1))
+
     def test_stale_heartbeat_is_unhealthy_even_if_receiver_saved_running(self):
         box = self.open()
         self.assertEqual(self.collector.collect()['healthy'], 1)

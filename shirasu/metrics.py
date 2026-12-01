@@ -11,7 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 from shirasu.backup_worker import _archive_path, _read_status as read_backup_status
-from shirasu.health import healthy
+from shirasu.health import delivery_error_active, healthy
 from shirasu.outbox import read_status
 
 
@@ -92,7 +92,7 @@ class Collector:
                 'pending_reports': number(snapshot['counts']['pending']),
                 'oldest_pending_age_seconds': number(snapshot['oldest_pending_age_seconds'] or 0),
                 'retrying_head_age_seconds': number(snapshot['retrying_head_age_seconds']),
-                'delivery_failed': int(bool(state.get('last_delivery_error'))),
+                'delivery_failed': int(delivery_error_active(snapshot)),
                 'dropped_reports_total': number(state.get('dropped_full', 0)),
                 'expired_reports': number(snapshot['counts']['expired']),
                 'rejected_reports': number(snapshot['counts'].get('rejected', 0)),

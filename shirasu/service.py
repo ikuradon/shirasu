@@ -323,6 +323,7 @@ class Service:
     def _full(self):
         self.state['dropped_full'] = self.state.get('dropped_full', 0) + 1
         self.state['last_delivery_error'] = 'Outbox full; received report could not be saved'
+        self.state['last_delivery_error_at'] = self.clock()
         logger.error('Outbox full; received report could not be saved')
 
     def _enqueue(self, report, key, event, now):
@@ -448,6 +449,7 @@ class Service:
             # Retrying gets the same answer and would hold every later report.
             self.outbox.mark_rejected(record['key'], str(error), self.clock())
             self.state['last_delivery_error'] = str(error)[:1000]
+            self.state['last_delivery_error_at'] = self.clock()
             logger.error('Delivery rejected event=%s reason=%s; continuing with later reports',
                          record['event_id'], error)
         except Exception as error:
@@ -456,6 +458,7 @@ class Service:
             delay = min(60, 2 ** min(record['attempts'], 6))
             self.outbox.mark_failed(record['key'], str(error), self.clock(), delay)
             self.state['last_delivery_error'] = str(error)[:1000]
+            self.state['last_delivery_error_at'] = self.clock()
             # Expected network failures need no traceback; anything else does.
             expected = isinstance(error, (DeliveryError, NostrSdkError, TimeoutError, ConnectionError))
             logger.warning('Delivery failed event=%s attempt=%s retry_in=%ss reason=%s: %s',
@@ -506,6 +509,10 @@ class Service:
                 self.state['relay_connected'] = False
             else:
                 self.state['relay_connected'] = connected
+                if connected:
+                    # Health treats a delivery error as resolved once the
+                    # relay is confirmed after it and nothing waits.
+                    self.state['relay_confirmed_at'] = self.clock()
                 # The SDK reconnects on its own and logs nothing here: record
                 # when the relays became unreachable and when they came back.
                 if connected and not self.relay_seen_connected:
