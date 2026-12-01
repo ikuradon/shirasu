@@ -46,6 +46,16 @@ python3.12 -m venv .venv-images
 ```
 
 `tests/receiver`・`images`・`assets`・`release`は対象別のテスト、`tests/integration`は接続・復旧テストです。
+
+`tests/images/test_image_bytes.py`は、公開済みのv1〜v5（PNG）とv5のw1が、ギャラリーの代表ケースで
+`tests/images/image_bytes_amd64.json`のSHA-256と同じバイトを返すことを確かめます。
+基準は本番の画像サービスと同じamd64で持ち、arm64では一部の画像のバイトが変わるため比較しません。
+描画を意図して変えたときだけ、CIと同じ作業版の画像（`check-images`の`shirasu-images:preview`）をamd64で作り、基準を書き直して差分を確認します。
+
+```sh
+docker run --rm --network none --volume "$PWD:/source" --workdir /source \
+  --env PYTHONPATH=/source shirasu-images:preview python -B -m tests.images.test_image_bytes
+```
 全体の検証手順は`.github/actions/check-receiver/`と`check-images/`が基準です。
 公開サンプルは`tests/fixtures/qzqsm/`、合成例は`image_service/examples/`と
 `tools/preview/gallery_catalog.py`にあります。実受信例と合成訓練例を区別して追加してください。
