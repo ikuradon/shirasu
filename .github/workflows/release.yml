@@ -45,8 +45,12 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    # Pass artifact names on: a rerun of only the publishing job has a newer
+    # run_attempt, but this job's artifacts keep the attempt that made them.
     outputs:
       image_id: ${{ steps.save.outputs.image_id }}
+      image_artifact: ${{ steps.save.outputs.image_artifact }}
+      checks_artifact: ${{ steps.save.outputs.checks_artifact }}
     steps:
       - name: Check out the same commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,12 +64,16 @@ jobs:
         id: save
         shell: bash
         run: |
-          echo "image_id=$(docker image inspect --format '{{.Id}}' shirasu-images:rehearsal)" >> "$GITHUB_OUTPUT"
+          {
+            echo "image_id=$(docker image inspect --format '{{.Id}}' shirasu-images:rehearsal)"
+            echo "image_artifact=renderer-amd64-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            echo "checks_artifact=image-checks-$RUNNER_ARCH-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          } >> "$GITHUB_OUTPUT"
           docker save shirasu-images:rehearsal | gzip > renderer-amd64.tar.gz
       - name: Hand the renderer image to the publishing job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: renderer-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.save.outputs.image_artifact }}
           path: renderer-amd64.tar.gz
           retention-days: 1
           if-no-files-found: error
@@ -93,7 +101,12 @@ jobs:
       - name: Download the checked amd64 renderer image
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: renderer-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.renderer-amd64.outputs.image_artifact }}
+      - name: Download the amd64 verification evidence for the release
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.renderer-amd64.outputs.checks_artifact }}
+          path: dist/release-check/renderer-public
       - name: Load the same amd64 renderer image
         shell: bash
         env:

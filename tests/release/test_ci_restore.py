@@ -58,12 +58,15 @@ class RestoreReleaseTests(unittest.TestCase):
     def docker(self, args):
         self.commands.append(args)
         if args[0] == 'pull':
-            self.assertIn(args[1], [image['reference'] for image in self.receipt['images'].values()])
+            role = next(role for role, image in self.receipt['images'].items() if image['reference'] == args[-1])
+            self.assertEqual(args[1:3], ['--platform', 'linux/arm64' if role == 'receiver' else 'linux/amd64'])
             return ''
         if args[:2] == ['image', 'inspect']:
             return next(image['image_id'] for image in self.receipt['images'].values()
                         if image['reference'] == args[-1])
         if args[0] == 'create':
+            self.assertEqual(args[args.index('--platform') + 1],
+                             'linux/arm64' if args[-1] == IDS['receiver'] else 'linux/amd64')
             self.assertEqual(args[args.index('--network') + 1], 'none')
             self.assertIn('--read-only', args)
             return 'a' * 64 if args[-1] == IDS['receiver'] else 'b' * 64
