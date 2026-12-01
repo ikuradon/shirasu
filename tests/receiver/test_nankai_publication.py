@@ -16,6 +16,7 @@ from tests.posting_helpers import hashtag_tags, post_footer
 from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.reports.format import ATTRIBUTION, report_message
 from shirasu.outbox import Outbox
+from shirasu.reports.nankai import validate_storage
 from tests.receiver import test_main as service_helpers
 from tests.receiver import test_typhoon as encoded_fixtures
 
@@ -202,6 +203,121 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.service.publish_one())
         rows = self.outbox.connection.execute('SELECT event_json FROM events').fetchall()
         self.assertEqual([row['event_json'] for row in rows], [saved])
+
+    async def test_summary_failure_posts_each_page_as_text_and_closes_the_issuance(self):
+        self.reopen(images=False)
+        pages = (nankai_page(b'FIRST', number=1, total=2), nankai_page(b'SECOND', number=2, total=2))
+        for page in pages:
+            self.assertEqual(await self.service.accept(page), 'buffered')
+        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+            self.assertTrue(await self.service.publish_one())
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
+        self.assertEqual(len(contents), 2)
+        for page, content in zip(pages, contents):
+            self.assertTrue(content.endswith('NMEA: ' + page.nmea))
+        self.assertEqual(self.service.state['text_fallbacks'], 1)
+        for page in pages:
+            self.assertEqual(await self.service.accept(page), 'duplicate')
+        self.assertFalse(await self.service.publish_one())
+
+    async def test_pages_arriving_after_a_failed_summary_are_posted_as_text(self):
+        self.reopen(images=False)
+        pages = [nankai_page(b'FIRST', number=1, total=3), nankai_page(b'SECOND', number=2, total=3)]
+        for page in pages:
+            await self.service.accept(page)
+        self.clock.now += 180
+        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+            self.assertTrue(await self.service.publish_one())
+        late = nankai_page(b'THIRD', number=3, total=3)
+        self.assertEqual(await self.service.accept(late), 'queued')
+        self.assertEqual(await self.service.accept(pages[0]), 'duplicate')
+        while await self.service.publish_one():
+            pass
+        contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
+        self.assertEqual(len(contents), 3)
+        self.assertTrue(contents[-1].endswith('NMEA: ' + late.nmea))
+        for expected in ('3/3ページ', 'THIRD', '発表時刻：11月10日 09:10 JST'):
+            self.assertIn(expected, contents[-1])
+        for earlier in ('FIRST', 'SECOND', pages[0].nmea):
+            self.assertNotIn(earlier, contents[-1])
+
+    async def test_late_page_text_does_not_depend_on_the_decoder_assembly(self):
+        self.reopen(images=False)
+        first = nankai_page(b'FIRST', number=1, total=2)
+        await self.service.accept(first)
+        self.clock.now += 180
+        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+            self.assertTrue(await self.service.publish_one())
+        # As after a restart: the decoder no longer holds the first page.
+        dcr.NankaiTroughEarthquake.reports = {}
+        late = nankai_page(b'SECOND', number=2, total=2)
+        self.assertEqual(await self.service.accept(late), 'queued')
+        while await self.service.publish_one():
+            pass
+        content = self.nostr.send.await_args.args[0].content()
+        self.assertIn('2/2ページ', content)
+        self.assertIn('SECOND', content)
+        self.assertNotIn('FIRST', content)
+
+    async def test_failed_summary_pages_keep_their_issuance_context(self):
+        self.reopen(images=False)
+        first = nankai_page('訓練の本文'.encode(), number=1, total=2)
+        await self.service.accept(first)
+        self.clock.now += 180
+        self.assertTrue(await self.service.publish_one())
+        self.assertIn('【本文未受信】', self.nostr.send.await_args.args[0].content())
+        second = nankai_page('続きです'.encode(), number=2, total=2)
+        self.assertEqual(await self.service.accept(second), 'buffered')
+        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+            self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        # The first page was already listed by the missing-page notice.
+        self.assertEqual(self.nostr.send.await_count, 2)
+        content = self.nostr.send.await_args.args[0].content()
+        for expected in ('【訓練・試験】', '発表時刻：11月10日 09:10 JST', '2/2ページ', '続きです',
+                         'NMEA: ' + second.nmea):
+            self.assertIn(expected, content)
+        self.assertNotIn(first.nmea, content)
+
+    async def test_missing_page_notice_restores_a_damaged_text_column_from_the_frame(self):
+        self.reopen(images=False)
+        first = nankai_page(b'FIRST', number=1, total=2)
+        await self.service.accept(first)
+        with self.outbox.connection:
+            self.outbox.connection.execute("UPDATE nankai_reports SET text = 'FIRST'")
+        self.clock.now += 180
+        self.assertTrue(await self.service.publish_one())
+        self.assertIn('【本文未受信】', self.nostr.send.await_args.args[0].content())
+        validate_storage(self.outbox.connection)
+
+    async def test_missing_page_notice_with_a_damaged_frame_does_not_keep_it(self):
+        self.reopen(images=False)
+        first = nankai_page(b'FIRST', number=1, total=3)
+        second = nankai_page(b'SECOND', number=2, total=3)
+        for page in (first, second):
+            await self.service.accept(page)
+        with self.outbox.connection:
+            self.outbox.connection.execute("UPDATE nankai_reports SET nmea = '$QZQSM,55,broken*00' WHERE page = 1")
+        self.clock.now += 180
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        self.assertIn('NMEA: ' + second.nmea, self.nostr.send.await_args.args[0].content())
+        self.assertEqual(self.service.state['discarded_reports'], 1)
+        validate_storage(self.outbox.connection)
+
+    async def test_corrupt_saved_page_does_not_stop_publication_or_backups(self):
+        self.reopen(images=False)
+        first, second = nankai_page(b'FIRST', number=1, total=2), nankai_page(b'SECOND', number=2, total=2)
+        await self.service.accept(first)
+        with self.outbox.connection:
+            self.outbox.connection.execute("UPDATE nankai_reports SET text = 'FIRST' WHERE page = 1")
+        await self.service.accept(second)
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        self.assertIn('NMEA: ' + second.nmea, self.nostr.send.await_args.args[0].content())
+        validate_storage(self.outbox.connection)
 
     async def test_timeout_notifies_once_without_a_fragment_then_late_completion_posts_full_text(self):
         self.reopen(images=False)

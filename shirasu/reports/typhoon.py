@@ -14,13 +14,30 @@ import re
 import azarashi
 from azarashi.reports.dcr import Typhoon
 
+from shirasu.outbox import report_key
 from shirasu.reports.publication import post_message, report_hashtags
 
 
-SCHEMA_VERSION = '1'
+# Version 2 adds the failed group state; version 1 tables are rebuilt on open.
+SCHEMA_VERSION = '2'
 MAX_BATCH_REPORTS = 32
 JST = timezone(timedelta(hours=9), 'JST')
-GROUP_STATES = ('active', 'superseded', 'cancelled')
+GROUP_STATES = ('active', 'superseded', 'cancelled', 'failed')
+GROUPS_TABLE = '''
+    CREATE TABLE IF NOT EXISTS {} (
+        identity TEXT NOT NULL,
+        group_key TEXT NOT NULL,
+        storm_key TEXT NOT NULL,
+        issued_at REAL NOT NULL,
+        information_type INTEGER NOT NULL,
+        first_at REAL NOT NULL,
+        deadline REAL,
+        last_seen REAL NOT NULL,
+        batches INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL CHECK(state IN ('active','superseded','cancelled','failed')),
+        PRIMARY KEY(identity, group_key)
+    )
+'''
 REPORT_STATES = ('pending', 'done', 'superseded', 'expired')
 
 
@@ -34,12 +51,6 @@ def _aware(value):
     if not isinstance(value, datetime) or value.utcoffset() is None:
         raise ValueError('A timezone-aware report time is required')
     return value.astimezone(timezone.utc)
-
-
-def report_identity(report):
-    """Same identity as the original single-report outbox, without satellite ID."""
-    prefix = f'{report.message_type}:{type(report).__name__}:'.encode()
-    return hashlib.sha256(prefix + bytes(report.raw)).hexdigest()
 
 
 def _group_key(storm, issued, information):
@@ -77,10 +88,16 @@ class TyphoonBatch:
     group_key: str
     report_keys: tuple[str, ...]
     entries: tuple[tuple[str, int], ...]
-    reports: tuple
     update: bool
     created_at: float
     deadline: float
+
+    @property
+    def reports(self):
+        # Decoded on use: a saved point the decoder no longer accepts fails
+        # only this summary, which the caller can then post point by point.
+        return tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+                     for nmea, ms in self.entries)
 
 
 class TyphoonCollector:
@@ -95,26 +112,21 @@ class TyphoonCollector:
         if self.collect and outbox.max_age_seconds and self.wait_seconds >= outbox.max_age_seconds:
             raise ValueError('Typhoon collection wait must be shorter than the delivery retry age')
         with self.connection:
+            self.connection.execute('BEGIN')
             version = self.connection.execute(
                 "SELECT value FROM metadata WHERE name = 'typhoon_schema_version'",
             ).fetchone()
-            if version is not None and version['value'] != SCHEMA_VERSION:
+            if version is not None and version['value'] not in ('1', SCHEMA_VERSION):
                 raise RuntimeError('Unsupported typhoon collection schema version')
-            self.connection.execute('''
-                CREATE TABLE IF NOT EXISTS typhoon_groups (
-                    identity TEXT NOT NULL,
-                    group_key TEXT NOT NULL,
-                    storm_key TEXT NOT NULL,
-                    issued_at REAL NOT NULL,
-                    information_type INTEGER NOT NULL,
-                    first_at REAL NOT NULL,
-                    deadline REAL,
-                    last_seen REAL NOT NULL,
-                    batches INTEGER NOT NULL DEFAULT 0,
-                    state TEXT NOT NULL CHECK(state IN ('active','superseded','cancelled')),
-                    PRIMARY KEY(identity, group_key)
-                )
-            ''')
+            if version is not None and version['value'] == '1':
+                # SQLite cannot change a CHECK constraint in place.
+                self.connection.execute(GROUPS_TABLE.format('typhoon_groups_v2'))
+                self.connection.execute('INSERT INTO typhoon_groups_v2 SELECT * FROM typhoon_groups ORDER BY rowid')
+                self.connection.execute('DROP TABLE typhoon_groups')
+                self.connection.execute('ALTER TABLE typhoon_groups_v2 RENAME TO typhoon_groups')
+                self.connection.execute("UPDATE metadata SET value = ? WHERE name = 'typhoon_schema_version'",
+                                        (SCHEMA_VERSION,))
+            self.connection.execute(GROUPS_TABLE.format('typhoon_groups'))
             self.connection.execute('''
                 CREATE TABLE IF NOT EXISTS typhoon_reports (
                     identity TEXT NOT NULL,
@@ -204,7 +216,7 @@ class TyphoonCollector:
             group, storm, issued, information, slot, received_ms = _metadata(report)
         except (AttributeError, TypeError, ValueError, OverflowError):
             return 'immediate'
-        key = report_identity(report)
+        key = report_key(report)
         with self.connection:
             self._maintain(now)
             self.outbox._maintain(now)
@@ -251,6 +263,12 @@ class TyphoonCollector:
                 SELECT 1 FROM typhoon_groups WHERE identity = ? AND storm_key = ?
                 AND (issued_at > ? OR (issued_at = ? AND information_type > ?)) LIMIT 1
             ''', (self.identity, storm, issued, issued, information)).fetchone()
+            if known is not None and known['state'] == 'failed' and not obsolete:
+                self.connection.execute('''
+                    UPDATE typhoon_groups SET last_seen = MAX(last_seen, ?) WHERE identity = ? AND group_key = ?
+                ''', (now, self.identity, group))
+                # This issuance could not be summarized: post new points singly as text.
+                return 'text'
             if obsolete or (known is not None and known['state'] != 'active'):
                 if known is not None:
                     self.connection.execute('''
@@ -321,14 +339,12 @@ class TyphoonCollector:
             ''', (self.identity, group['group_key'])).fetchall()
             pending = [row for row in rows if row['state'] == 'pending']
             if not pending:
-                raise RuntimeError('Typhoon collection deadline has no pending reports')
+                return None  # _maintain has already cleared such a deadline.
             entries = tuple((row['nmea'], row['received_ms']) for row in rows)
-            reports = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
-                            for nmea, ms in entries)
             keys = tuple(row['report_key'] for row in pending)
             key = hashlib.sha256(('typhoon-summary:' + group['group_key'] + ':'
                                   + ':'.join(sorted(row['report_key'] for row in rows))).encode()).hexdigest()
-            return TyphoonBatch(key, group['group_key'], keys, entries, reports,
+            return TyphoonBatch(key, group['group_key'], keys, entries,
                                 bool(group['batches']), min(row['created_at'] for row in pending), group['deadline'])
 
     def complete(self, batch, event_json, event_id, now):
@@ -364,6 +380,47 @@ class TyphoonCollector:
             ''', (self.identity, batch.group_key))
             return 'duplicate' if existing else 'queued'
 
+    def fail(self, batch, sign, now):
+        """Give up a collection that cannot be summarized; post its new points one by one.
+
+        sign(row) returns (event_json, event_id), or None to drop a point.
+        Points already in an earlier summary stay saved for deduplication, and
+        later points of the issuance are posted singly (accept returns 'text').
+        A saved point that no longer decodes is removed so backups still verify;
+        returns how many unpublished points were removed.
+        """
+        now = _finite(now)
+        removed = 0
+        with self.connection:
+            group = self.connection.execute('''
+                SELECT * FROM typhoon_groups WHERE identity = ? AND group_key = ?
+            ''', (self.identity, batch.group_key)).fetchone()
+            rows = self.connection.execute('''
+                SELECT * FROM typhoon_reports
+                WHERE identity = ? AND group_key = ? AND state IN ('pending','done') ORDER BY slot_key, report_key
+            ''', (self.identity, batch.group_key)).fetchall()
+            for row in rows:
+                try:
+                    _check_stored(row, group)
+                except ValueError:
+                    self.connection.execute('''
+                        DELETE FROM typhoon_reports WHERE identity = ? AND report_key = ?
+                    ''', (self.identity, row['report_key']))
+                    removed += row['state'] == 'pending'
+                    continue
+                if row['state'] == 'pending':
+                    signed = sign(row)
+                    if signed is not None:
+                        self.outbox._save(row['report_key'], *signed, now)
+            self.connection.execute('''
+                UPDATE typhoon_reports SET state = 'done' WHERE identity = ? AND group_key = ? AND state = 'pending'
+            ''', (self.identity, batch.group_key))
+            self.connection.execute('''
+                UPDATE typhoon_groups SET state = 'failed', deadline = NULL, last_seen = MAX(last_seen, ?)
+                WHERE identity = ? AND group_key = ?
+            ''', (now, self.identity, batch.group_key))
+        return removed
+
 
 def typhoon_summary(reports, update=False):
     """Human text remains useful without the image; every source NMEA is kept."""
@@ -391,6 +448,18 @@ def typhoon_summary(reports, update=False):
                         hashtags=report_hashtags(first))
 
 
+def _check_stored(row, group):
+    try:
+        report = azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, timezone.utc))
+        derived, storm, issued, information, slot, _ = _metadata(report)
+    except Exception as error:
+        raise ValueError('Cannot decode stored typhoon report') from error
+    if (derived != row['group_key'] or storm != group['storm_key'] or issued != group['issued_at']
+            or information != group['information_type'] or slot != row['slot_key']
+            or report_key(report) != row['report_key']):
+        raise ValueError('Stored typhoon report does not match its identity or group')
+
+
 def validate_storage(connection):
     """Validate optional collection state during an existing outbox backup."""
     version = connection.execute("SELECT value FROM metadata WHERE name = 'typhoon_schema_version'").fetchone()
@@ -398,7 +467,7 @@ def validate_storage(connection):
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('typhoon_groups','typhoon_reports')")}
     if version is None and not tables:
         return
-    if version is None or version[0] != SCHEMA_VERSION or tables != {'typhoon_groups', 'typhoon_reports'}:
+    if version is None or version[0] not in ('1', SCHEMA_VERSION) or tables != {'typhoon_groups', 'typhoon_reports'}:
         raise ValueError('Invalid typhoon collection schema')
     required = {
         'typhoon_groups': {'identity','group_key','storm_key','issued_at','information_type','first_at','deadline','last_seen','batches','state'},
@@ -438,15 +507,7 @@ def validate_storage(connection):
             raise ValueError('Invalid stored typhoon report')
         for name in ('created_at', 'last_seen'):
             _finite(row[name])
-        try:
-            report = azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, timezone.utc))
-            derived, storm, issued, information, slot, _ = _metadata(report)
-        except Exception as error:
-            raise ValueError('Cannot decode stored typhoon report') from error
-        if (derived != row['group_key'] or storm != group['storm_key'] or issued != group['issued_at']
-                or information != group['information_type'] or slot != row['slot_key']
-                or report_identity(report) != row['report_key']):
-            raise ValueError('Stored typhoon report does not match its identity or group')
+        _check_stored(row, group)
         if row['state'] in ('pending', 'done'):
             group_id = (row['identity'], row['group_key'])
             slot_id = (row['identity'], row['group_key'], row['slot_key'])

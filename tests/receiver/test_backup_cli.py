@@ -133,9 +133,9 @@ class BackupCliTests(unittest.TestCase):
     def test_backup_json_reports_verified_counts_and_distinguishes_record_age(self):
         summary = self.create()
         self.assertEqual(summary['path'], str(self.destination))
-        self.assertEqual(summary['schema_version'], 1)
+        self.assertEqual(summary['schema_version'], 2)
         self.assertEqual(summary['identity'], self.box.identity)
-        self.assertEqual(summary['counts'], {'pending': 1, 'sent': 1, 'expired': 1})
+        self.assertEqual(summary['counts'], {'pending': 1, 'sent': 1, 'expired': 1, 'rejected': 0, 'corrupt': 0})
         self.assertEqual(summary['events_verified'], 3)
         self.assertEqual(summary['status_updated_at'], self.now - 5)
         self.assertGreaterEqual(summary['backup_created_at'], self.now)

@@ -9,8 +9,8 @@ import unittest
 
 import azarashi
 
-from shirasu.outbox import Outbox
-from shirasu.reports.typhoon import TyphoonCollector, report_identity, typhoon_summary, validate_storage
+from shirasu.outbox import Outbox, report_key
+from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary, validate_storage
 
 
 # One real six-point issuance. The separate receive timestamps matter because
@@ -112,7 +112,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         _, collector = self.open()
         original = report()
         repeated = report(changes=((0, 8, 0x53),), satellite=57, received_ms=FRAMES[0][0] + 60_000)
-        self.assertEqual(report_identity(original), report_identity(repeated))
+        self.assertEqual(report_key(original), report_key(repeated))
         collector.accept(original, 0)
         self.assertEqual(collector.accept(repeated, 2), 'duplicate')
         batch = collector.due(3)
@@ -150,7 +150,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertTrue(late.update)
         self.assertNotEqual(late.key, first.key)
         self.assertEqual(late.entries, tuple((nmea, ms) for ms, nmea in FRAMES[:2]))
-        self.assertEqual(late.report_keys, (report_identity(report(1)),))
+        self.assertEqual(late.report_keys, (report_key(report(1)),))
         self.assertEqual(late.created_at, 11)
         self.complete(collector, 14, 'late-event')
         self.assertEqual(box.snapshot(14)['counts'], {'pending': 1, 'sent': 1, 'expired': 0})
@@ -166,7 +166,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertEqual(collector.accept(changed, 4), 'buffered')
         batch = collector.due(7)
         self.assertEqual(batch.entries, ((changed.nmea, FRAMES[0][0]), (FRAMES[1][1], FRAMES[1][0])))
-        self.assertEqual(batch.report_keys, (report_identity(changed),))
+        self.assertEqual(batch.report_keys, (report_key(changed),))
         self.assertEqual(collector.accept(report(), 7), 'duplicate')
         self.complete(collector, 7, 'changed')
         self.assertEqual(box.connection.execute('SELECT event_json FROM events WHERE key = ?', (first.key,)).fetchone()[0], signed_note())
@@ -184,7 +184,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertEqual(collector.accept(changed, 102), 'buffered')
         late = collector.due(202)
         self.assertEqual(len(late.entries), 32)
-        self.assertEqual(late.report_keys, (report_identity(changed),))
+        self.assertEqual(late.report_keys, (report_key(changed),))
         validate_storage(box.connection)
 
     def test_new_version_replaces_pending_same_slot_and_old_batch_is_stale(self):
@@ -241,8 +241,8 @@ class TyphoonCollectorTests(unittest.TestCase):
     def test_previously_posted_cancel_still_clears_collector_when_repeated(self):
         box, collector = self.open()
         cancel = report(changes=((41, 2, 2),))
-        box.enqueue(report_identity(cancel), signed_note('cancel'), 'cancel', 0)
-        box.mark_sent(report_identity(cancel), 0)
+        box.enqueue(report_key(cancel), signed_note('cancel'), 'cancel', 0)
+        box.mark_sent(report_key(cancel), 0)
         collector.accept(report(), 1)
         self.assertEqual(collector.accept(cancel, 2), 'duplicate')
         self.assertFalse(collector.has_pending())
@@ -289,7 +289,7 @@ class TyphoonCollectorTests(unittest.TestCase):
 
     def test_existing_single_report_is_not_republished_after_enabling_collection(self):
         box, collector = self.open(dedup_seconds=10)
-        key = report_identity(report())
+        key = report_key(report())
         box.enqueue(key, signed_note(), 'single-event', 0)
         box.mark_sent(key, 0)
         self.assertEqual(collector.accept(report(), 9), 'duplicate')
@@ -475,7 +475,7 @@ class TyphoonSummaryTests(unittest.TestCase):
     def test_identity_matches_original_single_report_hash(self):
         item = report()
         expected = hashlib.sha256(f'{item.message_type}:{type(item).__name__}:'.encode() + bytes(item.raw)).hexdigest()
-        self.assertEqual(report_identity(item), expected)
+        self.assertEqual(report_key(item), expected)
 
 
 if __name__ == '__main__':

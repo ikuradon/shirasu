@@ -18,8 +18,8 @@ from shirasu.images.protocol import MAX_TIMESTAMP_MS, _records as image_records
 from shirasu.reports.format import report_message
 from shirasu.reports.nankai import NankaiCollector, nankai_summary
 from shirasu.images.nankai import nankai_topic_entries
-from shirasu.outbox import Outbox
-from shirasu.reports.typhoon import TyphoonCollector, report_identity, typhoon_summary
+from shirasu.outbox import Outbox, report_key
+from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 
 
 WAIT_SECONDS = 180
@@ -152,7 +152,7 @@ def plan_posts(records, *, nankai_topics=False):
                 accepted[(report.nmea, round(report.timestamp.timestamp() * 1000))] = index
             elif result == 'immediate':
                 text = report_message(report)
-                key = report_identity(report)
+                key = report_key(report)
                 result = box.enqueue(key, _PREVIEW_EVENT, 'offline-' + key, 0)
                 if result == 'queued':
                     entries = ((report.nmea, round(report.timestamp.timestamp() * 1000)),)

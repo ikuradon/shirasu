@@ -17,12 +17,12 @@ from azarashi.reports import dcr, dcx
 from shirasu.reports.format import report_message
 from shirasu.reports.nankai import NankaiCollector, nankai_summary
 from shirasu.images.nankai import nankai_topic_entries
-from shirasu.outbox import Outbox
+from shirasu.outbox import Outbox, report_key
 from tools.preview.gallery_posts import (
     WAIT_SECONDS, PlannedPost, _PREVIEW_EVENT, _image_eligible, _inputs,
     _isolated_decoder,
 )
-from shirasu.reports.typhoon import TyphoonCollector, report_identity, typhoon_summary
+from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 
 
 MAX_ELAPSED_SECONDS = 7 * 24 * 60 * 60
@@ -180,7 +180,7 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
                     entry = report.nmea, round(report.timestamp.timestamp() * 1000)
                     accepted[entry] = index
                 elif result == 'immediate':
-                    text, key = report_message(report), report_identity(report)
+                    text, key = report_message(report), report_key(report)
                     result = box.enqueue(key, _PREVIEW_EVENT, 'offline-' + key, now)
                     if result == 'queued':
                         entries = ((report.nmea, round(report.timestamp.timestamp() * 1000)),)

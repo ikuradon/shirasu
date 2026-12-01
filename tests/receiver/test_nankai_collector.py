@@ -10,8 +10,8 @@ from unittest.mock import patch
 from azarashi.reports import dcr
 
 from shirasu.reports.nankai import NankaiCollector, nankai_summary, validate_storage
-from shirasu.outbox import Outbox
-from shirasu.reports.typhoon import TyphoonCollector, report_identity
+from shirasu.outbox import Outbox, report_key
+from shirasu.reports.typhoon import TyphoonCollector
 from tests.receiver import test_nankai_publication as fixtures
 from tests.receiver import test_typhoon as typhoon_fixtures
 
@@ -198,7 +198,7 @@ class NankaiCollectorTests(unittest.TestCase):
         old = fixtures.nankai_page(b'one', total=2)
         new_time = fixtures.ISSUED_AT.replace(year=fixtures.ISSUED_AT.year + 1)
         repeated = fixtures.nankai_page(b'one', total=2, issued_at=new_time)
-        self.assertEqual(report_identity(old), report_identity(repeated), 'QZQSM carries no year')
+        self.assertEqual(report_key(old), report_key(repeated), 'QZQSM carries no year')
         collector.accept(old, 0)
         later = 366 * 86400
         self.assertEqual(collector.accept(repeated, later), 'buffered')
@@ -237,7 +237,7 @@ class NankaiCollectorTests(unittest.TestCase):
         box, collector = self.open()
         first = fixtures.nankai_page(b'one', total=2)
         second = fixtures.nankai_page(b'two', number=2, total=2)
-        box.enqueue(report_identity(first), '{"old":"image-event"}', 'old-event', 0)
+        box.enqueue(report_key(first), '{"old":"image-event"}', 'old-event', 0)
         self.assertEqual(collector.accept(second, 1), 'buffered')
         self.assertEqual(collector.accept(first, 2), 'duplicate')
         self.assertEqual(collector.pending_count(), 0)
@@ -267,7 +267,7 @@ class NankaiCollectorTests(unittest.TestCase):
                 original = fixtures.nankai_page(b'old', total=2)
                 newer = fixtures.nankai_page(b'new', total=2, information=information,
                                              issued_at=fixtures.ISSUED_AT + timedelta(minutes=1))
-                box.enqueue(report_identity(newer), '{"old":"signed-event"}', 'old-event', 0)
+                box.enqueue(report_key(newer), '{"old":"signed-event"}', 'old-event', 0)
                 collector.accept(original, 0)
                 self.assertEqual(collector.accept(newer, 1), 'duplicate')
                 self.assertEqual(collector.pending_count(), 0)

@@ -14,6 +14,14 @@ from nostr_sdk import Event, EventBuilder, Keys, Kind
 
 from shirasu import backup
 from shirasu.outbox import Outbox, read_history
+from shirasu.reports.nankai import NankaiCollector
+from shirasu.reports.typhoon import TyphoonCollector
+
+
+# Created by the schema-version-1 code (commit ab36119): two accounts, three
+# reports received in the same second, one failed attempt, sent events, and
+# version 1 Nankai and typhoon tables holding one buffered typhoon point.
+V1_ARCHIVE = Path(__file__).resolve().parents[1] / 'fixtures' / 'outbox-v1.sqlite3'
 
 
 class BackupTests(unittest.TestCase):
@@ -39,6 +47,37 @@ class BackupTests(unittest.TestCase):
         with sqlite3.connect(self.destination) as connection:
             connection.execute(statement, arguments)
 
+    def test_version_1_archive_verifies_then_restores_and_migrates(self):
+        summary = backup.verify_backup(V1_ARCHIVE)
+        self.assertEqual(summary['schema_version'], 1)
+        self.assertEqual(summary['counts'], {'pending': 3, 'sent': 2, 'expired': 0, 'rejected': 0, 'corrupt': 0})
+        restored = self.root / 'restored' / 'state.sqlite3'
+        restored.parent.mkdir()
+        shutil.copyfile(V1_ARCHIVE, restored)
+        query = 'SELECT identity, key, event_id, event_json, state, attempts, created_at FROM events ORDER BY rowid'
+        with sqlite3.connect(restored) as connection:
+            before = connection.execute(query).fetchall()
+        connection.close()
+        identity = summary['identity']
+        with Outbox(restored, identity) as box:
+            self.assertEqual(box.connection.execute('PRAGMA user_version').fetchone()[0], 2)
+            NankaiCollector(box)
+            typhoons = TyphoonCollector(box)
+            self.assertEqual(dict(box.connection.execute(
+                "SELECT name, value FROM metadata WHERE name LIKE '%_schema_version'").fetchall()),
+                {'nankai_schema_version': '2', 'typhoon_schema_version': '2'})
+            self.assertEqual(typhoons.pending_count(), 1)
+            self.assertEqual([tuple(row) for row in box.connection.execute(query)], before)
+            self.assertEqual({account['identity'] for account in summary['accounts']},
+                             {row[0] for row in before})
+            self.assertIsNone(box.next_due(1001))
+            self.assertEqual(box.next_due(1002)['key'], 'same-1')
+            box.mark_rejected('same-1', 'blocked: banned', 1002)
+            self.assertEqual(box.next_due(1002)['key'], 'same-2')
+        migrated = backup.verify_backup(backup.create_backup(restored, self.destination)['path'])
+        self.assertEqual(migrated['schema_version'], 2)
+        self.assertEqual(migrated['counts'], {'pending': 2, 'sent': 2, 'expired': 0, 'rejected': 1, 'corrupt': 0})
+
     def test_online_backup_preserves_wal_records_and_all_accounts_without_source_changes(self):
         pending = self.enqueue('pending')
         self.box.mark_failed('pending', 'relay offline', 1001, 5)
@@ -58,13 +97,13 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(list(self.box.connection.iterdump()), before)
 
         self.assertEqual(result['identity'], other_identity)
-        self.assertEqual(result['counts'], {'pending': 1, 'sent': 1, 'expired': 1})
+        self.assertEqual(result['counts'], {'pending': 1, 'sent': 1, 'expired': 1, 'rejected': 0, 'corrupt': 0})
         self.assertEqual(result['events_verified'], 3)
-        self.assertEqual(result['schema_version'], 1)
+        self.assertEqual(result['schema_version'], 2)
         self.assertGreater(result['backup_created_at'], 1901)
         self.assertEqual(result['status_updated_at'], 1901)
         accounts = {row['identity']: row for row in result['accounts']}
-        self.assertEqual(accounts[self.identity]['counts'], {'pending': 1, 'sent': 1, 'expired': 0})
+        self.assertEqual(accounts[self.identity]['counts'], {'pending': 1, 'sent': 1, 'expired': 0, 'rejected': 0, 'corrupt': 0})
         self.assertEqual(accounts[self.identity]['status_updated_at'], 1003)
         self.assertEqual(accounts[other_identity]['status_updated_at'], 1901)
         self.assertEqual(os.stat(self.destination).st_mode & 0o777, 0o600)
@@ -172,7 +211,7 @@ class BackupTests(unittest.TestCase):
 
     def test_empty_initialized_database_is_a_valid_backup(self):
         result = backup.create_backup(self.source, self.destination)
-        self.assertEqual(result['counts'], {'pending': 0, 'sent': 0, 'expired': 0})
+        self.assertEqual(result['counts'], {'pending': 0, 'sent': 0, 'expired': 0, 'rejected': 0, 'corrupt': 0})
         self.assertEqual(result['events_verified'], 0)
         self.assertIsNone(result['status_updated_at'])
         self.assertEqual(result['accounts'], [{'identity': self.identity,

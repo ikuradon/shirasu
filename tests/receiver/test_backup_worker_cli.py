@@ -155,7 +155,7 @@ class BackupWorkerCliTests(unittest.TestCase):
         self.assertEqual(self.archives(), [archive])
         self.assertFalse((self.output / first_name).exists())
         self.assertEqual(manual.read_bytes(), b'owned by the operator')
-        self.assertEqual(verify_backup(archive)['counts'], {'pending': 2, 'sent': 1, 'expired': 0})
+        self.assertEqual(verify_backup(archive)['counts'], {'pending': 2, 'sent': 1, 'expired': 0, 'rejected': 0, 'corrupt': 0})
         saved = {row['key']: row for row in read_history(archive)['events']}
         self.assertEqual(saved['received-after-first-backup']['event_json'], new_event.as_json())
         self.assertEqual(list(self.box.connection.iterdump()), before)

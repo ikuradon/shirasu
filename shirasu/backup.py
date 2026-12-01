@@ -12,12 +12,12 @@ import time
 
 from nostr_sdk import Event
 
-from shirasu.outbox import SCHEMA_VERSION, _read_connection
+from shirasu.outbox import _read_connection
 
 
 BACKUP_FORMAT_VERSION = '1'
 BACKUP_TIMEOUT_SECONDS = 60
-STATES = ('pending', 'sent', 'expired')
+STATES = ('pending', 'sent', 'expired', 'rejected', 'corrupt')
 REQUIRED_COLUMNS = {
     'events': {'identity', 'key', 'event_json', 'event_id', 'state', 'attempts',
                'created_at', 'last_seen', 'next_attempt_at', 'sent_at', 'last_error'},
@@ -130,6 +130,11 @@ def verify_backup(path):
                 _finite(row['sent_at'], '送信日時')
             elif row['sent_at'] is not None:
                 raise ValueError('未送信の記録に送信日時があります')
+            if state == 'corrupt':
+                # Quarantined by the daemon because its signed event is damaged.
+                owner['counts'][state] += 1
+                total[state] += 1
+                continue
             try:
                 event = Event.from_json(row['event_json'])
                 valid = (event.verify() and event.id().to_hex() == row['event_id']
@@ -155,11 +160,13 @@ def verify_backup(path):
             owner['status_updated_at'] = timestamp if previous is None else max(previous, timestamp)
             updated_at = timestamp if updated_at is None else max(updated_at, timestamp)
 
-        return {'path': str(path), 'schema_version': SCHEMA_VERSION,
+        # An archive made before rejected events existed keeps version 1.
+        schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
+        return {'path': str(path), 'schema_version': schema_version,
                 'backup_created_at': created_at, 'status_updated_at': updated_at,
                 'identity': identity, 'counts': total,
                 'accounts': [accounts[key] for key in sorted(accounts)],
-                'events_verified': sum(total.values())}
+                'events_verified': sum(total.values()) - total['corrupt']}
 
 
 def create_backup(source_path, destination_path):

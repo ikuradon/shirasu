@@ -4,28 +4,29 @@ import asyncio
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import fcntl
-import hashlib
 import logging
 import math
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import threading
 import time
 
+import azarashi
 from azarashi.reports import dcr, dcx
 from nostr_sdk import (
     ClientBuilder, Event, EventBuilder, Keys, Kind, NostrSdkError,
     RelayStatus, RelayUrl, SignerAuthenticator, Tag,
 )
 
-from shirasu.outbox import Outbox
+from shirasu.outbox import MAX_ATTEMPTS, Outbox, report_key
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
-from shirasu.reports.publication import message_hashtags
+from shirasu.reports.publication import message_hashtags, post_message
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.nankai import nankai_topic_entries
 
@@ -77,6 +78,9 @@ class Settings:
                 or (settings.retry_max_age
                     and settings.nankai_wait_seconds >= settings.retry_max_age)):
             raise ValueError('Nankai wait must be 1..300 seconds and shorter than the retry lifetime')
+        if not settings.retry_max_age:
+            logger.warning('RETRY_MAX_AGE_SECONDS is 0: the retry time limit is disabled; an undelivered '
+                           'report is still given up after %s failed attempts', MAX_ATTEMPTS)
         return settings
 
 
@@ -97,6 +101,24 @@ def daemon_lock(path):
 
 class DeliveryError(Exception):
     """No relay confirmed delivery; retry the same signed event."""
+
+
+class RejectedError(DeliveryError):
+    """Every configured relay refused the event in a way resending cannot fix.
+
+    With the current relay settings, sending the same signed event again gets
+    the same answer; blocked: or restricted: may change only if the relay's own
+    registration or permissions change.
+    """
+
+
+# NIP-01 OK prefixes that the same signed event gets again on every resend.
+PERMANENT_REJECTIONS = ('invalid', 'pow', 'blocked', 'restricted')
+
+
+def is_permanent_rejection(reason):
+    code, separator, _ = reason.partition(':')
+    return bool(separator) and code in PERMANENT_REJECTIONS
 
 
 class Nostr:
@@ -141,16 +163,14 @@ class Nostr:
         for url, reason in result.failed.items():
             logger.warning('Relay rejected event=%s relay=%s reason=%s', event.id().to_hex(), url, reason)
         if not result.success:
+            failed = {str(url): reason for url, reason in result.failed.items()}
+            if (set(failed) == {str(url) for url in self.urls}
+                    and all(is_permanent_rejection(reason) for reason in failed.values())):
+                raise RejectedError('Every relay rejected the event: ' + '; '.join(failed.values()))
             raise DeliveryError('No Nostr relay accepted the event')
 
     async def close(self):
         await self.client.shutdown()
-
-
-def report_key(report):
-    # Match decoder equality, independent of receipt time or satellite PRN.
-    prefix = f'{report.message_type}:{type(report).__name__}:'.encode()
-    return hashlib.sha256(prefix + bytes(report.raw)).hexdigest()
 
 
 def is_publishable(report):
@@ -178,9 +198,13 @@ class Service:
             self.typhoons = TyphoonCollector(outbox, wait_seconds=typhoon_wait_seconds,
                                              collect=images is not None)
         self.wake = asyncio.Event()
+        # Per collection kind: failed signing attempts and when to try again.
+        self.signing_failures = {}
+        self.signing_retry_at = {}
         self.state = outbox.snapshot(clock())['status']
         self.state.update(running=True, gpsd_connected=False, relay_connected=False)
         self.state['images_enabled'] = images is not None
+        self.state['last_signing_error'] = None
 
     def _build_event(self, message, entries, *, include_image=True):
         if self.images is not None and include_image:
@@ -208,16 +232,104 @@ class Service:
                 return self.nostr.build_event(with_image(message, image_url), **image_options)
         return self.nostr.build_event(message)
 
+    def _count(self, name):
+        self.state[name] = self.state.get(name, 0) + 1
+
+    def _text(self, report):
+        try:
+            return report_message(report)
+        except Exception:
+            logger.exception('Report text unavailable report=%s; using decoder text', type(report).__name__)
+            return post_message(str(report), (report.nmea,), hashtags=('QZSS',))
+
+    def _fail_batch(self, collector, batch, message, label, now):
+        """Close a collection that cannot be summarized and post its reports one by one."""
+        discarded = []
+
+        def sign(row):
+            try:
+                text = message(row)
+            except Exception:
+                logger.exception('Saved %s report discarded; no text can be made for it', label)
+                discarded.append(row['report_key'])
+                return None
+            event = self.nostr.build_event(text)
+            return event.as_json(), event.id().to_hex()
+
+        try:
+            removed = collector.fail(batch, sign, now)
+        except sqlite3.Error:
+            raise
+        except Exception as error:
+            # Every report would need the same signer: keep the collection.
+            self._signing_failed(label, error, now)
+            return
+        self._signing_ok(label)
+        if removed:
+            logger.error('Removed %s damaged saved %s reports; they cannot be published', removed, label)
+        self._count('text_fallbacks')
+        for _ in range(len(discarded) + removed):
+            self._count('discarded_reports')
+        self.state['last_queued'] = now
+        self.wake.set()
+
+    def _summarize(self, collector, batch, summary, entries, single, label, now):
+        """Queue a collection summary, as text if only its image fails."""
+        try:
+            message = summary()
+        except Exception:
+            logger.exception('%s summary failed; publishing reports one by one', label)
+            self._fail_batch(collector, batch, single, label, now)
+            return
+        try:
+            event = self._build_event(message, entries, include_image=bool(entries))
+        except Exception:
+            logger.exception('%s summary image failed; publishing text', label)
+            try:
+                event = self.nostr.build_event(message)
+            except Exception as error:
+                self._signing_failed(label, error, now)
+                return
+            self._count('text_fallbacks')
+        self._signing_ok(label)
+        result = collector.complete(batch, event.as_json(), event.id().to_hex(), now)
+        if result == 'queued':
+            self.state['last_queued'] = now
+            logger.info('Queued %s summary event=%s', label, event.id().to_hex())
+
+    def _signing_failed(self, label, error, now):
+        """Keep the collection, back off, and log the 1st, 2nd, 4th, 8th... failure."""
+        failures = self.signing_failures.get(label, 0) + 1
+        self.signing_failures[label] = failures
+        self.signing_retry_at[label] = now + min(60, 2 ** min(failures - 1, 6))
+        self.state['last_signing_error'] = f'{type(error).__name__}: {error}'[:1000]
+        if failures & (failures - 1) == 0:
+            logger.error('%s summary could not be signed (failure %s); keeping it for a later attempt',
+                         label, failures, exc_info=error)
+
+    def _signing_ok(self, label):
+        if self.signing_failures.pop(label, None):
+            logger.info('%s summaries can be signed again', label)
+        self.signing_retry_at.pop(label, None)
+        self.state['last_signing_error'] = None
+
     def _full(self):
         self.state['dropped_full'] = self.state.get('dropped_full', 0) + 1
         self.state['last_delivery_error'] = 'Outbox full; received report could not be saved'
         logger.error('Outbox full; received report could not be saved')
 
-    def _enqueue(self, key, event, now):
+    def _enqueue(self, report, key, event, now):
         self.nankai.maintain(now)
         if self.typhoons is not None:
             self.typhoons.maintain(now)
-        return self.outbox.enqueue(key, event.as_json(), event.id().to_hex(), now)
+        result = self.outbox.enqueue(key, event.as_json(), event.id().to_hex(), now)
+        if result == 'queued':
+            self.state['last_queued'] = now
+            logger.info('Queued report=%s event=%s', type(report).__name__, event.id().to_hex())
+            self.wake.set()
+        elif result == 'full':
+            self._full()
+        return result
 
     async def accept(self, report):
         now = self.clock()
@@ -229,86 +341,121 @@ class Service:
         if self.typhoons is not None:
             self.typhoons.maintain(now)
         result = self.nankai.accept(report, now)
-        if result != 'immediate':
+        if result not in ('immediate', 'page'):
             if result == 'full':
                 self._full()
             elif result == 'buffered':
                 self.wake.set()
             return result
-        if self.typhoons is not None:
+        # A later page of a text whose summary failed is posted on its own,
+        # without the decoder's shared assembly of earlier pages.
+        page = result == 'page'
+        # Invalid/uncollected Nankai input must remain text-only. Topic images
+        # are selected only from validated complete/cancellation batches.
+        include_image = not isinstance(report, dcr.NankaiTroughEarthquake)
+        if not page and self.typhoons is not None:
             result = self.typhoons.accept(report, now)
-            if result != 'immediate':
+            if result == 'text':
+                include_image = False
+            elif result != 'immediate':
                 if result == 'full':
                     self._full()
                 elif result == 'buffered':
                     self.wake.set()
                 return result
-        # Invalid/uncollected Nankai input must remain text-only. Topic images
-        # are selected only from validated complete/cancellation batches.
-        include_image = not isinstance(report, dcr.NankaiTroughEarthquake)
         entries = ()
         if self.images is not None and include_image:
             try:
                 entries = (image_entry(report),)
-            except (ValueError, TypeError, OverflowError, AttributeError):
+            except Exception:
                 pass  # _build_event records the error and preserves the text.
-        event = self._build_event(report_message(report), entries, include_image=include_image)
-        result = self._enqueue(report_key(report), event, now)
-        if result == 'queued':
-            self.state['last_queued'] = now
-            logger.info('Queued report=%s event=%s', type(report).__name__, event.id().to_hex())
-            self.wake.set()
-        elif result == 'full':
-            self._full()
-        return result
+        try:
+            if page:
+                from shirasu.reports.nankai import late_page_message
+                message = late_page_message(report)
+            else:
+                message = report_message(report)
+            event = self._build_event(message, entries, include_image=include_image)
+        except Exception:
+            # One malformed report must not stop reception of every other
+            # report; only a failure to save stops the receiver.
+            logger.exception('Report could not be formatted report=%s; publishing text only', type(report).__name__)
+            self._count('text_fallbacks')
+            try:
+                event = self.nostr.build_event(self._text(report))
+            except Exception:
+                logger.exception('Report discarded report=%s; it cannot be published', type(report).__name__)
+                self._count('discarded_reports')
+                return 'failed'
+        return self._enqueue(report, report_key(report), event, now)
 
     async def publish_one(self):
-        from shirasu.reports.nankai import nankai_summary
+        from shirasu.reports.nankai import nankai_page_message, nankai_summary
         now = self.clock()
         self.nankai.maintain(now)
         if self.typhoons is not None:
             self.typhoons.maintain(now)
-        batch = self.nankai.due(now)
+        batch = self.nankai.due(now) if now >= self.signing_retry_at.get('Nankai', 0) else None
         if batch is not None:
             entries = ()
             if self.images is not None and getattr(self.images, 'supports_nankai_topic', False) is True:
                 try:
                     entries = nankai_topic_entries(batch)
-                except (ValueError, TypeError, OverflowError) as error:
+                except Exception as error:
                     logger.warning('Nankai image input unavailable: %s; publishing text', type(error).__name__)
-            event = self._build_event(nankai_summary(batch), entries, include_image=bool(entries))
-            result = self.nankai.complete(batch, event.as_json(), event.id().to_hex(), now)
-            if result == 'queued':
-                self.state['last_queued'] = now
-                logger.info('Queued Nankai summary event=%s', event.id().to_hex())
+            # Saved pages are not decoded again: that would replay them into
+            # the decoder's shared assembly.
+            self._summarize(self.nankai, batch, lambda: nankai_summary(batch), entries,
+                            lambda row: nankai_page_message(batch, row['page'], row['text'], row['nmea']),
+                            'Nankai', now)
         if self.typhoons is not None:
             from shirasu.reports.typhoon import typhoon_summary
-            batch = self.typhoons.due(self.clock())
+            batch = (self.typhoons.due(self.clock())
+                     if self.clock() >= self.signing_retry_at.get('typhoon', 0) else None)
             if batch is not None:
-                event = self._build_event(typhoon_summary(batch.reports, update=batch.update), batch.entries)
-                result = self.typhoons.complete(batch, event.as_json(), event.id().to_hex(), self.clock())
-                if result == 'queued':
-                    self.state['last_queued'] = self.clock()
-                    logger.info('Queued typhoon summary reports=%s event=%s',
-                                len(batch.entries), event.id().to_hex())
+                self._summarize(
+                    self.typhoons, batch, lambda: typhoon_summary(batch.reports, update=batch.update),
+                    batch.entries, lambda row: self._text(azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(
+                        row['received_ms'] / 1000, timezone.utc))), 'typhoon', self.clock())
         maintenance = self.outbox.maintain(self.clock())
         if maintenance['expired']:
             logger.warning('Expired %s undelivered reports; retry deadline reached', maintenance['expired'])
         record = self.outbox.next_due(self.clock())
         if record is None:
             return False
-        # Corrupt local state is not a transient network failure.
-        event = Event.from_json(record['event_json'])
-        if event.id().to_hex() != record['event_id'] or not event.verify():
-            raise RuntimeError('Invalid signed event in outbox')
+        try:
+            event = Event.from_json(record['event_json'])
+            valid = (event.id().to_hex() == record['event_id'] and event.verify()
+                     and event.author().to_hex() == record['identity'])
+        except Exception:
+            valid = False
+        if not valid:
+            # A damaged saved event can never be sent; resending would hold
+            # every later report behind it, and backups could not verify it.
+            self.outbox.mark_corrupt(record['key'], self.clock())
+            logger.error('Invalid signed event in outbox event=%s; quarantined', record['event_id'])
+            return True
         try:
             await self.nostr.send(event)
-        except (DeliveryError, NostrSdkError, TimeoutError, ConnectionError) as error:
+        except RejectedError as error:
+            # Retrying gets the same answer and would hold every later report.
+            self.outbox.mark_rejected(record['key'], str(error), self.clock())
+            self.state['last_delivery_error'] = str(error)[:1000]
+            logger.error('Delivery rejected event=%s reason=%s; continuing with later reports',
+                         record['event_id'], error)
+        except Exception as error:
+            # Any send failure, including unexpected SDK errors, is retried
+            # with backoff until the deadline or the attempt limit.
             delay = min(60, 2 ** min(record['attempts'], 6))
             self.outbox.mark_failed(record['key'], str(error), self.clock(), delay)
             self.state['last_delivery_error'] = str(error)[:1000]
-            logger.warning('Delivery failed event=%s attempt=%s retry_in=%ss reason=%s',
-                           record['event_id'], record['attempts'] + 1, delay, error)
+            # Expected network failures need no traceback; anything else does.
+            expected = isinstance(error, (DeliveryError, NostrSdkError, TimeoutError, ConnectionError))
+            logger.warning('Delivery failed event=%s attempt=%s retry_in=%ss reason=%s: %s',
+                           record['event_id'], record['attempts'] + 1, delay, type(error).__name__, error,
+                           exc_info=not expected)
+            if record['attempts'] + 1 >= MAX_ATTEMPTS:
+                logger.error('Giving up event=%s after %s attempts', record['event_id'], MAX_ATTEMPTS)
         else:
             self.outbox.mark_sent(record['key'], self.clock())
             self.state['last_published'] = self.clock()
@@ -343,7 +490,11 @@ class Service:
     async def monitor(self):
         last_log = 0
         while not self.stop.is_set():
-            self.state['relay_connected'] = await self.nostr.connected()
+            try:
+                self.state['relay_connected'] = await self.nostr.connected()
+            except Exception as error:
+                logger.warning('Relay status unavailable: %s: %s', type(error).__name__, error, exc_info=True)
+                self.state['relay_connected'] = False
             self.save_status()
             now = self.clock()
             if now - last_log >= 60:

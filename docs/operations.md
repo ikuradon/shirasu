@@ -84,6 +84,23 @@ docker compose exec -T shirasu python -m shirasu --status --format text
 docker compose exec -T shirasu python -m shirasu --history
 ```
 
+## 状態DB形式の更新（v1→v2）
+
+配送の`rejected`（拒否）・`corrupt`（破損の隔離）と集約の`failed`（まとめ失敗）を記録するため、
+状態DBの形式がv2になりました。新しい版は起動時に、配送・南海トラフ・台風の3つの記録を
+それぞれ別のトランザクションでv2へ移行します。各移行は途中で止まっても元に戻りますが、
+3つの間で止まると「配送はv2・台風はv1」のような途中の状態が残ります。この状態は新しい版を
+もう一度起動すれば残りの移行が進みます。v1のバックアップも`--verify-backup`で検証できます。
+
+1. `docker compose stop shirasu metrics backup`で全サービスを停止する。
+2. 上記の手動バックアップを取り、`--verify-backup`で検証する（`--format json`では`schema_version`が1）。
+   このバックアップは旧版へ戻すための唯一の手段なので、移行後も保管する。
+3. 新しい版で起動し、`--status`で稼働を確認する。途中で止まった場合も新しい版で起動し直す。
+
+旧版はv2（途中の状態を含む）のDBを開けません。旧版に戻すときは、手順2のバックアップを
+「DBの復元」の手順で戻します。更新後に受信・送信した記録はすべて失われるため、
+公開を再開する前に送信履歴と照合してください。
+
 ## 監視
 
 `metrics`サービスは`http://127.0.0.1:9016/metrics`を公開します。
