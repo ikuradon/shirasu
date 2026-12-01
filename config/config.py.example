@@ -6,10 +6,11 @@ RELAY_URLS = "wss://yabu.me/"
 
 # Retry an undelivered report until this age or 60 failed attempts, whichever
 # comes first (0 disables only the age limit). 60 attempts take about 54 minutes
-# when each fails at once and about 84 minutes when each times out after 30 s.
+# when each fails at once and about 84 minutes when each times out after 30 s,
+# so with the default hour a fast-failing outage hits the attempt limit first.
 # A report every configured relay refuses with invalid:, pow:, blocked: or
 # restricted: is set aside at once, so later reports are not held back.
-RETRY_MAX_AGE_SECONDS = 15 * 60
+RETRY_MAX_AGE_SECONDS = 60 * 60
 # Suppress a report until it has not been received for this long.
 # Keep at least 60 seconds longer than RETRY_MAX_AGE_SECONDS.
 DEDUP_SECONDS = 24 * 60 * 60
