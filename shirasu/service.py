@@ -198,9 +198,13 @@ class Service:
             self.typhoons = TyphoonCollector(outbox, wait_seconds=typhoon_wait_seconds,
                                              collect=images is not None)
         self.wake = asyncio.Event()
+        # Per collection kind: failed signing attempts and when to try again.
+        self.signing_failures = {}
+        self.signing_retry_at = {}
         self.state = outbox.snapshot(clock())['status']
         self.state.update(running=True, gpsd_connected=False, relay_connected=False)
         self.state['images_enabled'] = images is not None
+        self.state['last_signing_error'] = None
 
     def _build_event(self, message, entries, *, include_image=True):
         if self.images is not None and include_image:
@@ -256,10 +260,11 @@ class Service:
             removed = collector.fail(batch, sign, now)
         except sqlite3.Error:
             raise
-        except Exception:
+        except Exception as error:
             # Every report would need the same signer: keep the collection.
-            logger.exception('%s reports could not be signed; keeping them for a later attempt', label)
+            self._signing_failed(label, error, now)
             return
+        self._signing_ok(label)
         if removed:
             logger.error('Removed %s damaged saved %s reports; they cannot be published', removed, label)
         self._count('text_fallbacks')
@@ -282,14 +287,31 @@ class Service:
             logger.exception('%s summary image failed; publishing text', label)
             try:
                 event = self.nostr.build_event(message)
-            except Exception:
-                logger.exception('%s summary could not be signed; keeping it for a later attempt', label)
+            except Exception as error:
+                self._signing_failed(label, error, now)
                 return
             self._count('text_fallbacks')
+        self._signing_ok(label)
         result = collector.complete(batch, event.as_json(), event.id().to_hex(), now)
         if result == 'queued':
             self.state['last_queued'] = now
             logger.info('Queued %s summary event=%s', label, event.id().to_hex())
+
+    def _signing_failed(self, label, error, now):
+        """Keep the collection, back off, and log the 1st, 2nd, 4th, 8th... failure."""
+        failures = self.signing_failures.get(label, 0) + 1
+        self.signing_failures[label] = failures
+        self.signing_retry_at[label] = now + min(60, 2 ** min(failures - 1, 6))
+        self.state['last_signing_error'] = f'{type(error).__name__}: {error}'[:1000]
+        if failures & (failures - 1) == 0:
+            logger.error('%s summary could not be signed (failure %s); keeping it for a later attempt',
+                         label, failures, exc_info=error)
+
+    def _signing_ok(self, label):
+        if self.signing_failures.pop(label, None):
+            logger.info('%s summaries can be signed again', label)
+        self.signing_retry_at.pop(label, None)
+        self.state['last_signing_error'] = None
 
     def _full(self):
         self.state['dropped_full'] = self.state.get('dropped_full', 0) + 1
@@ -373,7 +395,7 @@ class Service:
         self.nankai.maintain(now)
         if self.typhoons is not None:
             self.typhoons.maintain(now)
-        batch = self.nankai.due(now)
+        batch = self.nankai.due(now) if now >= self.signing_retry_at.get('Nankai', 0) else None
         if batch is not None:
             entries = ()
             if self.images is not None and getattr(self.images, 'supports_nankai_topic', False) is True:
@@ -388,7 +410,8 @@ class Service:
                             'Nankai', now)
         if self.typhoons is not None:
             from shirasu.reports.typhoon import typhoon_summary
-            batch = self.typhoons.due(self.clock())
+            batch = (self.typhoons.due(self.clock())
+                     if self.clock() >= self.signing_retry_at.get('typhoon', 0) else None)
             if batch is not None:
                 self._summarize(
                     self.typhoons, batch, lambda: typhoon_summary(batch.reports, update=batch.update),
