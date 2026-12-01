@@ -177,8 +177,7 @@ def webp_response(response, reference_png):
     digest = hashlib.sha256(data).hexdigest()
     expected = {'content-type': 'image/webp', 'content-length': str(len(data)),
                 'x-content-type-options': 'nosniff', 'etag': '"' + digest + '"',
-                'cache-control': 'public, max-age=31536000, immutable',
-                'vercel-cdn-cache-control': 'public, max-age=31536000'}
+                'cache-control': 'public, max-age=31536000, immutable'}
     require(all(headers.get(name) == value for name, value in expected.items()), 'WebP HTTP contract differs')
     return {'sha256': digest, 'bytes': len(data), 'width': size[0], 'height': size[1],
             'etag': expected['etag'], 'mime': 'image/webp', 'pixel_exact': True}
@@ -256,8 +255,7 @@ def request_contract(request, path, original):
     require(head['status'] == '200 OK' and not head['body'], 'WebP HEAD status/body differs')
     expected = {'content-type': 'image/webp', 'content-length': str(original['bytes']),
                 'etag': original['etag'], 'x-content-type-options': 'nosniff',
-                'cache-control': 'public, max-age=31536000, immutable',
-                'vercel-cdn-cache-control': 'public, max-age=31536000'}
+                'cache-control': 'public, max-age=31536000, immutable'}
     require(all(head['headers'].get(key) == value for key, value in expected.items()), 'WebP HEAD headers differ')
     conditional = request(path, etag=original['etag'], accept='image/png')
     require(conditional['status'] == '304 Not Modified' and not conditional['body'], 'WebP conditional GET differs')

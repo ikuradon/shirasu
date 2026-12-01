@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Build a minimal Vercel source directory without receiver secrets or state."""
+"""Build a minimal image service source directory without receiver secrets or state."""
 
 import argparse
-import json
 from pathlib import Path
 import shutil
 
@@ -136,16 +135,6 @@ def prepare(destination, *, include_preview=False):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
     shutil.copyfile(ROOT / 'image_service/requirements.txt', destination / 'requirements.txt')
-    (destination / 'api').mkdir()
-    (destination / 'api/image.py').write_text('from image_service.app import app\n')
-    (destination / '.python-version').write_text('3.12\n')
-    (destination / 'vercel.json').write_text(json.dumps({
-        '$schema': 'https://openapi.vercel.sh/vercel.json',
-        # Leave room for a nationwide regional map to fall back to its summary
-        # after bounded label placement, including a cold Python process.
-        'functions': {'api/image.py': {'maxDuration': 60}},
-        'rewrites': [{'source': '/(.*)', 'destination': '/api/image'}],
-    }, indent=2) + '\n')
     return destination
 
 

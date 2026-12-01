@@ -334,7 +334,6 @@ class RendererTests(unittest.TestCase):
         self.assertEqual(get['status'], '200 OK')
         self.assert_png(get['body'])
         self.assertIn('immutable', get['headers']['Cache-Control'])
-        self.assertEqual(get['headers']['Vercel-CDN-Cache-Control'], 'public, max-age=31536000')
         self.assertEqual(get['headers']['ETag'], '"' + hashlib.sha256(get['body']).hexdigest() + '"')
         self.assertNotIn('Set-Cookie', get['headers'])
         head = request(path, 'HEAD')
