@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from shirasu.outbox import Outbox, event_id_prefix, read_event, read_history, read_status
+from shirasu.outbox import MAX_ATTEMPTS, Outbox, event_id_prefix, read_event, read_history, read_status
 
 
 def signed_note(event_id):
@@ -28,6 +28,58 @@ class OutboxTests(unittest.TestCase):
     def enqueue(self, box, key, now, event_id=None):
         event_id = event_id or key + '-event'
         return box.enqueue(key, signed_note(event_id), event_id, now)
+
+    def test_rejected_event_leaves_the_queue_but_still_suppresses_duplicates(self):
+        box = self.open()
+        self.enqueue(box, 'warning', 10)
+        self.enqueue(box, 'later', 11)
+        box.mark_rejected('warning', 'blocked: banned', 12)
+        self.assertEqual(box.next_due(12)['key'], 'later')
+        self.assertEqual(self.enqueue(box, 'warning', 13), 'duplicate')
+        self.assertEqual(box.snapshot(13)['counts']['rejected'], 1)
+        history = read_history(self.path, state='rejected')
+        self.assertEqual([event['last_error'] for event in history['events']], ['blocked: banned'])
+
+    def test_retries_stop_at_the_attempt_limit_even_without_a_deadline(self):
+        box = self.open(max_age_seconds=0)
+        self.enqueue(box, 'warning', 0)
+        self.enqueue(box, 'later', 0.1)
+        for attempt in range(MAX_ATTEMPTS):
+            self.assertEqual(box.next_due(attempt)['key'], 'warning')
+            box.mark_failed('warning', 'timeout', attempt, 0)
+        self.assertEqual(box.next_due(MAX_ATTEMPTS)['key'], 'later')
+        self.assertEqual(box.snapshot(MAX_ATTEMPTS)['counts']['expired'], 1)
+
+    def test_head_blocked_time_is_visible_once_delivery_has_failed(self):
+        box = self.open()
+        self.enqueue(box, 'warning', 10)
+        self.assertEqual(box.snapshot(15)['head_blocked_seconds'], 0)
+        box.mark_failed('warning', 'timeout', 15, 1)
+        self.assertEqual(box.snapshot(40)['head_blocked_seconds'], 30)
+        self.assertEqual(read_status(self.path, 40)['head_blocked_seconds'], 30)
+
+    def test_version_1_database_is_migrated_to_allow_rejected_events(self):
+        self.path.parent.mkdir(parents=True)
+        with sqlite3.connect(self.path) as connection:
+            connection.execute('''
+                CREATE TABLE events (
+                    identity TEXT NOT NULL, key TEXT NOT NULL, event_json TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('pending', 'sent', 'expired')),
+                    attempts INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL,
+                    last_seen REAL NOT NULL, next_attempt_at REAL NOT NULL, sent_at REAL,
+                    last_error TEXT NOT NULL DEFAULT '', PRIMARY KEY (identity, key)
+                )
+            ''')
+            connection.execute('''INSERT INTO events (identity, key, event_json, event_id, state,
+                created_at, last_seen, next_attempt_at) VALUES ('account-a', 'warning', ?, 'warning-event',
+                'pending', 10, 10, 10)''', (signed_note('warning-event'),))
+            connection.execute('PRAGMA user_version = 1')
+        connection.close()
+        box = self.open()
+        box.mark_rejected('warning', 'invalid: bad tag', 12)
+        self.assertEqual(box.snapshot(12)['counts']['rejected'], 1)
+        self.assertEqual(box.connection.execute('PRAGMA user_version').fetchone()[0], 2)
 
     def test_unacknowledged_event_survives_restart_with_same_signature_and_id(self):
         box = self.open()
