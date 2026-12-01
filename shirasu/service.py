@@ -205,6 +205,8 @@ class Service:
         self.signing_errors = {}
         self.state = outbox.snapshot(clock())['status']
         self.state.update(running=True, gpsd_connected=False, relay_connected=False)
+        # The last relay state actually read, for logging its changes.
+        self.relay_seen_connected = False
         self.state['images_enabled'] = images is not None
         self.state['last_signing_error'] = None
 
@@ -496,18 +498,21 @@ class Service:
         last_log = 0
         last_repair = None
         while not self.stop.is_set():
-            was_connected = self.state['relay_connected']
             try:
-                self.state['relay_connected'] = await self.nostr.connected()
+                connected = await self.nostr.connected()
             except Exception as error:
                 logger.warning('Relay status unavailable: %s: %s', type(error).__name__, error, exc_info=True)
+                # Unknown counts as disconnected for health, but is not a change.
                 self.state['relay_connected'] = False
-            # The SDK reconnects on its own and logs nothing here: record when
-            # the relay became unreachable and when it came back.
-            if self.state['relay_connected'] and not was_connected:
-                logger.info('Relay connected')
-            elif was_connected and not self.state['relay_connected']:
-                logger.warning('Relay connection lost; the SDK keeps reconnecting and reports wait in the outbox')
+            else:
+                self.state['relay_connected'] = connected
+                # The SDK reconnects on its own and logs nothing here: record
+                # when the relays became unreachable and when they came back.
+                if connected and not self.relay_seen_connected:
+                    logger.info('Relay connected')
+                elif self.relay_seen_connected and not connected:
+                    logger.warning('Relay connection lost; the SDK keeps reconnecting and reports wait in the outbox')
+                self.relay_seen_connected = connected
             now = self.clock()
             # Checking every saved frame is costly: do it well within the
             # backup interval (hourly by default), not on every status save.
