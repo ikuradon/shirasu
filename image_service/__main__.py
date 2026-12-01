@@ -34,9 +34,9 @@ def main():
         from image_service.app import app
 
         class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
-            # Renderers share one lock, so threads only keep health checks and
-            # 304s responsive. Bound them; further connections wait in the
-            # listen queue and are refused beyond it.
+            # Renderers share one lock (conditional GETs render too), so threads
+            # only let health checks through while a slot is free. Bound them;
+            # further connections wait in the listen queue and are refused beyond it.
             daemon_threads = True
             request_queue_size = 16
             slots = BoundedSemaphore(8)
