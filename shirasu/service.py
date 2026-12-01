@@ -496,11 +496,18 @@ class Service:
         last_log = 0
         last_repair = None
         while not self.stop.is_set():
+            was_connected = self.state['relay_connected']
             try:
                 self.state['relay_connected'] = await self.nostr.connected()
             except Exception as error:
                 logger.warning('Relay status unavailable: %s: %s', type(error).__name__, error, exc_info=True)
                 self.state['relay_connected'] = False
+            # The SDK reconnects on its own and logs nothing here: record when
+            # the relay became unreachable and when it came back.
+            if self.state['relay_connected'] and not was_connected:
+                logger.info('Relay connected')
+            elif was_connected and not self.state['relay_connected']:
+                logger.warning('Relay connection lost; the SDK keeps reconnecting and reports wait in the outbox')
             now = self.clock()
             # Checking every saved frame is costly: do it well within the
             # backup interval (hourly by default), not on every status save.

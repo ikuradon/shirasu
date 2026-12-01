@@ -382,6 +382,24 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await task
         self.assertFalse(read_status(self.path, now=self.clock())['status']['relay_connected'])
 
+    async def test_monitor_logs_when_the_relay_connection_is_lost_and_restored(self):
+        # The SDK reconnects by itself and writes nothing to Python logging, so
+        # without this the logs never say when the relay was unreachable.
+        states = iter([True, True, False, False, True])
+
+        def connected():
+            self.stop.set()
+            return next(states)
+        self.nostr.connected.side_effect = connected
+        for _ in range(5):
+            self.stop.clear()
+            await self.service.monitor()
+
+        def messages(level, text):
+            return [call for call in getattr(main.logger, level).call_args_list if text in call.args[0]]
+        self.assertEqual(len(messages('info', 'Relay connected')), 2)
+        self.assertEqual(len(messages('warning', 'Relay connection lost')), 1)
+
 
 class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
