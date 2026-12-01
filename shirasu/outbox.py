@@ -16,8 +16,10 @@ import time
 
 
 SCHEMA_VERSION = 2
-# A failure that keeps repeating must not hold the FIFO head forever, even
-# when the retry deadline is disabled. About an hour at the 60 second backoff.
+# A failed event is retried until RETRY_MAX_AGE_SECONDS or this many failed
+# attempts, whichever comes first, so the FIFO head is never held forever.
+# With the backoff, 60 attempts take about 54 minutes when each fails at once
+# and about 84 minutes when each runs into the 30 second send timeout.
 MAX_ATTEMPTS = 60
 EVENTS_TABLE = '''
     CREATE TABLE IF NOT EXISTS {} (
@@ -77,8 +79,8 @@ def _snapshot(connection, identity, now):
         'oldest_pending_at': oldest,
         'oldest_pending_age_seconds': None if oldest is None else max(0.0, now - oldest),
         'next_attempt_at': pending['next_attempt_at'] if pending is not None else None,
-        # Time the FIFO head has held back later reports since delivery started failing.
-        'head_blocked_seconds': max(0.0, now - oldest) if pending is not None and pending['attempts'] else 0,
+        # Age of the FIFO head while its delivery is being retried; later reports wait behind it.
+        'retrying_head_age_seconds': max(0.0, now - oldest) if pending is not None and pending['attempts'] else 0,
         'status': status,
         'status_updated_at': updated,
     }

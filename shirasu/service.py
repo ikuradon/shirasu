@@ -79,8 +79,8 @@ class Settings:
                     and settings.nankai_wait_seconds >= settings.retry_max_age)):
             raise ValueError('Nankai wait must be 1..300 seconds and shorter than the retry lifetime')
         if not settings.retry_max_age:
-            logger.warning('RETRY_MAX_AGE_SECONDS is 0: undelivered reports never expire and are '
-                           'retried up to %s times before being given up', MAX_ATTEMPTS)
+            logger.warning('RETRY_MAX_AGE_SECONDS is 0: the retry time limit is disabled; an undelivered '
+                           'report is still given up after %s failed attempts', MAX_ATTEMPTS)
         return settings
 
 

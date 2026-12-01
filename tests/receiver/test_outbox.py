@@ -47,16 +47,27 @@ class OutboxTests(unittest.TestCase):
         for attempt in range(MAX_ATTEMPTS):
             self.assertEqual(box.next_due(attempt)['key'], 'warning')
             box.mark_failed('warning', 'timeout', attempt, 0)
+        self.assertEqual(box.snapshot(MAX_ATTEMPTS)['counts']['pending'], 1)
         self.assertEqual(box.next_due(MAX_ATTEMPTS)['key'], 'later')
         self.assertEqual(box.snapshot(MAX_ATTEMPTS)['counts']['expired'], 1)
 
-    def test_head_blocked_time_is_visible_once_delivery_has_failed(self):
+    def test_retrying_head_age_is_visible_once_delivery_has_failed(self):
         box = self.open()
         self.enqueue(box, 'warning', 10)
-        self.assertEqual(box.snapshot(15)['head_blocked_seconds'], 0)
+        self.assertEqual(box.snapshot(15)['retrying_head_age_seconds'], 0)
         box.mark_failed('warning', 'timeout', 15, 1)
-        self.assertEqual(box.snapshot(40)['head_blocked_seconds'], 30)
-        self.assertEqual(read_status(self.path, 40)['head_blocked_seconds'], 30)
+        self.assertEqual(box.snapshot(40)['retrying_head_age_seconds'], 30)
+        self.assertEqual(read_status(self.path, 40)['retrying_head_age_seconds'], 30)
+
+    def test_retry_age_ends_retries_when_it_comes_before_the_attempt_limit(self):
+        box = self.open(max_age_seconds=900)
+        self.enqueue(box, 'warning', 0)
+        self.enqueue(box, 'later', 0.1)
+        box.mark_failed('warning', 'timeout', 899, 0)
+        self.assertEqual(box.next_due(899)['key'], 'warning')
+        box.mark_failed('warning', 'timeout', 900, 0)
+        self.assertEqual(box.next_due(900)['key'], 'later')
+        self.assertEqual(box.snapshot(900)['counts']['expired'], 1)
 
     def test_version_1_database_is_migrated_to_allow_rejected_events(self):
         self.path.parent.mkdir(parents=True)

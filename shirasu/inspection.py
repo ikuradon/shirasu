@@ -90,7 +90,7 @@ def format_status(snapshot, now):
         ('最終送信', _relative(state.get('last_published'), now, '未送信')),
         ('送信待ち', f"{counts.get('pending', 0)}件"),
         ('最古の送信待ち', '-' if pending_age is None else _duration(max(0, pending_age))),
-        ('先頭の停滞', _duration(max(0, _number(snapshot.get('head_blocked_seconds')) or 0))),
+        ('再送中の先頭の経過', _duration(max(0, _number(snapshot.get('retrying_head_age_seconds')) or 0))),
         ('送信済み', f"{counts.get('sent', 0)}件"),
         ('期限切れ', f"{counts.get('expired', 0)}件"),
         ('拒否', f"{counts.get('rejected', 0)}件"),
