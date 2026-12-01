@@ -104,16 +104,21 @@ class DeliveryError(Exception):
 
 
 class RejectedError(DeliveryError):
-    """Every relay refused the event for a reason a retry cannot change."""
+    """Every configured relay refused the event in a way resending cannot fix.
+
+    With the current relay settings, sending the same signed event again gets
+    the same answer; blocked: or restricted: may change only if the relay's own
+    registration or permissions change.
+    """
 
 
-# NIP-01 OK message prefixes that the same signed event will always get again.
-PERMANENT_REJECTIONS = ('invalid:', 'blocked:', 'pow:', 'restricted:')
+# NIP-01 OK prefixes that the same signed event gets again on every resend.
+PERMANENT_REJECTIONS = ('invalid', 'pow', 'blocked', 'restricted')
 
 
 def is_permanent_rejection(reason):
-    reason = reason.lower()
-    return reason.startswith(PERMANENT_REJECTIONS) or 'too large' in reason
+    code, separator, _ = reason.partition(':')
+    return bool(separator) and code in PERMANENT_REJECTIONS
 
 
 class Nostr:
@@ -158,9 +163,10 @@ class Nostr:
         for url, reason in result.failed.items():
             logger.warning('Relay rejected event=%s relay=%s reason=%s', event.id().to_hex(), url, reason)
         if not result.success:
-            reasons = list(result.failed.values())
-            if reasons and all(is_permanent_rejection(reason) for reason in reasons):
-                raise RejectedError('Every relay rejected the event: ' + '; '.join(reasons))
+            failed = {str(url): reason for url, reason in result.failed.items()}
+            if (set(failed) == {str(url) for url in self.urls}
+                    and all(is_permanent_rejection(reason) for reason in failed.values())):
+                raise RejectedError('Every relay rejected the event: ' + '; '.join(failed.values()))
             raise DeliveryError('No Nostr relay accepted the event')
 
     async def close(self):
