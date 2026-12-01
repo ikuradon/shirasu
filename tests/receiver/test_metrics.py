@@ -41,7 +41,7 @@ class MetricsTests(unittest.TestCase):
         box.enqueue('warning', '{}', 'event-id', self.now - 20)
         box.mark_failed('warning', 'timeout', self.now - 19, 1)
         values = self.collector.collect()
-        self.assertEqual(values['head_blocked_seconds'], 20)
+        self.assertEqual(values['retrying_head_age_seconds'], 20)
         self.assertEqual(values['rejected_reports'], 1)
 
     def test_missing_database_is_visible_and_is_not_created(self):
