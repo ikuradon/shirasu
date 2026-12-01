@@ -11,7 +11,6 @@ import unittest
 import zlib
 
 from tools.release.compare_release_preview import compare
-from shirasu.reports.publication import ATTRIBUTION
 
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
@@ -110,7 +109,7 @@ class ReleasePreviewTests(unittest.TestCase):
 
     def test_generated_hashtag_footer_requires_exact_signed_tags_alongside_imeta(self):
         row = self.exported['posts'][0]
-        text = row['text'].replace('\n---\n', '\n\n#QZSS #南海トラフ #訓練\n\n' + ATTRIBUTION + '\n---\n')
+        text = row['text'].replace('\n---\n', '\n\n#QZSS #南海トラフ #訓練\n---\n')
         manifest_path = self.gallery / 'manifest.json'
         manifest = json.loads(manifest_path.read_text())
         manifest['cases'][0]['posts'][0]['text'] = text

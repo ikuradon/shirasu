@@ -19,7 +19,6 @@ from tests.posting_helpers import hashtag_tags
 from shirasu.images.alt import image_alt_text
 from shirasu.images.publication import ImagePublisher
 from shirasu.outbox import Outbox
-from shirasu.reports.format import ATTRIBUTION
 from tools.preview.gallery_catalog import _field_variant, load_cases
 from tools.preview.gallery_timeline import plan_timeline
 from tools.preview.timeline_catalog import load_scenarios
@@ -106,8 +105,6 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(event.kind().as_u16(), 1)
                     self.assertEqual(event.author().to_hex(), nostr.identity)
                     content = event.content()
-                    self.assertEqual(content.count(ATTRIBUTION), 1)
-                    self.assertEqual(post.text.count(ATTRIBUTION), 1)
                     self.assertEqual([tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 't'],
                                      hashtag_tags(event))
                     urls = [url for url in image_inputs if content.startswith(url + '\n\n')]

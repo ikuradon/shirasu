@@ -8,7 +8,7 @@ import azarashi
 from azarashi.reports import dcr
 
 from shirasu.reports.publication import (
-    ATTRIBUTION, message_hashtags, post_message, report_hashtags,
+    LEGACY_ATTRIBUTION, message_hashtags, post_message, report_hashtags,
 )
 from shirasu.reports.typhoon import typhoon_summary
 from tests.qzqsm_samples import decode_reports, manifest
@@ -22,7 +22,7 @@ class PostHashtagTests(unittest.TestCase):
         body = '受信本文 #台風\nhttps://example.test/#地震\n---\n引用\n\n'
         sentences = ('first #洪水', 'second #津波')
         text = post_message(body, iter(sentences), hashtags=('QZSS', '海上警報'))
-        self.assertEqual(text, body + '\n\n#QZSS #海上警報\n\n' + ATTRIBUTION
+        self.assertEqual(text, body + '\n\n#QZSS #海上警報'
                          + '\n---\nNMEA: first #洪水\nNMEA: second #津波')
         self.assertEqual(message_hashtags(text), ('qzss', '海上警報'))
         self.assertEqual(message_hashtags('https://images.example.test/#火山\n\n' + text),
@@ -31,20 +31,22 @@ class PostHashtagTests(unittest.TestCase):
     def test_duplicate_case_variants_are_one_display_tag_and_one_lowercase_index(self):
         text = post_message('本文', ('record',),
                             hashtags=('qzss', 'QZSS', 'Lアラート', 'lアラート', '訓練'))
-        self.assertIn('\n\n#QZSS #Lアラート #訓練\n\n', text)
+        self.assertIn('\n\n#QZSS #Lアラート #訓練\n---\n', text)
         self.assertEqual(message_hashtags(text), ('qzss', 'lアラート', '訓練'))
         duplicate = text.replace('#QZSS #Lアラート', '#QZSS #QZSS #Lアラート #lアラート')
         self.assertEqual(message_hashtags(duplicate), ('qzss', 'lアラート', '訓練'))
 
-    def test_existing_source_notice_is_kept_once_when_tags_are_added(self):
-        for body in ('本文\n\n' + ATTRIBUTION, '本文\n' + ATTRIBUTION):
-            text = post_message(body, ('record',), hashtags=('QZSS', '台風'))
-            self.assertEqual(text, '本文\n\n#QZSS #台風\n\n' + ATTRIBUTION + '\n---\nNMEA: record')
-            self.assertEqual(message_hashtags(text), ('qzss', '台風'))
+    def test_new_posts_have_no_source_notice_and_saved_posts_with_one_still_have_tags(self):
+        text = post_message('本文', ('record',), hashtags=('QZSS', '台風'))
+        self.assertEqual(text, '本文\n\n#QZSS #台風\n---\nNMEA: record')
+        self.assertEqual(message_hashtags(text), ('qzss', '台風'))
+        saved = '本文\n\n#QZSS #台風\n\n' + LEGACY_ATTRIBUTION + '\n---\nNMEA: record'
+        self.assertEqual(message_hashtags(saved), ('qzss', '台風'))
+        self.assertEqual(message_hashtags(saved.replace(LEGACY_ATTRIBUTION, '任意のリンク')), ())
 
     def test_legacy_posts_and_hashtags_inside_received_text_are_not_indexed(self):
         for body in ('#台風', '引用\n\n#QZSS #地震\n\n引用続き',
-                     '引用\n\n#QZSS #洪水\n\n' + ATTRIBUTION + '\n---\nNMEA: quoted\n引用続き'):
+                     '引用\n\n#QZSS #洪水\n\n' + LEGACY_ATTRIBUTION + '\n---\nNMEA: quoted\n引用続き'):
             self.assertEqual(message_hashtags(post_message(body, ('record',))), ())
         self.assertEqual(message_hashtags('#QZSS #台風'), ())
 
@@ -54,7 +56,7 @@ class PostHashtagTests(unittest.TestCase):
                      '#QZSS  #台風', '#QZSS\t#台風', '#QZSS #台風\n#津波'):
             with self.subTest(line=line):
                 self.assertEqual(message_hashtags(text.replace('#QZSS #台風', line)), ())
-        for changed in (text.replace(ATTRIBUTION, '任意のリンク'), text + '\n末尾への追記',
+        for changed in (text + '\n末尾への追記',
                         text.replace('NMEA: record', '本文の続き')):
             self.assertEqual(message_hashtags(changed), ())
 
