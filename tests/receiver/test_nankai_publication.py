@@ -319,6 +319,46 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('NMEA: ' + second.nmea, self.nostr.send.await_args.args[0].content())
         validate_storage(self.outbox.connection)
 
+    async def test_completed_pages_damaged_later_are_repaired_for_backups(self):
+        self.reopen(images=False)
+        pages = [nankai_page(b'FIRST', number=1, total=3), nankai_page(b'SECOND', number=2, total=3),
+                 nankai_page(b'THIRD', number=3, total=3)]
+        for page in pages:
+            await self.service.accept(page)
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        with self.outbox.connection:
+            self.outbox.connection.execute("UPDATE nankai_reports SET text = 'FIRST' WHERE page = 1")
+            self.outbox.connection.execute("UPDATE nankai_reports SET nmea = '$QZQSM,55,broken*00' WHERE page = 2")
+        with self.assertRaises(ValueError):
+            validate_storage(self.outbox.connection)
+        self.nostr.connected.side_effect = lambda: self.stop.set() or True
+        await self.service.monitor()
+        validate_storage(self.outbox.connection)
+        rows = self.outbox.connection.execute('SELECT page, text FROM nankai_reports ORDER BY page').fetchall()
+        self.assertEqual([(row['page'], row['text']) for row in rows],
+                         [(1, b'FIRST' + bytes(13)), (3, b'THIRD' + bytes(13))])
+        # Including the removed page: a completed issuance is not posted again.
+        for page in pages[1:]:
+            self.assertEqual(await self.service.accept(page), 'duplicate')
+        self.assertFalse(await self.service.publish_one())
+        validate_storage(self.outbox.connection)
+
+    async def test_notified_page_damaged_later_does_not_leave_an_empty_collection(self):
+        self.reopen(images=False)
+        await self.service.accept(nankai_page(b'FIRST', number=1, total=2))
+        self.clock.now += 180
+        self.assertTrue(await self.service.publish_one())
+        with self.outbox.connection:
+            self.outbox.connection.execute("UPDATE nankai_reports SET nmea = '$QZQSM,55,broken*00'")
+        self.nostr.connected.side_effect = lambda: self.stop.set() or True
+        await self.service.monitor()
+        validate_storage(self.outbox.connection)
+        late = nankai_page(b'SECOND', number=2, total=2)
+        self.assertEqual(await self.service.accept(late), 'queued')
+        self.assertTrue(await self.service.publish_one())
+        self.assertIn('SECOND', self.nostr.send.await_args.args[0].content())
+
     async def test_timeout_notifies_once_without_a_fragment_then_late_completion_posts_full_text(self):
         self.reopen(images=False)
         first = nankai_page(b'PARTIAL_TEXT_ONLY', number=1, total=2)
