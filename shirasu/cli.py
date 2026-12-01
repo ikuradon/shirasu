@@ -81,7 +81,7 @@ def main(argv=None):
     group.add_argument('--verify-backup', type=backup_path, metavar='FILE',
                        help='validate a standalone state backup without changing it')
     parser.add_argument('--format', choices=('text', 'json'), help='output format for inspection and backup commands')
-    parser.add_argument('--state', choices=('pending', 'sent', 'expired', 'rejected'), help='filter --history by delivery state')
+    parser.add_argument('--state', choices=('pending', 'sent', 'expired', 'rejected', 'corrupt'), help='filter --history by delivery state')
     parser.add_argument('--limit', type=int, help='maximum history rows (default: 20, maximum: 1000)')
     parser.add_argument('--input-format', choices=('nmea', 'ubx'), help='preview input format (default: nmea)')
     parser.add_argument('--received-at', type=received_at, help='preview reference date/time with timezone (default: current UTC time)')

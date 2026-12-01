@@ -394,14 +394,15 @@ class Service:
             return False
         try:
             event = Event.from_json(record['event_json'])
-            valid = event.id().to_hex() == record['event_id'] and event.verify()
+            valid = (event.id().to_hex() == record['event_id'] and event.verify()
+                     and event.author().to_hex() == record['identity'])
         except Exception:
             valid = False
         if not valid:
             # A damaged saved event can never be sent; resending would hold
-            # every later report behind it.
-            self.outbox.mark_rejected(record['key'], 'Invalid signed event in outbox', self.clock())
-            logger.error('Invalid signed event in outbox event=%s; set aside', record['event_id'])
+            # every later report behind it, and backups could not verify it.
+            self.outbox.mark_corrupt(record['key'], self.clock())
+            logger.error('Invalid signed event in outbox event=%s; quarantined', record['event_id'])
             return True
         try:
             await self.nostr.send(event)
