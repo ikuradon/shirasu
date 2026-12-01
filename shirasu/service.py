@@ -22,7 +22,7 @@ from nostr_sdk import (
     RelayStatus, RelayUrl, SignerAuthenticator, Tag,
 )
 
-from shirasu.outbox import MAX_ATTEMPTS, Outbox, report_key
+from shirasu.outbox import DEFAULT_RETRY_MAX_AGE_SECONDS, MAX_ATTEMPTS, Outbox, report_key
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
@@ -41,7 +41,7 @@ class Settings:
     gpsd_host: str
     gpsd_port: int
     state_path: str = 'state/shirasu.sqlite3'
-    retry_max_age: float = 3600
+    retry_max_age: float = DEFAULT_RETRY_MAX_AGE_SECONDS
     dedup_seconds: float = 86400
     max_pending: int = 1000
     read_timeout: float = 30
@@ -54,7 +54,7 @@ class Settings:
         settings = cls(
             config.SECRET_KEY, config.RELAY_URLS, config.GPSD_HOST, config.GPSD_PORT,
             state_path=os.environ.get('SHIRASU_STATE_PATH', 'state/shirasu.sqlite3'),
-            retry_max_age=float(getattr(config, 'RETRY_MAX_AGE_SECONDS', 3600)),
+            retry_max_age=float(getattr(config, 'RETRY_MAX_AGE_SECONDS', DEFAULT_RETRY_MAX_AGE_SECONDS)),
             dedup_seconds=float(getattr(config, 'DEDUP_SECONDS', 86400)),
             max_pending=int(getattr(config, 'MAX_PENDING', 1000)),
             read_timeout=float(getattr(config, 'GPSD_READ_TIMEOUT', 30)),

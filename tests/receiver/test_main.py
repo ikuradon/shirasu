@@ -372,6 +372,23 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.service.publish_one())
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['sent'], 1)
 
+    async def test_immediate_failures_keep_a_report_for_the_whole_retry_hour(self):
+        # With the real backoff, 60 immediate failures end after 54 minutes;
+        # the attempt limit must leave the hour to the retry deadline.
+        created = self.clock()
+        await self.service.accept(self.report)
+        self.nostr.send.side_effect = main.DeliveryError('relay not connected')
+        while self.clock() - created < 3599:
+            due = self.outbox.snapshot(self.clock())['next_attempt_at']
+            self.clock.now = min(max(due, self.clock()), created + 3599)
+            await self.service.publish_one()
+        self.assertEqual(self.nostr.send.await_count, 65)
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['pending'], 1)
+        self.clock.now = created + 3600
+        self.assertFalse(await self.service.publish_one())
+        snapshot = self.outbox.snapshot(self.clock())
+        self.assertEqual((snapshot['counts']['expired'], snapshot['expired_total']), (1, 1))
+
     async def test_health_recovers_after_an_outage_expires_every_waiting_report(self):
         await self.service.accept(self.report)
         self.nostr.send.side_effect = main.DeliveryError('relay unavailable')

@@ -96,6 +96,8 @@ class MetricsTests(unittest.TestCase):
         values = self.collector.collect()
         self.assertEqual((values['healthy'], values['delivery_failed']), (1, 0))
         self.assertEqual((values['expired_reports'], values['rejected_reports']), (1, 1))
+        self.assertEqual(values['expired_reports_total'], 1)
+        self.assertIn('# TYPE shirasu_expired_reports_total counter\n', self.collector.render().decode())
 
     def test_stale_heartbeat_is_unhealthy_even_if_receiver_saved_running(self):
         box = self.open()

@@ -51,6 +51,23 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(box.next_due(MAX_ATTEMPTS)['key'], 'later')
         self.assertEqual(box.snapshot(MAX_ATTEMPTS)['counts']['expired'], 1)
 
+    def test_expired_total_counts_both_expiry_paths_and_survives_purging(self):
+        box = self.open(max_age_seconds=10, dedup_seconds=20)
+        self.enqueue(box, 'aged', 0)
+        self.enqueue(box, 'limited', 0)
+        box.mark_failed('limited', 'timeout', 11, 0)
+        self.assertEqual(box.snapshot(11)['expired_total'], 1)
+        box.maintain(11)
+        self.assertEqual(box.snapshot(11)['expired_total'], 2)
+        box.maintain(12)
+        box.mark_failed('limited', 'timeout', 12, 0)
+        self.assertEqual(box.snapshot(12)['expired_total'], 2)
+        box.maintain(40)
+        snapshot = read_status(self.path, 40)
+        self.assertEqual((snapshot['counts']['expired'], snapshot['expired_total']), (0, 2))
+        # The receiver saves its own status keys and must not overwrite it.
+        self.assertNotIn('expired_reports_total', snapshot['status'])
+
     def test_retrying_head_age_is_visible_once_delivery_has_failed(self):
         box = self.open()
         self.enqueue(box, 'warning', 10)

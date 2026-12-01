@@ -16,12 +16,16 @@ import time
 
 
 SCHEMA_VERSION = 2
+DEFAULT_RETRY_MAX_AGE_SECONDS = 3600
 # A failed event is retried until RETRY_MAX_AGE_SECONDS or this many failed
 # attempts, whichever comes first, so the FIFO head is never held forever.
-# With the backoff, 60 attempts take about 54 minutes when each fails at once
-# and about 84 minutes when each runs into the 30 second send timeout, so with
-# the default hour the attempt limit ends a fast-failing outage first.
-MAX_ATTEMPTS = 60
+# With the backoff the 66th attempt comes 3603 seconds after the first when
+# each fails at once, so the default hour ends retries first.  The limit still
+# applies when the age limit is disabled (0) or set longer than an hour.
+MAX_ATTEMPTS = 66
+# Status row counting every expiry; kept out of the receiver's own status so
+# its periodic saves cannot overwrite it, and it survives purging.
+EXPIRED_TOTAL = 'expired_reports_total'
 EVENTS_TABLE = '''
     CREATE TABLE IF NOT EXISTS {} (
         identity TEXT NOT NULL,
@@ -68,9 +72,13 @@ def _snapshot(connection, identity, now):
     ).fetchone()
     status = {}
     updated = {}
+    expired_total = 0
     for row in connection.execute(
         'SELECT name, value, updated_at FROM status WHERE identity = ?', (identity,),
     ):
+        if row['name'] == EXPIRED_TOTAL:
+            expired_total = json.loads(row['value'])
+            continue
         status[row['name']] = json.loads(row['value'])
         updated[row['name']] = row['updated_at']
     oldest = pending['created_at'] if pending is not None else None
@@ -82,6 +90,7 @@ def _snapshot(connection, identity, now):
         'next_attempt_at': pending['next_attempt_at'] if pending is not None else None,
         # Age of the FIFO head while its delivery is being retried; later reports wait behind it.
         'retrying_head_age_seconds': max(0.0, now - oldest) if pending is not None and pending['attempts'] else 0,
+        'expired_total': expired_total,
         'status': status,
         'status_updated_at': updated,
     }
@@ -175,7 +184,7 @@ def read_event(path, event_id, *, identity=None):
 
 
 class Outbox:
-    def __init__(self, path, identity, dedup_seconds=86400, max_age_seconds=3600,
+    def __init__(self, path, identity, dedup_seconds=86400, max_age_seconds=DEFAULT_RETRY_MAX_AGE_SECONDS,
                  max_pending=1000):
         if not isinstance(identity, str) or not identity:
             raise ValueError('An identity is required')
@@ -235,6 +244,14 @@ class Outbox:
             self.connection.close()
             raise
 
+    def _count_expired(self, count, now):
+        if count:
+            self.connection.execute('''
+                INSERT INTO status (identity, name, value, updated_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT(identity, name) DO UPDATE
+                SET value = CAST(value AS INTEGER) + excluded.value, updated_at = excluded.updated_at
+            ''', (self.identity, EXPIRED_TOTAL, count, now))
+
     def _maintain(self, now):
         expired = 0
         if self.max_age_seconds:
@@ -242,6 +259,7 @@ class Outbox:
                 UPDATE events SET state = 'expired'
                 WHERE identity = ? AND state = 'pending' AND created_at <= ?
             ''', (self.identity, now - self.max_age_seconds)).rowcount
+            self._count_expired(expired, now)
         purged = self.connection.execute('''
             DELETE FROM events
             WHERE identity = ? AND state != 'pending' AND last_seen <= ?
@@ -358,14 +376,18 @@ class Outbox:
         if retry_delay < 0:
             raise ValueError('retry_delay must be nonnegative')
         with self.connection:
-            self.connection.execute('''
+            updated = self.connection.execute('''
                 UPDATE events
                 SET attempts = attempts + 1, last_error = ?, next_attempt_at = ?,
                     state = CASE WHEN (? > 0 AND created_at <= ?) OR attempts + 1 >= ?
                                  THEN 'expired' ELSE state END
                 WHERE identity = ? AND key = ? AND state = 'pending'
             ''', (str(error)[:1000], now + retry_delay, self.max_age_seconds,
-                  now - self.max_age_seconds, MAX_ATTEMPTS, self.identity, key))
+                  now - self.max_age_seconds, MAX_ATTEMPTS, self.identity, key)).rowcount
+            if updated and self.connection.execute(
+                    'SELECT state FROM events WHERE identity = ? AND key = ?',
+                    (self.identity, key)).fetchone()['state'] == 'expired':
+                self._count_expired(1, now)
 
     def mark_rejected(self, key, error, now):
         """Take an event every relay refused for good out of the FIFO.
