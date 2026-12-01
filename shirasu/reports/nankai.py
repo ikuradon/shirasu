@@ -19,9 +19,9 @@ from azarashi.definitions.qzss.dcr.report_classification import report_classific
 from azarashi.reports.dcr import NankaiTroughEarthquake
 
 from shirasu.images.protocol import _nmea
+from shirasu.outbox import report_key
 from shirasu.reports.format import JST, _header
 from shirasu.reports.publication import post_message
-from shirasu.reports.typhoon import report_identity
 
 
 SCHEMA_VERSION = '1'
@@ -180,7 +180,7 @@ class NankaiCollector:
             group, issued, classification, information, serial, page, total, received_ms = _metadata(report)
         except (AttributeError, TypeError, ValueError, OverflowError):
             return 'immediate'
-        key = report_identity(report)
+        key = report_key(report)
         with self.connection:
             self._maintain(now)
             self.outbox._maintain(now)
