@@ -18,7 +18,7 @@ import time
 import azarashi
 from azarashi.reports import dcr, dcx
 from nostr_sdk import (
-    ClientBuilder, Event, EventBuilder, Keys, Kind,
+    ClientBuilder, Event, EventBuilder, Keys, Kind, NostrSdkError,
     RelayStatus, RelayUrl, SignerAuthenticator, Tag,
 )
 
@@ -272,24 +272,6 @@ class Service:
         self.state['last_received'] = now
         if not is_publishable(report):
             return 'ignored'
-        try:
-            return self._accept(report, now)
-        except sqlite3.Error:
-            raise
-        except Exception:
-            # One malformed report must not stop reception of every other
-            # report; only a failure to save stops the receiver.
-            logger.exception('Report processing failed report=%s; publishing text only', type(report).__name__)
-            self._count('text_fallbacks')
-            try:
-                key, event = report_key(report), self.nostr.build_event(self._text(report))
-            except Exception:
-                logger.exception('Report discarded report=%s; it cannot be published', type(report).__name__)
-                self._count('discarded_reports')
-                return 'failed'
-            return self._enqueue(report, key, event, now)
-
-    def _accept(self, report, now):
         # Capacity is shared by signed events and both durable collectors.
         self.nankai.maintain(now)
         if self.typhoons is not None:
@@ -316,9 +298,21 @@ class Service:
         if self.images is not None and include_image:
             try:
                 entries = (image_entry(report),)
-            except (ValueError, TypeError, OverflowError, AttributeError):
+            except Exception:
                 pass  # _build_event records the error and preserves the text.
-        event = self._build_event(report_message(report), entries, include_image=include_image)
+        try:
+            event = self._build_event(report_message(report), entries, include_image=include_image)
+        except Exception:
+            # One malformed report must not stop reception of every other
+            # report; only a failure to save stops the receiver.
+            logger.exception('Report could not be formatted report=%s; publishing text only', type(report).__name__)
+            self._count('text_fallbacks')
+            try:
+                event = self.nostr.build_event(self._text(report))
+            except Exception:
+                logger.exception('Report discarded report=%s; it cannot be published', type(report).__name__)
+                self._count('discarded_reports')
+                return 'failed'
         return self._enqueue(report, report_key(report), event, now)
 
     async def publish_one(self):
@@ -333,7 +327,7 @@ class Service:
             if self.images is not None and getattr(self.images, 'supports_nankai_topic', False) is True:
                 try:
                     entries = nankai_topic_entries(batch)
-                except (ValueError, TypeError, OverflowError) as error:
+                except Exception as error:
                     logger.warning('Nankai image input unavailable: %s; publishing text', type(error).__name__)
             try:
                 event = self._build_event(nankai_summary(batch), entries, include_image=bool(entries))
@@ -371,10 +365,17 @@ class Service:
         record = self.outbox.next_due(self.clock())
         if record is None:
             return False
-        # Corrupt local state is not a transient network failure.
-        event = Event.from_json(record['event_json'])
-        if event.id().to_hex() != record['event_id'] or not event.verify():
-            raise RuntimeError('Invalid signed event in outbox')
+        try:
+            event = Event.from_json(record['event_json'])
+            valid = event.id().to_hex() == record['event_id'] and event.verify()
+        except Exception:
+            valid = False
+        if not valid:
+            # A damaged saved event can never be sent; resending would hold
+            # every later report behind it.
+            self.outbox.mark_rejected(record['key'], 'Invalid signed event in outbox', self.clock())
+            logger.error('Invalid signed event in outbox event=%s; set aside', record['event_id'])
+            return True
         try:
             await self.nostr.send(event)
         except RejectedError as error:
@@ -389,8 +390,11 @@ class Service:
             delay = min(60, 2 ** min(record['attempts'], 6))
             self.outbox.mark_failed(record['key'], str(error), self.clock(), delay)
             self.state['last_delivery_error'] = str(error)[:1000]
+            # Expected network failures need no traceback; anything else does.
+            expected = isinstance(error, (DeliveryError, NostrSdkError, TimeoutError, ConnectionError))
             logger.warning('Delivery failed event=%s attempt=%s retry_in=%ss reason=%s: %s',
-                           record['event_id'], record['attempts'] + 1, delay, type(error).__name__, error)
+                           record['event_id'], record['attempts'] + 1, delay, type(error).__name__, error,
+                           exc_info=not expected)
             if record['attempts'] + 1 >= MAX_ATTEMPTS:
                 logger.error('Giving up event=%s after %s attempts', record['event_id'], MAX_ATTEMPTS)
         else:
@@ -430,7 +434,7 @@ class Service:
             try:
                 self.state['relay_connected'] = await self.nostr.connected()
             except Exception as error:
-                logger.warning('Relay status unavailable: %s: %s', type(error).__name__, error)
+                logger.warning('Relay status unavailable: %s: %s', type(error).__name__, error, exc_info=True)
                 self.state['relay_connected'] = False
             self.save_status()
             now = self.clock()
