@@ -127,7 +127,8 @@ class RestoreJobTests(unittest.TestCase):
         self.assertNotIn('fixture ', json.dumps(result))
         self.assertEqual(candidate.verify_bundle(self.output / 'candidate')['files'], self.manifest['files'])
         self.assertEqual(self.alias.call_count, 2)
-        self.anonymous.assert_called_once_with(self.receipt['images'])
+        self.anonymous.assert_called_once_with(self.receipt['images'],
+                                               {'receiver': 'linux/arm64', 'renderer': 'linux/arm64'})
 
     def test_distribution_revision_restores_without_changing_renderer_version(self):
         self.receipt.update(schema_version=2, release_tag='images-v5-r1', platform='linux/arm64')
@@ -281,20 +282,22 @@ class AnonymousPullTests(unittest.TestCase):
                 directory = Path(command[2])
                 self.assertTrue(directory.is_dir())
                 self.assertEqual(list(directory.iterdir()), [])
-                self.assertEqual(command[3:], ['pull', '--platform', 'linux/amd64', image['reference']])
+                self.assertEqual(command[3:], ['pull', '--platform', platform, image['reference']])
                 paths.append(directory)
                 return ''
             self.assertEqual(command, ['docker', 'image', 'inspect', '--format', '{{.Id}}',
                                        image['reference']])
             return image['image_id']
 
-        with patch.object(check.publication, 'run', side_effect=run):
-            check.verify_anonymous_pull({'renderer': image})
-        self.assertEqual(len(paths), 1)
-        self.assertFalse(paths[0].exists())
+        # Older receipts recorded an arm64 renderer; newer ones an amd64 one.
+        for platform in ('linux/arm64', 'linux/amd64'):
+            with patch.object(check.publication, 'run', side_effect=run):
+                check.verify_anonymous_pull({'renderer': image}, {'renderer': platform})
+        self.assertEqual(len(paths), 2)
+        self.assertFalse(any(path.exists() for path in paths))
         with patch.object(check.publication, 'run', side_effect=['', IDS['receiver']]):
             with self.assertRaisesRegex(ValueError, 'different image ID'):
-                check.verify_anonymous_pull({'renderer': image})
+                check.verify_anonymous_pull({'renderer': image}, {'renderer': 'linux/amd64'})
 
 
 if __name__ == '__main__':

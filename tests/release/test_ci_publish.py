@@ -327,6 +327,7 @@ class CIPublishTests(unittest.TestCase):
                 self.assertEqual(result['version'], 'v5')
                 self.assertEqual(result['release_tag'], expected_tag)
                 self.assertEqual(result['platform'], 'linux/arm64')
+                self.assertEqual(result['platforms'], {'receiver': 'linux/arm64', 'renderer': 'linux/amd64'})
                 self.assertNotEqual(result['images']['receiver']['reference'].split('@')[1], RECEIVER)
         return calls, commands
 

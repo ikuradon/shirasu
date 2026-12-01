@@ -24,7 +24,7 @@ from tools.release.prepare_ci_artifact import verify_public
 from tools.release.prepare_release_candidate import verify_bundle
 from tools.release.prepare_release_compose import inspect_image
 from tools.release.restore_release_candidate import extract_app, validate_receipt
-from tools.release.release_identity import DEFAULT_RELEASE_TAG, RELEASE_PLATFORM, RENDERER_PLATFORM, RELEASE_TAG_RE, validate_release_tag
+from tools.release.release_identity import DEFAULT_RELEASE_TAG, PLATFORMS, RELEASE_PLATFORM, RENDERER_PLATFORM, RELEASE_TAG_RE, validate_release_tag
 
 
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
@@ -280,7 +280,7 @@ def publish(check_root, receiver_image, renderer_image, *, release_tag=None):
             and verify_public(renderer_public) == renderer_evidence,
             'Candidate or public evidence changed during upload')
     receipt = {'schema_version': 2, 'version': manifest['candidate_version'], 'release_tag': tag,
-               'platform': RELEASE_PLATFORM,
+               'platform': RELEASE_PLATFORM, 'platforms': dict(PLATFORMS),
                'source_commit': ctx['sha'], 'candidate_manifest_sha256': manifest['manifest_sha256'],
                'run': {key: ctx[key] for key in ('repository', 'id', 'attempt')}, 'images': pinned}
     validate_receipt(receipt, (bundle / 'candidate-manifest.json').read_bytes())
