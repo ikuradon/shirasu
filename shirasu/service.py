@@ -114,6 +114,7 @@ class RejectedError(DeliveryError):
 
 # NIP-01 OK prefixes that the same signed event gets again on every resend.
 PERMANENT_REJECTIONS = ('invalid', 'pow', 'blocked', 'restricted')
+REPAIR_INTERVAL_SECONDS = 300
 
 
 def is_permanent_rejection(reason):
@@ -493,15 +494,21 @@ class Service:
 
     async def monitor(self):
         last_log = 0
+        last_repair = None
         while not self.stop.is_set():
             try:
                 self.state['relay_connected'] = await self.nostr.connected()
             except Exception as error:
                 logger.warning('Relay status unavailable: %s: %s', type(error).__name__, error, exc_info=True)
                 self.state['relay_connected'] = False
-            removed = self.nankai.repair_saved()
-            if removed:
-                logger.error('Removed %s damaged saved Nankai reports; backups could not verify them', removed)
+            now = self.clock()
+            # Checking every saved frame is costly: do it well within the
+            # backup interval (hourly by default), not on every status save.
+            if last_repair is None or now - last_repair >= REPAIR_INTERVAL_SECONDS:
+                removed = self.nankai.repair_saved()
+                if removed:
+                    logger.error('Removed %s damaged saved Nankai reports; backups could not verify them', removed)
+                last_repair = now
             self.save_status()
             now = self.clock()
             if now - last_log >= 60:

@@ -338,8 +338,11 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         rows = self.outbox.connection.execute('SELECT page, text FROM nankai_reports ORDER BY page').fetchall()
         self.assertEqual([(row['page'], row['text']) for row in rows],
                          [(1, b'FIRST' + bytes(13)), (3, b'THIRD' + bytes(13))])
-        self.assertEqual(await self.service.accept(pages[2]), 'duplicate')
+        # Including the removed page: a completed issuance is not posted again.
+        for page in pages[1:]:
+            self.assertEqual(await self.service.accept(page), 'duplicate')
         self.assertFalse(await self.service.publish_one())
+        validate_storage(self.outbox.connection)
 
     async def test_notified_page_damaged_later_does_not_leave_an_empty_collection(self):
         self.reopen(images=False)
