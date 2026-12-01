@@ -627,8 +627,15 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.service.publish_one())
         self.assertEqual(self.service.typhoons.pending_count(), 2)
         self.assertNotIn('discarded_reports', self.service.state)
+        self.assertIn('signer unavailable', self.service.state['last_signing_error'])
+        # The collection backs off instead of trying the signer on every loop.
+        attempts = self.nostr.build_event.call_count
+        self.assertFalse(await self.service.publish_one())
+        self.assertEqual(self.nostr.build_event.call_count, attempts)
         self.nostr.build_event.side_effect = build_event
+        self.clock.now += 1
         self.assertTrue(await self.service.publish_one())
+        self.assertIsNone(self.service.state['last_signing_error'])
         self.assertIn('受信した2時点', self.nostr.send.await_args.args[0].content())
 
     async def test_undecodable_saved_point_does_not_stop_publication(self):
