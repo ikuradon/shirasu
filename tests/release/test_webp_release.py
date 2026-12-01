@@ -14,7 +14,6 @@ from unittest.mock import patch
 from PIL import Image
 
 from shirasu.images import protocol as image_protocol
-from shirasu.reports.publication import ATTRIBUTION
 from tools.release import check_webp_release as check
 
 
@@ -106,7 +105,7 @@ class WebPReleaseTests(unittest.TestCase):
             check.webp_response(response(webp), other.getvalue())
 
     def test_footer_tags_are_required_with_webp_metadata_and_text_only_posts(self):
-        text = TEXT.replace('\n---\n', '\n\n#QZSS #気象情報\n\n' + ATTRIBUTION + '\n---\n')
+        text = TEXT.replace('\n---\n', '\n\n#QZSS #気象情報\n---\n')
         for image in (True, False):
             row = post()
             t_tags = [['t', 'qzss'], ['t', '気象情報']]

@@ -11,7 +11,7 @@ from azarashi.definitions.qzss.dcr.marine_warning_code import marine_warning_cod
 from azarashi.definitions.qzss.dcr.report_classification import report_classification
 from azarashi.reports import dcr
 
-from shirasu.reports.format import ATTRIBUTION, post_message, report_message
+from shirasu.reports.format import post_message, report_message
 from shirasu.reports.publication import report_hashtags
 from tests.qzqsm_samples import decode_reports, manifest
 from tests.receiver.test_dcx_instructions import evacuation_report, mtinfo_report
@@ -24,16 +24,10 @@ RECEIVED_AT = datetime(2026, 11, 8, 3, tzinfo=timezone.utc)
 
 
 class PostMessageTests(unittest.TestCase):
-    def test_notice_preserves_body_whitespace_separators_and_original_frame_order(self):
+    def test_body_whitespace_separators_and_original_frame_order_are_preserved(self):
         body = '通報本文\n---\n引用内の NMEA: 例\n\n'
-        notice = '出典・利用条件：https://github.com/ikuradon/shirasu/blob/main/licenses/README.md'
         text = post_message(body, iter((DCX, DCR)))
-        self.assertEqual(text, body + '\n\n' + notice +
-                         f'\n---\nNMEA: {DCX}\nNMEA: {DCR}')
-
-    def test_existing_final_notice_is_not_added_twice(self):
-        body = '通報本文\n\n' + ATTRIBUTION
-        self.assertEqual(post_message(body, (DCR,)), body + f'\n---\nNMEA: {DCR}')
+        self.assertEqual(text, body + f'\n---\nNMEA: {DCX}\nNMEA: {DCR}')
 
 
 class MessageFormatTests(unittest.TestCase):
@@ -67,7 +61,7 @@ class MessageFormatTests(unittest.TestCase):
             '・関東海域南部\n'
             '・沿海州南部沖\n'
             '・能登沖\n'
-            f'\n#QZSS #海上警報\n\n{ATTRIBUTION}\n---\nNMEA: {MARINE}'
+            f'\n#QZSS #海上警報\n---\nNMEA: {MARINE}'
         )
         self.assertEqual(report_message(self.report), expected)
 
@@ -138,7 +132,7 @@ class MessageFormatTests(unittest.TestCase):
         self.assertEqual(report_message(self.report),
                          '【海上警報】発表（通常）\n'
                          '発表時刻：11月8日 17:35 JST\n'
-                         f'\n#QZSS #海上警報\n\n{ATTRIBUTION}\n---\nNMEA: {MARINE}')
+                         f'\n#QZSS #海上警報\n---\nNMEA: {MARINE}')
 
     def test_jst_conversion_handles_a_utc_date_boundary(self):
         self.report.report_time = datetime(2026, 12, 31, 16, 5, tzinfo=timezone.utc)
