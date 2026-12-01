@@ -6,6 +6,7 @@ report, so a retry after a crash uses the same Nostr event ID.
 """
 
 from contextlib import contextmanager
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -15,6 +16,12 @@ import time
 
 
 SCHEMA_VERSION = 1
+
+
+def report_key(report):
+    """Deduplication key matching decoder equality, independent of receipt time or satellite PRN."""
+    prefix = f'{report.message_type}:{type(report).__name__}:'.encode()
+    return hashlib.sha256(prefix + bytes(report.raw)).hexdigest()
 
 
 def _timestamp(value):

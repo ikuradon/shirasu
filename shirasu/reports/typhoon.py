@@ -14,6 +14,7 @@ import re
 import azarashi
 from azarashi.reports.dcr import Typhoon
 
+from shirasu.outbox import report_key
 from shirasu.reports.publication import post_message, report_hashtags
 
 
@@ -34,12 +35,6 @@ def _aware(value):
     if not isinstance(value, datetime) or value.utcoffset() is None:
         raise ValueError('A timezone-aware report time is required')
     return value.astimezone(timezone.utc)
-
-
-def report_identity(report):
-    """Same identity as the original single-report outbox, without satellite ID."""
-    prefix = f'{report.message_type}:{type(report).__name__}:'.encode()
-    return hashlib.sha256(prefix + bytes(report.raw)).hexdigest()
 
 
 def _group_key(storm, issued, information):
@@ -204,7 +199,7 @@ class TyphoonCollector:
             group, storm, issued, information, slot, received_ms = _metadata(report)
         except (AttributeError, TypeError, ValueError, OverflowError):
             return 'immediate'
-        key = report_identity(report)
+        key = report_key(report)
         with self.connection:
             self._maintain(now)
             self.outbox._maintain(now)
@@ -445,7 +440,7 @@ def validate_storage(connection):
             raise ValueError('Cannot decode stored typhoon report') from error
         if (derived != row['group_key'] or storm != group['storm_key'] or issued != group['issued_at']
                 or information != group['information_type'] or slot != row['slot_key']
-                or report_identity(report) != row['report_key']):
+                or report_key(report) != row['report_key']):
             raise ValueError('Stored typhoon report does not match its identity or group')
         if row['state'] in ('pending', 'done'):
             group_id = (row['identity'], row['group_key'])

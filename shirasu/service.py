@@ -6,7 +6,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 import fcntl
-import hashlib
 import logging
 import math
 import os
@@ -21,7 +20,7 @@ from nostr_sdk import (
     RelayStatus, RelayUrl, SignerAuthenticator, Tag,
 )
 
-from shirasu.outbox import Outbox
+from shirasu.outbox import Outbox, report_key
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
@@ -145,12 +144,6 @@ class Nostr:
 
     async def close(self):
         await self.client.shutdown()
-
-
-def report_key(report):
-    # Match decoder equality, independent of receipt time or satellite PRN.
-    prefix = f'{report.message_type}:{type(report).__name__}:'.encode()
-    return hashlib.sha256(prefix + bytes(report.raw)).hexdigest()
 
 
 def is_publishable(report):
