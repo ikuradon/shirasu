@@ -258,21 +258,34 @@ class Outbox:
             raise ValueError('key, event_json and event_id must be nonempty strings')
         with self.connection:
             self._maintain(now)
-            existing = self.connection.execute('''
-                UPDATE events SET last_seen = MAX(last_seen, ?)
-                WHERE identity = ? AND key = ?
-            ''', (now, self.identity, key)).rowcount
-            if existing:
+            if self._refresh(key, now):
                 return 'duplicate'
             if self.pending_count() >= self.max_pending:
                 return 'full'
-            self.connection.execute('''
-                INSERT INTO events
-                    (identity, key, event_json, event_id, state,
-                     created_at, last_seen, next_attempt_at)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
-            ''', (self.identity, key, event_json, event_id, now, now, now))
+            self._insert(key, event_json, event_id, now)
             return 'queued'
+
+    def _refresh(self, key, now):
+        return self.connection.execute('''
+            UPDATE events SET last_seen = MAX(last_seen, ?)
+            WHERE identity = ? AND key = ?
+        ''', (now, self.identity, key)).rowcount
+
+    def _insert(self, key, event_json, event_id, now):
+        self.connection.execute('''
+            INSERT INTO events
+                (identity, key, event_json, event_id, state,
+                 created_at, last_seen, next_attempt_at)
+            VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
+        ''', (self.identity, key, event_json, event_id, now, now, now))
+
+    def _save(self, key, event_json, event_id, now):
+        """In the caller's transaction, save an event that replaces a buffered report.
+
+        No capacity check: the buffered report already counted towards it.
+        """
+        if not self._refresh(key, now):
+            self._insert(key, event_json, event_id, now)
 
     def pending_count(self):
         """Capacity used by signed deliveries and unfinished page/point batches."""

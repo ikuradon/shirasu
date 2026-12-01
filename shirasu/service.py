@@ -238,22 +238,58 @@ class Service:
             logger.exception('Report text unavailable report=%s; using decoder text', type(report).__name__)
             return post_message(str(report), (report.nmea,), hashtags=('QZSS',))
 
-    def _fail_batch(self, collector, batch, message, now):
+    def _fail_batch(self, collector, batch, message, label, now):
         """Close a collection that cannot be summarized and post its reports one by one."""
-        self._count('text_fallbacks')
+        discarded = []
 
-        def sign(nmea, received_ms):
+        def sign(row):
             try:
-                event = self.nostr.build_event(message(nmea, received_ms))
+                text = message(row)
             except Exception:
-                logger.exception('Saved report discarded; it cannot be published')
-                self._count('discarded_reports')
+                logger.exception('Saved %s report discarded; no text can be made for it', label)
+                discarded.append(row['report_key'])
                 return None
+            event = self.nostr.build_event(text)
             return event.as_json(), event.id().to_hex()
 
-        collector.fail(batch, sign, now)
+        try:
+            removed = collector.fail(batch, sign, now)
+        except sqlite3.Error:
+            raise
+        except Exception:
+            # Every report would need the same signer: keep the collection.
+            logger.exception('%s reports could not be signed; keeping them for a later attempt', label)
+            return
+        if removed:
+            logger.error('Removed %s damaged saved %s reports; they cannot be published', removed, label)
+        self._count('text_fallbacks')
+        for _ in range(len(discarded) + removed):
+            self._count('discarded_reports')
         self.state['last_queued'] = now
         self.wake.set()
+
+    def _summarize(self, collector, batch, summary, entries, single, label, now):
+        """Queue a collection summary, as text if only its image fails."""
+        try:
+            message = summary()
+        except Exception:
+            logger.exception('%s summary failed; publishing reports one by one', label)
+            self._fail_batch(collector, batch, single, label, now)
+            return
+        try:
+            event = self._build_event(message, entries, include_image=bool(entries))
+        except Exception:
+            logger.exception('%s summary image failed; publishing text', label)
+            try:
+                event = self.nostr.build_event(message)
+            except Exception:
+                logger.exception('%s summary could not be signed; keeping it for a later attempt', label)
+                return
+            self._count('text_fallbacks')
+        result = collector.complete(batch, event.as_json(), event.id().to_hex(), now)
+        if result == 'queued':
+            self.state['last_queued'] = now
+            logger.info('Queued %s summary event=%s', label, event.id().to_hex())
 
     def _full(self):
         self.state['dropped_full'] = self.state.get('dropped_full', 0) + 1
@@ -289,17 +325,19 @@ class Service:
             elif result == 'buffered':
                 self.wake.set()
             return result
+        # Invalid/uncollected Nankai input must remain text-only. Topic images
+        # are selected only from validated complete/cancellation batches.
+        include_image = not isinstance(report, dcr.NankaiTroughEarthquake)
         if self.typhoons is not None:
             result = self.typhoons.accept(report, now)
-            if result != 'immediate':
+            if result == 'text':
+                include_image = False
+            elif result != 'immediate':
                 if result == 'full':
                     self._full()
                 elif result == 'buffered':
                     self.wake.set()
                 return result
-        # Invalid/uncollected Nankai input must remain text-only. Topic images
-        # are selected only from validated complete/cancellation batches.
-        include_image = not isinstance(report, dcr.NankaiTroughEarthquake)
         entries = ()
         if self.images is not None and include_image:
             try:
@@ -322,7 +360,7 @@ class Service:
         return self._enqueue(report, report_key(report), event, now)
 
     async def publish_one(self):
-        from shirasu.reports.nankai import nankai_summary
+        from shirasu.reports.nankai import nankai_page_message, nankai_summary
         now = self.clock()
         self.nankai.maintain(now)
         if self.typhoons is not None:
@@ -335,36 +373,19 @@ class Service:
                     entries = nankai_topic_entries(batch)
                 except Exception as error:
                     logger.warning('Nankai image input unavailable: %s; publishing text', type(error).__name__)
-            try:
-                event = self._build_event(nankai_summary(batch), entries, include_image=bool(entries))
-            except Exception:
-                logger.exception('Nankai summary failed; publishing pages one by one')
-                # Decoding saved pages would replay them into the decoder's
-                # shared assembly, so each page is posted with its raw record.
-                self._fail_batch(self.nankai, batch, lambda nmea, received_ms: post_message(
-                    '【南海トラフ地震関連情報】本文をまとめられなかったため、受信したページを個別に投稿します。',
-                    (nmea,), hashtags=('QZSS', '南海トラフ')), now)
-            else:
-                result = self.nankai.complete(batch, event.as_json(), event.id().to_hex(), now)
-                if result == 'queued':
-                    self.state['last_queued'] = now
-                    logger.info('Queued Nankai summary event=%s', event.id().to_hex())
+            # Saved pages are not decoded again: that would replay them into
+            # the decoder's shared assembly.
+            self._summarize(self.nankai, batch, lambda: nankai_summary(batch), entries,
+                            lambda row: nankai_page_message(batch, row['page'], row['text'], row['nmea']),
+                            'Nankai', now)
         if self.typhoons is not None:
             from shirasu.reports.typhoon import typhoon_summary
             batch = self.typhoons.due(self.clock())
             if batch is not None:
-                try:
-                    event = self._build_event(typhoon_summary(batch.reports, update=batch.update), batch.entries)
-                except Exception:
-                    logger.exception('Typhoon summary failed; publishing points one by one')
-                    self._fail_batch(self.typhoons, batch, lambda nmea, received_ms: self._text(azarashi.decode(
-                        nmea, timestamp=datetime.fromtimestamp(received_ms / 1000, timezone.utc))), self.clock())
-                else:
-                    result = self.typhoons.complete(batch, event.as_json(), event.id().to_hex(), self.clock())
-                    if result == 'queued':
-                        self.state['last_queued'] = self.clock()
-                        logger.info('Queued typhoon summary reports=%s event=%s',
-                                    len(batch.entries), event.id().to_hex())
+                self._summarize(
+                    self.typhoons, batch, lambda: typhoon_summary(batch.reports, update=batch.update),
+                    batch.entries, lambda row: self._text(azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(
+                        row['received_ms'] / 1000, timezone.utc))), 'typhoon', self.clock())
         maintenance = self.outbox.maintain(self.clock())
         if maintenance['expired']:
             logger.warning('Expired %s undelivered reports; retry deadline reached', maintenance['expired'])
