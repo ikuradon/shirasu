@@ -17,7 +17,7 @@ from tools.release import publish_ci_release as publication
 from tools.release.prepare_release_candidate import MAX_MANIFEST_BYTES, verify_bundle
 from tools.release.prepare_release_compose import prepare as prepare_compose
 from tools.release.restore_release_candidate import read_json, restore, validate_receipt
-from tools.release.release_identity import receipt_tag
+from tools.release.release_identity import image_platforms, receipt_tag
 
 
 def require(condition, message):
@@ -54,11 +54,12 @@ def current_release(repository, tag, source):
     return release
 
 
-def verify_anonymous_pull(images):
+def verify_anonymous_pull(images, platforms):
     """Prove the fixed public images can be pulled with an empty client config."""
     with tempfile.TemporaryDirectory(prefix='shirasu-anonymous-ghcr-') as directory:
-        for image in images.values():
-            publication.run(['docker', '--config', directory, 'pull', image['reference']])
+        for role, image in images.items():
+            publication.run(['docker', '--config', directory, 'pull', '--platform', platforms[role],
+                             image['reference']])
             actual = publication.run(['docker', 'image', 'inspect', '--format', '{{.Id}}',
                                       image['reference']]).strip()
             require(actual == image['image_id'], 'Anonymous pull returned a different image ID')
@@ -101,7 +102,7 @@ def verify(release_path, manifest_path, output):
 
     status('running')
     try:
-        verify_anonymous_pull(receipt['images'])
+        verify_anonymous_pull(receipt['images'], image_platforms(receipt))
         restored = restore(release_path, manifest_path, output / 'candidate')
         require(restored['candidate_manifest_sha256'] == receipt['candidate_manifest_sha256']
                 and restored['source_commit'] == ctx['sha']
@@ -141,6 +142,7 @@ def verify(release_path, manifest_path, output):
             'schema_version': 1, 'mode': 'ci-restore', 'version': receipt['version'],
             'source_commit': ctx['sha'], 'release_tag': tag,
             'platform': receipt.get('platform'),
+            'platforms': image_platforms(receipt),
             'candidate_manifest_sha256': receipt['candidate_manifest_sha256'],
             'run': {key: ctx[key] for key in ('repository', 'id', 'attempt')},
             'publication_run': {key: receipt['run'][key] for key in ('repository', 'id', 'attempt')},

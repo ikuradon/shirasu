@@ -48,7 +48,7 @@ docker compose exec -T shirasu python -m shirasu --history
 | --- | --- |
 | 状態確認、バックアップ、復元、監視 | [運用](docs/operations.md) |
 | 修正箇所、テスト、画像プレビュー | [開発](docs/development.md) |
-| GitHub Actions、GHCR、Vercel、更新手順 | [配布・デプロイ](docs/deployment.md) |
+| GitHub Actions、GHCR、画像サービス、更新手順 | [配布・デプロイ](docs/deployment.md) |
 | 投稿・集約・画像URLの仕様と対応範囲 | [仕様](docs/specification.md) |
 | DCXの地理情報と解釈上の制約 | [DCX仕様補足](docs/dcx.md) |
 | 未完了の課題 | [TODO](TODO.md) |

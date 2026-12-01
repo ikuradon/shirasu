@@ -8,31 +8,26 @@
 
 | 起動条件 | 結果 |
 | --- | --- |
-| PR・mainへのpush | 回帰テスト。mainは設定済みならVercel Previewも作成・検証 |
-| `images-v*`タグ、または正式公開workflowの手動実行 | ARM64で検証したイメージをGHCRへ保存し、別runnerで復元後、Vercel本番候補を検証・昇格 |
-| Vercel workflowの手動実行 | 既存の正式Releaseを固定digestから再デプロイ |
+| PR・mainへのpush | 回帰テスト。画像イメージをコンテナで起動し、`/healthz`と署名URLの描画を確認 |
+| `images-v*`タグ、または正式公開workflowの手動実行 | 受信機はARM64、画像はAMD64のrunnerで検証したイメージをGHCRへ保存し、別runnerで復元を確認 |
 
-正式イメージは`linux/arm64`です。`latest`は復元確認を通った最新の正式版を指し、mainのHEADではありません。
+正式イメージは、受信機`shirasu-receiver`が`linux/arm64`、画像`shirasu-images`が`linux/amd64`です。
+`release.json`の`platform`は受信機の値で、イメージごとの値は`platforms`にあります。`platforms`のない`images-v5-r3`以前は、両方とも`linux/arm64`です。`latest`は復元確認を通った最新の正式版を指し、mainのHEADではありません。
 本番の取得にはReleaseの`release.json`に記録されたdigestを使います。
-GitHub Releaseにはmanifest・検証結果・復元結果を保存します。期限付きActions artifactは正式保管の代用にしません。
+GitHub Releaseにはmanifest・検証結果（ARM64は`public-verification.tar.gz`、画像のAMD64は`public-verification-amd64.tar.gz`）・復元結果を保存します。期限付きActions artifactは正式保管の代用にしません。
 
 ### 初回設定
 
-1. Vercelに画像用プロジェクトを作成する（Python 3.12、Framework PresetはOther）。
-2. VercelのPreview／Production環境へ`SHIRASU_IMAGE_KEYS`を登録する。下記の受信側と対応させる。
-3. GitHub Actions Secretへ`VERCEL_TOKEN`を登録する。
-4. forkや別プロジェクトでは、Repository Variablesの`VERCEL_ORG_ID`・`VERCEL_PROJECT_ID`・`VERCEL_PRODUCTION_DOMAIN`と、[Trusted Sources設定](../config/vercel-trusted-sources.json)のrepository／audienceを変更する。
-5. GHCR packageを対象repositoryへリンクし、公開設定を確認する。workflowは既存packageの可視性を自動変更しない。
+GHCR packageを対象repositoryへリンクし、公開設定を確認します。workflowは既存packageの可視性を自動変更しません。
 
-本番のNostr鍵・画像署名鍵をGitHub Actionsへ登録する必要はありません。
-CIは別の検証用画像鍵とGitHub OIDCを使います。本番の画像URLはログインなしで取得できる必要があります。
+本番のNostr鍵・画像署名鍵をGitHub Actionsへ登録する必要はありません。CIは使い捨ての検証用画像鍵を使います。
 
 ### 公開
 
-1. mainをpushし、`Tests`とPreviewのHTTPS検証成功を確認する。
-2. `Publish verified image release`をmainで手動実行し、未使用の配布タグ（例:`images-v5-r3`）を指定する。
-3. 受信検証・保管・復元・Vercelの各jobと、公開ドメインでのHTTPS検証成功を確認する。
-4. Release assetsとGHCRの固定digestを確認してから、受信機を更新する。
+1. mainをpushし、`Tests`の成功を確認する。
+2. `Publish verified image release`をmainで手動実行し、未使用の配布タグ（例:`images-v5-r4`）を指定する。
+3. 受信検証・AMD64の画像検証・保管・復元の各jobの成功を確認する。
+4. Release assetsとGHCRの固定digestを確認してから、[画像サービス](#画像サービスの自前ホストdocker-compose)と受信機を更新する。
 
 検証済みcommitへ新しいタグを付けてpushしても同じworkflowが動きます。
 既存タグ・Releaseは上書きしません。`-rN`は配布改訂であり、描画URLの版とは別です。
@@ -79,7 +74,7 @@ COMPOSE_FILE=compose.yaml:compose.override.yaml:/absolute/path/to/compose.releas
 ## 画像の設定と切替
 
 画像専用の32 bytes以上の秘密鍵を用意し、Nostr秘密鍵とは分けます。
-Vercelの環境変数はkey-idとhex鍵のJSONです。
+画像サービスの環境変数はkey-idとhex鍵のJSONです。
 
 ```dotenv
 SHIRASU_IMAGE_KEYS={"k1":"<64桁以上のhex鍵>"}
@@ -96,7 +91,7 @@ SHIRASU_IMAGE_ENCODING=w1
 ```
 
 先頭3項目がすべて空なら画像は無効、一部だけの設定はエラーです。
-originはHTTPSでパス・queryを含めません。鍵を変更する場合、旧URLに必要な検証鍵もVercelへ残します。
+originはHTTPSでパス・queryを含めません。鍵を変更する場合、旧URLに必要な検証鍵も画像サービスへ残します。
 
 1. 公開画像の`/healthz`と正規署名URL、旧版URLの取得を確認する。
 2. [バックアップ](operations.md#バックアップ)を作成・検証する。
@@ -111,21 +106,12 @@ docker compose exec -T shirasu python -m shirasu --status --format text
 
 ## 画像サービスの自前ホスト（docker compose）
 
-Vercelの代わりに、画像サービスのコンテナを自分のホストで動かせます。
+画像サービスはamd64のホストでコンテナとして動かします。
 描画は閲覧時に毎回行い、画像は保存しません。鍵が同じなら、既存URLのパスはそのまま使えます。
+イメージはReleaseの`release.json`にある`images.renderer.reference`（固定digest）を使います。
 
-正式イメージ`ghcr.io/ikuradon/shirasu-images`は`linux/arm64`だけです。
-amd64のホストでは、対象Releaseの`source_commit`のcheckoutから同じ候補パッケージを作り、ホスト上でビルドします。
-
-```sh
-python3 -B -m tools.assets.prepare_vendor_assets
-python3 -B -m tools.release.prepare_release_candidate dist/self-host
-docker build -t shirasu-images:local dist/self-host/images
-```
-
-出力の`manifest_sha256`が`release.json`の`candidate_manifest_sha256`と一致することを確認します。
-amd64で描いた画像は、arm64の正式版と一部の地図でピクセルがわずかに違います（線や文字の縁）。
-URLと内容は同じですが、バイトとETagは正式版と一致しません。同じ出力が必要ならarm64のホストを使います。
+amd64で描いた画像は、以前のarm64版と一部の地図でピクセルがわずかに違います（線や文字の縁）。
+URLと内容は同じですが、以前に配信したものとバイト・ETagは一致しません。
 
 `--serve`は既定で`127.0.0.1`だけで待ち受けます。コンテナでは`--host 0.0.0.0`を指定し、
 公開はホストのループバックに限ってリバースプロキシ（またはトンネル）から届けます。
@@ -133,7 +119,7 @@ URLと内容は同じですが、バイトとETagは正式版と一致しませ�
 ```yaml
 services:
   images:
-    image: shirasu-images:local  # arm64では ghcr.io/ikuradon/shirasu-images@sha256:<digest>
+    image: ghcr.io/ikuradon/shirasu-images@sha256:<digest>
     command: [python, -m, image_service, --serve, --host, 0.0.0.0, --port, '8080']
     environment:
       SHIRASU_IMAGE_KEYS: ${SHIRASU_IMAGE_KEYS}
@@ -153,8 +139,19 @@ services:
   `/healthz`とエラー応答は`no-store`です。
 - URLには通報の内容が入ります。アプリはアクセスログを出しません。プロキシのログにも注意します。
 
-公開ドメインで`/healthz`と既存の画像URLを確認してから、受信側の`.env`の
-`SHIRASU_IMAGE_BASE_URL`を新しいドメインに変え、受信サービスを再作成します。
+切り替える前に、公開ドメイン（リバースプロキシ経由）で次を確認します。
+
+1. `/healthz`が200を返す。
+2. 保存済みの投稿から、現在の版（v5のWebP）と旧版（v1〜v4のPNG）の画像URLをそれぞれ取得でき、
+   `Content-Type`と`Cache-Control: public, max-age=31536000, immutable`が付く。
+3. CDNを置く場合、同じURLの2回目の取得がキャッシュのHITになる（例：Cloudflareは`cf-cache-status: HIT`）。
+
+```sh
+curl -sS -o /dev/null -D - https://<新しいドメイン>/healthz
+curl -sS -o /dev/null -D - https://<新しいドメイン>/<保存済みの画像URLのパス>
+```
+
+確認できたら、受信側の`.env`の`SHIRASU_IMAGE_BASE_URL`を新しいドメインに変え、受信サービスを再作成します。
 
 旧Vercelドメインは関数を持たないリダイレクト専用のデプロイにし、同じパスで新しいドメインへ転送します。
 
