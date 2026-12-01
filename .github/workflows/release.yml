@@ -36,11 +36,44 @@ jobs:
           persist-credentials: false
       - name: Check receiver
         uses: ./.github/actions/check-receiver
+  renderer-amd64:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/images-v') && !github.event.deleted)
+    # The image service is hosted on amd64; the receiver stays arm64.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      image_id: ${{ steps.save.outputs.image_id }}
+    steps:
+      - name: Check out the same commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build and check images on amd64
+        uses: ./.github/actions/check-images
+      - name: Save the checked renderer image
+        id: save
+        shell: bash
+        run: |
+          echo "image_id=$(docker image inspect --format '{{.Id}}' shirasu-images:rehearsal)" >> "$GITHUB_OUTPUT"
+          docker save shirasu-images:rehearsal | gzip > renderer-amd64.tar.gz
+      - name: Hand the renderer image to the publishing job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: renderer-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: renderer-amd64.tar.gz
+          retention-days: 1
+          if-no-files-found: error
   release:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/images-v') && !github.event.deleted)
-    needs: verify-receiver
+    needs: [verify-receiver, renderer-amd64]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     outputs:
@@ -57,6 +90,17 @@ jobs:
           fetch-depth: 0
       - name: Build and check images on the publication runner
         uses: ./.github/actions/check-images
+      - name: Download the checked amd64 renderer image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: renderer-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Load the same amd64 renderer image
+        shell: bash
+        env:
+          IMAGE_ID: ${{ needs.renderer-amd64.outputs.image_id }}
+        run: |
+          docker load --input renderer-amd64.tar.gz
+          test "$(docker image inspect --format '{{.Id}}' shirasu-images:rehearsal)" = "$IMAGE_ID"
       - name: Authenticate to GHCR
         shell: bash
         env:
@@ -79,16 +123,6 @@ jobs:
         if: always()
         shell: bash
         run: docker logout ghcr.io
-  vercel:
-    needs: [release, restore]
-    permissions:
-      contents: write
-      id-token: write
-    uses: ./.github/workflows/vercel-release.yml
-    with:
-      release_tag: ${{ needs.release.outputs.release_tag }}
-    secrets:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
   restore:
     needs: release
     runs-on: ubuntu-24.04-arm

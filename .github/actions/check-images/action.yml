@@ -52,6 +52,11 @@ runs:
         docker run --rm --network none --volume "$PWD:/checks:ro" \
           shirasu-images:rehearsal python -B /checks/tools/release/check_licenses.py \
           --requirements /app/requirements.txt
+    - name: Start the release image service and fetch signed images
+      shell: bash
+      run: >-
+        docker run --rm --network none --volume "$PWD:/checks:ro" --env PYTHONPATH=/app
+        shirasu-images:rehearsal python -B /checks/tools/release/check_image_container.py
     - name: Verify release Compose merge, startup and PNG cutback
       shell: bash
       run: |
@@ -112,7 +117,7 @@ runs:
     - name: Upload public verification artifact
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
-        name: image-checks-${{ github.run_id }}-${{ github.run_attempt }}
+        name: image-checks-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: dist/release-check/public/
         retention-days: 14
         if-no-files-found: error

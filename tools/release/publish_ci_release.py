@@ -23,7 +23,7 @@ from tools.release.prepare_ci_artifact import verify_public
 from tools.release.prepare_release_candidate import verify_bundle
 from tools.release.prepare_release_compose import inspect_image
 from tools.release.restore_release_candidate import validate_receipt
-from tools.release.release_identity import DEFAULT_RELEASE_TAG, RELEASE_PLATFORM, RELEASE_TAG_RE, validate_release_tag
+from tools.release.release_identity import DEFAULT_RELEASE_TAG, RELEASE_PLATFORM, RENDERER_PLATFORM, RELEASE_TAG_RE, validate_release_tag
 
 
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
@@ -230,9 +230,10 @@ def publish(check_root, receiver_image, renderer_image, *, release_tag=None):
     require(IMAGE_ID.fullmatch(renderer_id) is not None, 'Expected a full renderer image ID')
     compose = json.loads((root / 'results/compose.json').read_text())
     require(compose['image_id'] == receiver_id, 'Receiver differs from the tested Compose image')
-    for package, image_id in [('receiver', receiver_id), ('images', renderer_id)]:
-        platform = run(['docker', 'image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', image_id]).strip()
-        require(platform == RELEASE_PLATFORM, 'Release image must match the receiver platform: ' + RELEASE_PLATFORM)
+    for package, image_id, platform in [('receiver', receiver_id, RELEASE_PLATFORM),
+                                        ('images', renderer_id, RENDERER_PLATFORM)]:
+        actual = run(['docker', 'image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', image_id]).strip()
+        require(actual == platform, f'The {package} release image must be {platform}')
         expected = {name.split('/', 1)[1]: value for name, value in manifest['files'].items()
                     if name.startswith(package + '/')}
         result = run(['docker', 'run', '--rm', '--pull', 'never', '--network', 'none', '--read-only',

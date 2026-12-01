@@ -5,6 +5,8 @@ import re
 
 DEFAULT_RELEASE_TAG = 'images-v5-r1'
 RELEASE_PLATFORM = 'linux/arm64'
+# The image service is hosted apart from the receiver, on amd64.
+RENDERER_PLATFORM = 'linux/amd64'
 RELEASE_TAG_RE = re.compile(r'images-(?P<version>v[1-9][0-9]*)(?:-r[1-9][0-9]*)?')
 VERSION_RE = re.compile(r'v[1-9][0-9]*')
 
