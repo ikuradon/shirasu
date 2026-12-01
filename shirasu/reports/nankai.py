@@ -278,6 +278,44 @@ class NankaiCollector:
             (self.identity, key, issued, classification, information, serial, total, now,
              now if information == 2 else now + self.wait_seconds, now))
 
+    def repair_saved(self):
+        """Restore or remove damaged pages that due() and fail() no longer read.
+
+        A damaged text column is restored from the saved frame; a page whose
+        frame is damaged is removed so backups still verify. Returns how many
+        pages were removed.
+        """
+        removed = 0
+        with self.connection:
+            groups = {group['group_key']: group for group in self.connection.execute(
+                'SELECT * FROM nankai_groups WHERE identity=?', (self.identity,))}
+            rows = self.connection.execute("SELECT * FROM nankai_reports WHERE identity=? AND state!='pending'",
+                                           (self.identity,)).fetchall()
+            for row in rows:
+                group = groups.get(row['group_key'])
+                if group is None:
+                    continue
+                try:
+                    text = _stored_text(row, group)
+                except ValueError:
+                    self.connection.execute('DELETE FROM nankai_reports WHERE identity=? AND report_key=?',
+                                            (self.identity, row['report_key']))
+                    removed += 1
+                    continue
+                if text != row['text']:
+                    self.connection.execute('UPDATE nankai_reports SET text=? WHERE identity=? AND report_key=?',
+                                            (text, self.identity, row['report_key']))
+            if not removed:
+                return 0
+            # An active collection must keep a current page; with none left,
+            # close it as failed so later pages are still posted singly.
+            self.connection.execute('''UPDATE nankai_groups SET state='failed',deadline=NULL
+                WHERE identity=? AND state='active' AND NOT EXISTS (SELECT 1 FROM nankai_reports r
+                    WHERE r.identity=nankai_groups.identity AND r.group_key=nankai_groups.group_key
+                    AND r.generation=nankai_groups.generation AND r.state IN ('pending','done'))''',
+                (self.identity,))
+        return removed
+
     def due(self, now):
         now = _finite(now)
         with self.connection:
