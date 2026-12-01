@@ -54,19 +54,21 @@ class RestoreReleaseTests(unittest.TestCase):
         self.output = self.root / 'restored'
         self.commands = []
         self.containers = {'a' * 64: 'receiver', 'b' * 64: 'images'}
+        # This receipt has no per-image platforms, like images-v5-r3 and earlier.
+        self.platforms = {'receiver': 'linux/arm64', 'renderer': 'linux/arm64'}
 
     def docker(self, args):
         self.commands.append(args)
         if args[0] == 'pull':
             role = next(role for role, image in self.receipt['images'].items() if image['reference'] == args[-1])
-            self.assertEqual(args[1:3], ['--platform', 'linux/arm64' if role == 'receiver' else 'linux/amd64'])
+            self.assertEqual(args[1:3], ['--platform', self.platforms[role]])
             return ''
         if args[:2] == ['image', 'inspect']:
             return next(image['image_id'] for image in self.receipt['images'].values()
                         if image['reference'] == args[-1])
         if args[0] == 'create':
-            self.assertEqual(args[args.index('--platform') + 1],
-                             'linux/arm64' if args[-1] == IDS['receiver'] else 'linux/amd64')
+            role = 'receiver' if args[-1] == IDS['receiver'] else 'renderer'
+            self.assertEqual(args[args.index('--platform') + 1], self.platforms[role])
             self.assertEqual(args[args.index('--network') + 1], 'none')
             self.assertIn('--read-only', args)
             return 'a' * 64 if args[-1] == IDS['receiver'] else 'b' * 64
@@ -160,6 +162,20 @@ class RestoreReleaseTests(unittest.TestCase):
         for platform in (None, '', 'linux/amd64'):
             with self.subTest(platform=platform), self.assertRaisesRegex(ValueError, 'platform'):
                 release.validate_receipt(dict(receipt, platform=platform), self.raw)
+
+    def test_old_receipts_keep_arm64_renderers_and_new_ones_name_amd64(self):
+        with patch.object(release, 'docker', side_effect=self.docker):
+            release.restore(self.release_path, self.manifest_path, self.output)
+        renderer = self.receipt['images']['renderer']['reference']
+        self.assertIn(['pull', '--platform', 'linux/arm64', renderer], self.commands)
+        self.platforms = {'receiver': 'linux/arm64', 'renderer': 'linux/amd64'}
+        self.release_path.write_text(json.dumps(dict(self.receipt, platforms=self.platforms)))
+        with patch.object(release, 'docker', side_effect=self.docker):
+            release.restore(self.release_path, self.manifest_path, self.root / 'restored-amd64')
+        self.assertIn(['pull', '--platform', 'linux/amd64', renderer], self.commands)
+        for platforms in ({'receiver': 'linux/amd64', 'renderer': 'linux/amd64'}, {}, None):
+            with self.subTest(platforms=platforms), self.assertRaisesRegex(ValueError, 'image platforms'):
+                release.validate_receipt(dict(self.receipt, platforms=platforms), self.raw)
 
     def test_wrong_pulled_image_id_fails_without_creating_a_container(self):
         with patch.object(release, 'docker', side_effect=['', 'sha256:' + '9' * 64]) as docker:

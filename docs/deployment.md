@@ -12,7 +12,7 @@
 | `images-v*`タグ、または正式公開workflowの手動実行 | 受信機はARM64、画像はAMD64のrunnerで検証したイメージをGHCRへ保存し、別runnerで復元を確認 |
 
 正式イメージは、受信機`shirasu-receiver`が`linux/arm64`、画像`shirasu-images`が`linux/amd64`です。
-`release.json`の`platform`は受信機の値です。`latest`は復元確認を通った最新の正式版を指し、mainのHEADではありません。
+`release.json`の`platform`は受信機の値で、イメージごとの値は`platforms`にあります。`platforms`のない`images-v5-r3`以前は、両方とも`linux/arm64`です。`latest`は復元確認を通った最新の正式版を指し、mainのHEADではありません。
 本番の取得にはReleaseの`release.json`に記録されたdigestを使います。
 GitHub Releaseにはmanifest・検証結果（ARM64は`public-verification.tar.gz`、画像のAMD64は`public-verification-amd64.tar.gz`）・復元結果を保存します。期限付きActions artifactは正式保管の代用にしません。
 
