@@ -109,6 +109,56 @@ docker compose up -d --no-build --pull never shirasu metrics backup
 docker compose exec -T shirasu python -m shirasu --status --format text
 ```
 
+## 画像サービスの自前ホスト（docker compose）
+
+Vercelの代わりに、画像サービスのコンテナを自分のホストで動かせます。
+描画は閲覧時に毎回行い、画像は保存しません。鍵が同じなら、既存URLのパスはそのまま使えます。
+
+正式イメージ`ghcr.io/ikuradon/shirasu-images`は`linux/arm64`だけです。
+amd64のホストでは、対象Releaseの`source_commit`のcheckoutから同じ候補パッケージを作り、ホスト上でビルドします。
+
+```sh
+python3 -B -m tools.assets.prepare_vendor_assets
+python3 -B -m tools.release.prepare_release_candidate dist/self-host
+docker build -t shirasu-images:local dist/self-host/images
+```
+
+出力の`manifest_sha256`が`release.json`の`candidate_manifest_sha256`と一致することを確認します。
+amd64で描いた画像は、arm64の正式版と一部の地図でピクセルがわずかに違います（線や文字の縁）。
+URLと内容は同じですが、バイトとETagは正式版と一致しません。同じ出力が必要ならarm64のホストを使います。
+
+`--serve`は既定で`127.0.0.1`だけで待ち受けます。コンテナでは`--host 0.0.0.0`を指定し、
+公開はホストのループバックに限ってリバースプロキシ（またはトンネル）から届けます。
+
+```yaml
+services:
+  images:
+    image: shirasu-images:local  # arm64では ghcr.io/ikuradon/shirasu-images@sha256:<digest>
+    command: [python, -m, image_service, --serve, --host, 0.0.0.0, --port, '8080']
+    environment:
+      SHIRASU_IMAGE_KEYS: ${SHIRASU_IMAGE_KEYS}
+    ports: ['127.0.0.1:8080:8080']
+    cpus: 1.5
+    mem_limit: 1g
+    restart: unless-stopped
+```
+
+- `SHIRASU_IMAGE_KEYS`は[上記](#画像の設定と切替)と同じJSONです。旧URLに必要な鍵も残します。
+- 描画は1枚数秒のCPUを使います。受信機と同じホストでは、`cpus`・`mem_limit`で受信側の余裕を残します。
+- リバースプロキシでHTTPSを終端し、手前にCDNのキャッシュを置きます。画像の応答は
+  `Cache-Control: public, max-age=31536000, immutable`なので、そのまま従えば1つのURLの描画はほぼ1回です。
+  `/healthz`とエラー応答は`no-store`です。
+- URLには通報の内容が入ります。アプリはアクセスログを出しません。プロキシのログにも注意します。
+
+公開ドメインで`/healthz`と既存の画像URLを確認してから、受信側の`.env`の
+`SHIRASU_IMAGE_BASE_URL`を新しいドメインに変え、受信サービスを再作成します。
+
+旧Vercelドメインは関数を持たないリダイレクト専用のデプロイにし、同じパスで新しいドメインへ転送します。
+
+```json
+{"redirects": [{"source": "/(.*)", "destination": "https://<新しいドメイン>/$1", "permanent": true}]}
+```
+
 ## 切り戻し
 
 固定イメージと最新DBは維持し、`.env`の版・形式を`v4`／`png`に戻して受信サービスを再作成します。
