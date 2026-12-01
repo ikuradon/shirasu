@@ -66,7 +66,7 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
 
     All state lives in a fresh in-memory Outbox. No signing, URL creation,
     config, existing database, file or network access is involved. Collection
-    and deduplication use default receiver settings (180 second wait, 900
+    and deduplication use default receiver settings (180 second wait, 3600
     second expiry, 86400 second retention), with immediate successful delivery.
     """
     records = _inputs(records)

@@ -264,7 +264,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expired_reports_are_not_delivered_or_revived_by_reception(self):
         await self.service.accept(self.report)
-        self.clock.now += 900
+        self.clock.now += 3600
         self.assertFalse(await self.service.publish_one())
         self.nostr.send.assert_not_awaited()
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['expired'], 1)
@@ -371,6 +371,42 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.clock.now += 1
         self.assertTrue(await self.service.publish_one())
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['sent'], 1)
+
+    async def test_immediate_failures_keep_a_report_for_the_whole_retry_hour(self):
+        # With the real backoff, 60 immediate failures end after 54 minutes;
+        # the attempt limit must leave the hour to the retry deadline.
+        created = self.clock()
+        await self.service.accept(self.report)
+        self.nostr.send.side_effect = main.DeliveryError('relay not connected')
+        while self.clock() - created < 3599:
+            due = self.outbox.snapshot(self.clock())['next_attempt_at']
+            self.clock.now = min(max(due, self.clock()), created + 3599)
+            await self.service.publish_one()
+        self.assertEqual(self.nostr.send.await_count, 65)
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['pending'], 1)
+        self.clock.now = created + 3600
+        self.assertFalse(await self.service.publish_one())
+        snapshot = self.outbox.snapshot(self.clock())
+        self.assertEqual((snapshot['counts']['expired'], snapshot['expired_total']), (1, 1))
+
+    async def test_health_recovers_after_an_outage_expires_every_waiting_report(self):
+        await self.service.accept(self.report)
+        self.nostr.send.side_effect = main.DeliveryError('relay unavailable')
+        self.assertTrue(await self.service.publish_one())
+        self.clock.now += 3600
+        self.assertFalse(await self.service.publish_one())
+
+        def connected():
+            self.stop.set()
+            return True
+        self.nostr.connected.side_effect = connected
+        self.service.state.update(gpsd_connected=True, last_received=self.clock())
+        self.clock.now += 1
+        await self.service.monitor()
+        snapshot = read_status(self.path, now=self.clock())
+        self.assertEqual(snapshot['status']['last_delivery_error'], 'relay unavailable')
+        self.assertEqual(snapshot['counts'], {'pending': 0, 'sent': 0, 'expired': 1})
+        self.assertTrue(healthy(snapshot, self.clock()))
 
     async def test_monitor_keeps_saving_status_when_relay_state_is_unavailable(self):
         self.nostr.connected.side_effect = RuntimeError('relay pool closed')
@@ -552,7 +588,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_expired_buffered_points_release_capacity_before_immediate_enqueue(self):
         self.reopen(max_pending=1)
         await self.service.accept(self.typhoons[0])
-        self.clock.now += 900
+        self.clock.now += 3600
         self.assertEqual(await self.service.accept(self.report), 'queued')
         self.assertEqual(self.service.typhoons.pending_count(), 0)
 
@@ -878,13 +914,13 @@ class OperationalTests(unittest.TestCase):
         with patch.dict(main.os.environ, {'SHIRASU_STATE_PATH': '/tmp/test-state.sqlite3'}):
             settings = main.Settings.load(config)
             self.assertEqual(settings.state_path, '/tmp/test-state.sqlite3')
-            self.assertEqual(settings.retry_max_age, 900)
+            self.assertEqual(settings.retry_max_age, 3600)
             self.assertEqual(settings.dedup_seconds, 86400)
             self.assertEqual(settings.max_pending, 1000)
             self.assertEqual(settings.read_timeout, 30)
 
-            config.DEDUP_SECONDS = 960
-            self.assertEqual(main.Settings.load(config).dedup_seconds, 960)
+            config.DEDUP_SECONDS = 3660
+            self.assertEqual(main.Settings.load(config).dedup_seconds, 3660)
             config.RETRY_MAX_AGE_SECONDS = 0
             config.DEDUP_SECONDS = 60
             self.assertEqual(main.Settings.load(config).retry_max_age, 0)
@@ -905,7 +941,7 @@ class OperationalTests(unittest.TestCase):
         for name, value in (
             ('RETRY_MAX_AGE_SECONDS', -1), ('RETRY_MAX_AGE_SECONDS', float('nan')),
             ('RETRY_MAX_AGE_SECONDS', float('inf')), ('DEDUP_SECONDS', 0),
-            ('DEDUP_SECONDS', 959.9), ('DEDUP_SECONDS', float('nan')),
+            ('DEDUP_SECONDS', 3659.9), ('DEDUP_SECONDS', float('nan')),
             ('MAX_PENDING', 0), ('GPSD_READ_TIMEOUT', 0),
             ('GPSD_READ_TIMEOUT', float('inf')),
         ):
@@ -928,6 +964,30 @@ class OperationalTests(unittest.TestCase):
                 self.assertFalse(healthy(dict(snapshot, status=dict(state, **change)), now))
         self.assertFalse(healthy(dict(snapshot, oldest_pending_age_seconds=90), now))
         self.assertTrue(healthy(dict(snapshot, oldest_pending_age_seconds=89), now))
+
+    def test_health_clears_a_delivery_error_once_the_relay_is_confirmed_after_it(self):
+        # After an outage the expired reports leave the last error behind with
+        # nothing left to send that could clear it.
+        now = 1000
+        state = {
+            'running': True, 'gpsd_connected': True, 'relay_connected': True,
+            'heartbeat': now, 'last_received': now, 'last_delivery_error': 'relay unavailable',
+            'last_delivery_error_at': now - 30, 'relay_confirmed_at': now - 10,
+        }
+        snapshot = {'status': state, 'counts': {'pending': 0, 'expired': 4},
+                    'oldest_pending_age_seconds': None}
+        self.assertTrue(healthy(snapshot, now))
+        for change in ({'relay_confirmed_at': now - 30}, {'relay_confirmed_at': now - 31},
+                       {'relay_connected': False}):
+            with self.subTest(change=change):
+                self.assertFalse(healthy(dict(snapshot, status=dict(state, **change)), now))
+        self.assertFalse(healthy(dict(snapshot, counts={'pending': 1, 'expired': 4}), now))
+        self.assertFalse(healthy({'status': state, 'oldest_pending_age_seconds': None}, now))
+        # An error saved before failure times were recorded is cleared too.
+        del state['last_delivery_error_at']
+        self.assertTrue(healthy(snapshot, now))
+        del state['relay_confirmed_at']
+        self.assertFalse(healthy(snapshot, now))
 
     def test_daemon_lock_prevents_two_writers_and_is_released(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -87,7 +87,7 @@ class BackupTests(unittest.TestCase):
         self.box.set_status('heartbeat', 1003, 1003)
         other_keys = Keys.generate()
         other_identity = other_keys.public_key().to_hex()
-        with Outbox(self.source, other_identity) as other:
+        with Outbox(self.source, other_identity, max_age_seconds=900) as other:
             self.enqueue('expired', box=other, keys=other_keys)
             other.maintain(1900)
             other.set_status('running', False, 1901)

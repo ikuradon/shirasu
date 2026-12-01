@@ -159,12 +159,12 @@ class GalleryTimelineTests(unittest.TestCase):
                          [(180, 'nankai'), (180, 'typhoon'), (180, 'single')])
 
     def test_expired_missing_group_does_not_complete_from_very_late_pages(self):
-        steps = plan_timeline(self.nankai, (0, 901, 902, 903, 904))
+        steps = plan_timeline(self.nankai, (0, 3601, 3602, 3603, 3604))
         self.assertEqual([at for at, _ in published(steps)], [180])
-        expiry, = [step for step in steps if step.elapsed_seconds == 900]
+        expiry, = [step for step in steps if step.elapsed_seconds == 3600]
         self.assertEqual((expiry.posts, expiry.pending_nankai), ((), 0))
         self.assertTrue(all(step.outcomes == ('duplicate',)
-                            for step in steps if step.received_indexes and step.elapsed_seconds > 900))
+                            for step in steps if step.received_indexes and step.elapsed_seconds > 3600))
 
     def test_horizon_can_stop_before_collection_deadline(self):
         steps = plan_timeline((self.nankai[0],), (10,), until_seconds=100)

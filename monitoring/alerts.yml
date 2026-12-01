@@ -83,6 +83,15 @@ groups:
           summary: Shirasu が通報を保存できませんでした
           description: 過去10分に送信待ちの容量不足による保存失敗がありました。配送状態とキュー上限を確認してください。
 
+      - alert: ShirasuReportsExpired
+        expr: increase(shirasu_expired_reports_total{job="shirasu"}[10m]) > 0 and up{job="shirasu"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Shirasu が通報を配送できないまま期限切れにしました
+          description: 過去10分に再送期限または試行上限に達した通報がありました。--status と --history で期限切れの通報を確認し、必要なら手動で周知してください。
+
       - alert: ShirasuBackupStateUnavailable
         expr: |
           (
