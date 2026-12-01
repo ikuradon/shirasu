@@ -9,7 +9,7 @@ import azarashi
 
 
 JST = timezone(timedelta(hours=9), 'JST')
-STATES = {'pending': '送信待ち', 'sent': '送信済み', 'expired': '期限切れ'}
+STATES = {'pending': '送信待ち', 'sent': '送信済み', 'expired': '期限切れ', 'rejected': '拒否'}
 
 
 def _clean(value):
@@ -90,8 +90,10 @@ def format_status(snapshot, now):
         ('最終送信', _relative(state.get('last_published'), now, '未送信')),
         ('送信待ち', f"{counts.get('pending', 0)}件"),
         ('最古の送信待ち', '-' if pending_age is None else _duration(max(0, pending_age))),
+        ('先頭の停滞', _duration(max(0, _number(snapshot.get('head_blocked_seconds')) or 0))),
         ('送信済み', f"{counts.get('sent', 0)}件"),
         ('期限切れ', f"{counts.get('expired', 0)}件"),
+        ('拒否', f"{counts.get('rejected', 0)}件"),
         ('保存失敗', f"{state.get('dropped_full', 0)}件"),
         ('テキストのみで投稿', f"{state.get('text_fallbacks', 0)}件"),
         ('投稿できず破棄', f"{state.get('discarded_reports', 0)}件"),
@@ -179,6 +181,7 @@ def format_backup(summary, *, created=False):
         ('送信待ち（全体）', f"{counts['pending']}件"),
         ('送信済み（全体）', f"{counts['sent']}件"),
         ('期限切れ（全体）', f"{counts['expired']}件"),
+        ('拒否（全体）', f"{counts['rejected']}件"),
         ('署名検証', f"{summary['events_verified']}件 正常"),
         ('DB整合性', '正常'),
     ]

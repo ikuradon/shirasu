@@ -22,7 +22,7 @@ from nostr_sdk import (
     RelayStatus, RelayUrl, SignerAuthenticator, Tag,
 )
 
-from shirasu.outbox import Outbox, report_key
+from shirasu.outbox import MAX_ATTEMPTS, Outbox, report_key
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
@@ -78,6 +78,9 @@ class Settings:
                 or (settings.retry_max_age
                     and settings.nankai_wait_seconds >= settings.retry_max_age)):
             raise ValueError('Nankai wait must be 1..300 seconds and shorter than the retry lifetime')
+        if not settings.retry_max_age:
+            logger.warning('RETRY_MAX_AGE_SECONDS is 0: undelivered reports never expire and are '
+                           'retried up to %s times before being given up', MAX_ATTEMPTS)
         return settings
 
 
@@ -98,6 +101,19 @@ def daemon_lock(path):
 
 class DeliveryError(Exception):
     """No relay confirmed delivery; retry the same signed event."""
+
+
+class RejectedError(DeliveryError):
+    """Every relay refused the event for a reason a retry cannot change."""
+
+
+# NIP-01 OK message prefixes that the same signed event will always get again.
+PERMANENT_REJECTIONS = ('invalid:', 'blocked:', 'pow:', 'restricted:')
+
+
+def is_permanent_rejection(reason):
+    reason = reason.lower()
+    return reason.startswith(PERMANENT_REJECTIONS) or 'too large' in reason
 
 
 class Nostr:
@@ -142,6 +158,9 @@ class Nostr:
         for url, reason in result.failed.items():
             logger.warning('Relay rejected event=%s relay=%s reason=%s', event.id().to_hex(), url, reason)
         if not result.success:
+            reasons = list(result.failed.values())
+            if reasons and all(is_permanent_rejection(reason) for reason in reasons):
+                raise RejectedError('Every relay rejected the event: ' + '; '.join(reasons))
             raise DeliveryError('No Nostr relay accepted the event')
 
     async def close(self):
@@ -358,12 +377,20 @@ class Service:
             raise RuntimeError('Invalid signed event in outbox')
         try:
             await self.nostr.send(event)
+        except RejectedError as error:
+            # Retrying gets the same answer and would hold every later report.
+            self.outbox.mark_rejected(record['key'], str(error), self.clock())
+            self.state['last_delivery_error'] = str(error)[:1000]
+            logger.error('Delivery rejected event=%s reason=%s; continuing with later reports',
+                         record['event_id'], error)
         except (DeliveryError, NostrSdkError, TimeoutError, ConnectionError) as error:
             delay = min(60, 2 ** min(record['attempts'], 6))
             self.outbox.mark_failed(record['key'], str(error), self.clock(), delay)
             self.state['last_delivery_error'] = str(error)[:1000]
             logger.warning('Delivery failed event=%s attempt=%s retry_in=%ss reason=%s',
                            record['event_id'], record['attempts'] + 1, delay, error)
+            if record['attempts'] + 1 >= MAX_ATTEMPTS:
+                logger.error('Giving up event=%s after %s attempts', record['event_id'], MAX_ATTEMPTS)
         else:
             self.outbox.mark_sent(record['key'], self.clock())
             self.state['last_published'] = self.clock()

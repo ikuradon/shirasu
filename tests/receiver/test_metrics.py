@@ -34,6 +34,16 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(values['fallback_reports_total'], 2)
         self.assertEqual(values['discarded_reports_total'], 1)
 
+    def test_blocked_head_and_rejected_reports_are_visible(self):
+        box = self.open()
+        box.enqueue('rejected', '{}', 'rejected-event', self.now - 50)
+        box.mark_rejected('rejected', 'blocked: banned', self.now - 45)
+        box.enqueue('warning', '{}', 'event-id', self.now - 20)
+        box.mark_failed('warning', 'timeout', self.now - 19, 1)
+        values = self.collector.collect()
+        self.assertEqual(values['head_blocked_seconds'], 20)
+        self.assertEqual(values['rejected_reports'], 1)
+
     def test_missing_database_is_visible_and_is_not_created(self):
         with self.assertLogs('shirasu.metrics', level='WARNING'):
             self.assertEqual(self.collector.collect(), {'state_readable': 0, 'healthy': 0})

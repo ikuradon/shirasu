@@ -320,6 +320,20 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 await self.service.accept(self.report)
 
+    async def test_permanently_rejected_head_is_set_aside_so_later_reports_go_out(self):
+        await self.service.accept(self.report)
+        self.clock.now += 0.1
+        await self.service.accept(self.marine)
+        self.nostr.send.side_effect = [main.RejectedError('blocked: banned'), None]
+        self.assertTrue(await self.service.publish_one())
+        self.assertTrue(await self.service.publish_one())
+        contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
+        self.assertEqual(contents, [main.report_message(self.report), main.report_message(self.marine)])
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
+                         {'pending': 0, 'sent': 1, 'expired': 0, 'rejected': 1})
+        self.assertEqual(await self.service.accept(self.report), 'duplicate')
+        self.assertFalse(await self.service.publish_one())
+
 class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -630,6 +644,22 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(main.DeliveryError):
                     await self.nostr.send(self.event)
 
+    async def test_permanent_relay_rejections_are_not_retried(self):
+        other = RelayUrl.parse('wss://other.example.test')
+        for reason in ('blocked: banned', 'invalid: event too large', 'pow: difficulty 30 required',
+                       'restricted: not allowed'):
+            with self.subTest(reason=reason):
+                self.client.send_event.return_value = SimpleNamespace(success=[], failed={self.relay: reason})
+                with self.assertRaises(main.RejectedError):
+                    await self.nostr.send(self.event)
+        for failures in ({self.relay: 'rate-limited: slow down'}, {self.relay: 'timeout'},
+                         {self.relay: 'blocked: banned', other: 'relay not connected'}, {}):
+            with self.subTest(failures=failures):
+                self.client.send_event.return_value = SimpleNamespace(success=[], failed=failures)
+                with self.assertRaises(main.DeliveryError) as raised:
+                    await self.nostr.send(self.event)
+                self.assertNotIsInstance(raised.exception, main.RejectedError)
+
     async def test_hung_send_is_bounded_by_the_outer_timeout(self):
         async def blocked_send(*args, **kwargs):
             await asyncio.Event().wait()
@@ -704,6 +734,16 @@ class OperationalTests(unittest.TestCase):
             config.RETRY_MAX_AGE_SECONDS = 0
             config.DEDUP_SECONDS = 60
             self.assertEqual(main.Settings.load(config).retry_max_age, 0)
+
+    def test_disabled_retry_deadline_is_warned_at_startup(self):
+        config = SimpleNamespace(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
+                                 GPSD_HOST='gpsd.example.test', GPSD_PORT=2947)
+        with patch.object(main, 'logger') as logger:
+            main.Settings.load(config)
+            logger.warning.assert_not_called()
+            config.RETRY_MAX_AGE_SECONDS = 0
+            main.Settings.load(config)
+            logger.warning.assert_called_once()
 
     def test_settings_reject_invalid_limits_and_premature_dedup_expiry(self):
         base = dict(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',

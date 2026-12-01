@@ -15,7 +15,26 @@ import sqlite3
 import time
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# A failure that keeps repeating must not hold the FIFO head forever, even
+# when the retry deadline is disabled. About an hour at the 60 second backoff.
+MAX_ATTEMPTS = 60
+EVENTS_TABLE = '''
+    CREATE TABLE IF NOT EXISTS {} (
+        identity TEXT NOT NULL,
+        key TEXT NOT NULL,
+        event_json TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'sent', 'expired', 'rejected')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        created_at REAL NOT NULL,
+        last_seen REAL NOT NULL,
+        next_attempt_at REAL NOT NULL,
+        sent_at REAL,
+        last_error TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (identity, key)
+    )
+'''
 
 
 def report_key(report):
@@ -39,7 +58,7 @@ def _snapshot(connection, identity, now):
     ):
         counts[row['state']] = row['total']
     pending = connection.execute(
-        '''SELECT created_at, next_attempt_at
+        '''SELECT created_at, next_attempt_at, attempts
            FROM events WHERE identity = ? AND state = 'pending'
            ORDER BY created_at, rowid LIMIT 1''',
         (identity,),
@@ -58,6 +77,8 @@ def _snapshot(connection, identity, now):
         'oldest_pending_at': oldest,
         'oldest_pending_age_seconds': None if oldest is None else max(0.0, now - oldest),
         'next_attempt_at': pending['next_attempt_at'] if pending is not None else None,
+        # Time the FIFO head has held back later reports since delivery started failing.
+        'head_blocked_seconds': max(0.0, now - oldest) if pending is not None and pending['attempts'] else 0,
         'status': status,
         'status_updated_at': updated,
     }
@@ -73,7 +94,8 @@ def _read_connection(path, identity):
         connection.execute('PRAGMA query_only = ON')
         # Keep counts and rows from the same snapshot while the daemon writes.
         connection.execute('BEGIN')
-        if connection.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION:
+        # Version 1 differs only by not allowing rejected events.
+        if connection.execute('PRAGMA user_version').fetchone()[0] not in (1, SCHEMA_VERSION):
             raise RuntimeError('Unsupported outbox database version')
         if identity is None:
             row = connection.execute(
@@ -100,8 +122,8 @@ def read_history(path, *, state=None, limit=20, identity=None):
     total is the filtered count before limiting. Newest received records appear
     first, with reverse insertion order breaking ties in receipt timestamps.
     """
-    if state not in (None, 'pending', 'sent', 'expired'):
-        raise ValueError('state must be pending, sent, expired, or None')
+    if state not in (None, 'pending', 'sent', 'expired', 'rejected'):
+        raise ValueError('state must be pending, sent, expired, rejected, or None')
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
         raise ValueError('limit must be an integer between 1 and 1000')
     with _read_connection(path, identity) as (connection, identity):
@@ -169,28 +191,19 @@ class Outbox:
         try:
             self.connection.execute('PRAGMA busy_timeout = 5000')
             version = self.connection.execute('PRAGMA user_version').fetchone()[0]
-            if version not in (0, SCHEMA_VERSION):
+            if version not in (0, 1, SCHEMA_VERSION):
                 raise RuntimeError('Unsupported outbox database version')
             self.connection.execute('PRAGMA journal_mode = WAL')
             self.connection.execute('PRAGMA synchronous = FULL')
             with self.connection:
                 self.connection.execute('BEGIN')
-                self.connection.execute('''
-                    CREATE TABLE IF NOT EXISTS events (
-                        identity TEXT NOT NULL,
-                        key TEXT NOT NULL,
-                        event_json TEXT NOT NULL,
-                        event_id TEXT NOT NULL,
-                        state TEXT NOT NULL CHECK (state IN ('pending', 'sent', 'expired')),
-                        attempts INTEGER NOT NULL DEFAULT 0,
-                        created_at REAL NOT NULL,
-                        last_seen REAL NOT NULL,
-                        next_attempt_at REAL NOT NULL,
-                        sent_at REAL,
-                        last_error TEXT NOT NULL DEFAULT '',
-                        PRIMARY KEY (identity, key)
-                    )
-                ''')
+                if version == 1:
+                    # SQLite cannot change a CHECK constraint in place.
+                    self.connection.execute(EVENTS_TABLE.format('events_v2'))
+                    self.connection.execute('INSERT INTO events_v2 SELECT * FROM events ORDER BY rowid')
+                    self.connection.execute('DROP TABLE events')
+                    self.connection.execute('ALTER TABLE events_v2 RENAME TO events')
+                self.connection.execute(EVENTS_TABLE.format('events'))
                 self.connection.execute('''
                     CREATE INDEX IF NOT EXISTS events_due
                     ON events (identity, state, next_attempt_at, created_at)
@@ -332,10 +345,25 @@ class Outbox:
             self.connection.execute('''
                 UPDATE events
                 SET attempts = attempts + 1, last_error = ?, next_attempt_at = ?,
-                    state = CASE WHEN ? > 0 AND created_at <= ? THEN 'expired' ELSE state END
+                    state = CASE WHEN (? > 0 AND created_at <= ?) OR attempts + 1 >= ?
+                                 THEN 'expired' ELSE state END
                 WHERE identity = ? AND key = ? AND state = 'pending'
             ''', (str(error)[:1000], now + retry_delay, self.max_age_seconds,
-                  now - self.max_age_seconds, self.identity, key))
+                  now - self.max_age_seconds, MAX_ATTEMPTS, self.identity, key))
+
+    def mark_rejected(self, key, error, now):
+        """Take an event every relay refused for good out of the FIFO.
+
+        It stays stored like a sent event, so receiving the report again within
+        the deduplication window does not queue it a second time.
+        """
+        now = _timestamp(now)
+        with self.connection:
+            self.connection.execute('''
+                UPDATE events SET state = 'rejected', attempts = attempts + 1, last_error = ?,
+                                  last_seen = MAX(last_seen, ?)
+                WHERE identity = ? AND key = ? AND state = 'pending'
+            ''', (str(error)[:1000], now, self.identity, key))
 
     def set_status(self, name, value, now):
         now = _timestamp(now)

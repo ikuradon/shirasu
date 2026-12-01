@@ -12,12 +12,12 @@ import time
 
 from nostr_sdk import Event
 
-from shirasu.outbox import SCHEMA_VERSION, _read_connection
+from shirasu.outbox import _read_connection
 
 
 BACKUP_FORMAT_VERSION = '1'
 BACKUP_TIMEOUT_SECONDS = 60
-STATES = ('pending', 'sent', 'expired')
+STATES = ('pending', 'sent', 'expired', 'rejected')
 REQUIRED_COLUMNS = {
     'events': {'identity', 'key', 'event_json', 'event_id', 'state', 'attempts',
                'created_at', 'last_seen', 'next_attempt_at', 'sent_at', 'last_error'},
@@ -155,7 +155,9 @@ def verify_backup(path):
             owner['status_updated_at'] = timestamp if previous is None else max(previous, timestamp)
             updated_at = timestamp if updated_at is None else max(updated_at, timestamp)
 
-        return {'path': str(path), 'schema_version': SCHEMA_VERSION,
+        # An archive made before rejected events existed keeps version 1.
+        schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
+        return {'path': str(path), 'schema_version': schema_version,
                 'backup_created_at': created_at, 'status_updated_at': updated_at,
                 'identity': identity, 'counts': total,
                 'accounts': [accounts[key] for key in sorted(accounts)],
