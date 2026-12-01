@@ -18,7 +18,7 @@ import time
 import azarashi
 from azarashi.reports import dcr, dcx
 from nostr_sdk import (
-    ClientBuilder, Event, EventBuilder, Keys, Kind, NostrSdkError,
+    ClientBuilder, Event, EventBuilder, Keys, Kind,
     RelayStatus, RelayUrl, SignerAuthenticator, Tag,
 )
 
@@ -383,12 +383,14 @@ class Service:
             self.state['last_delivery_error'] = str(error)[:1000]
             logger.error('Delivery rejected event=%s reason=%s; continuing with later reports',
                          record['event_id'], error)
-        except (DeliveryError, NostrSdkError, TimeoutError, ConnectionError) as error:
+        except Exception as error:
+            # Any send failure, including unexpected SDK errors, is retried
+            # with backoff until the deadline or the attempt limit.
             delay = min(60, 2 ** min(record['attempts'], 6))
             self.outbox.mark_failed(record['key'], str(error), self.clock(), delay)
             self.state['last_delivery_error'] = str(error)[:1000]
-            logger.warning('Delivery failed event=%s attempt=%s retry_in=%ss reason=%s',
-                           record['event_id'], record['attempts'] + 1, delay, error)
+            logger.warning('Delivery failed event=%s attempt=%s retry_in=%ss reason=%s: %s',
+                           record['event_id'], record['attempts'] + 1, delay, type(error).__name__, error)
             if record['attempts'] + 1 >= MAX_ATTEMPTS:
                 logger.error('Giving up event=%s after %s attempts', record['event_id'], MAX_ATTEMPTS)
         else:
@@ -425,7 +427,11 @@ class Service:
     async def monitor(self):
         last_log = 0
         while not self.stop.is_set():
-            self.state['relay_connected'] = await self.nostr.connected()
+            try:
+                self.state['relay_connected'] = await self.nostr.connected()
+            except Exception as error:
+                logger.warning('Relay status unavailable: %s: %s', type(error).__name__, error)
+                self.state['relay_connected'] = False
             self.save_status()
             now = self.clock()
             if now - last_log >= 60:

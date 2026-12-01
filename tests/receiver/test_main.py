@@ -334,6 +334,26 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.service.accept(self.report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
 
+    async def test_unexpected_send_error_is_retried_instead_of_stopping_the_publisher(self):
+        await self.service.accept(self.report)
+        self.nostr.send.side_effect = [RuntimeError('internal SDK error'), None]
+        self.assertTrue(await self.service.publish_one())
+        self.assertIn('internal SDK error', self.service.state['last_delivery_error'])
+        self.clock.now += 1
+        self.assertTrue(await self.service.publish_one())
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts']['sent'], 1)
+
+    async def test_monitor_keeps_saving_status_when_relay_state_is_unavailable(self):
+        self.nostr.connected.side_effect = RuntimeError('relay pool closed')
+        self.service.state['relay_connected'] = True
+        task = asyncio.create_task(self.service.monitor())
+        await asyncio.sleep(0.05)
+        self.assertFalse(task.done())
+        self.stop.set()
+        await task
+        self.assertFalse(read_status(self.path, now=self.clock())['status']['relay_connected'])
+
+
 class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
