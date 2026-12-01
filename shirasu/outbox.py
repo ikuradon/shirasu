@@ -19,7 +19,8 @@ SCHEMA_VERSION = 2
 # A failed event is retried until RETRY_MAX_AGE_SECONDS or this many failed
 # attempts, whichever comes first, so the FIFO head is never held forever.
 # With the backoff, 60 attempts take about 54 minutes when each fails at once
-# and about 84 minutes when each runs into the 30 second send timeout.
+# and about 84 minutes when each runs into the 30 second send timeout, so with
+# the default hour the attempt limit ends a fast-failing outage first.
 MAX_ATTEMPTS = 60
 EVENTS_TABLE = '''
     CREATE TABLE IF NOT EXISTS {} (
@@ -174,7 +175,7 @@ def read_event(path, event_id, *, identity=None):
 
 
 class Outbox:
-    def __init__(self, path, identity, dedup_seconds=86400, max_age_seconds=900,
+    def __init__(self, path, identity, dedup_seconds=86400, max_age_seconds=3600,
                  max_pending=1000):
         if not isinstance(identity, str) or not identity:
             raise ValueError('An identity is required')

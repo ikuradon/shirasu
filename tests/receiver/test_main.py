@@ -264,7 +264,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expired_reports_are_not_delivered_or_revived_by_reception(self):
         await self.service.accept(self.report)
-        self.clock.now += 900
+        self.clock.now += 3600
         self.assertFalse(await self.service.publish_one())
         self.nostr.send.assert_not_awaited()
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['expired'], 1)
@@ -552,7 +552,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_expired_buffered_points_release_capacity_before_immediate_enqueue(self):
         self.reopen(max_pending=1)
         await self.service.accept(self.typhoons[0])
-        self.clock.now += 900
+        self.clock.now += 3600
         self.assertEqual(await self.service.accept(self.report), 'queued')
         self.assertEqual(self.service.typhoons.pending_count(), 0)
 
@@ -878,13 +878,13 @@ class OperationalTests(unittest.TestCase):
         with patch.dict(main.os.environ, {'SHIRASU_STATE_PATH': '/tmp/test-state.sqlite3'}):
             settings = main.Settings.load(config)
             self.assertEqual(settings.state_path, '/tmp/test-state.sqlite3')
-            self.assertEqual(settings.retry_max_age, 900)
+            self.assertEqual(settings.retry_max_age, 3600)
             self.assertEqual(settings.dedup_seconds, 86400)
             self.assertEqual(settings.max_pending, 1000)
             self.assertEqual(settings.read_timeout, 30)
 
-            config.DEDUP_SECONDS = 960
-            self.assertEqual(main.Settings.load(config).dedup_seconds, 960)
+            config.DEDUP_SECONDS = 3660
+            self.assertEqual(main.Settings.load(config).dedup_seconds, 3660)
             config.RETRY_MAX_AGE_SECONDS = 0
             config.DEDUP_SECONDS = 60
             self.assertEqual(main.Settings.load(config).retry_max_age, 0)
@@ -905,7 +905,7 @@ class OperationalTests(unittest.TestCase):
         for name, value in (
             ('RETRY_MAX_AGE_SECONDS', -1), ('RETRY_MAX_AGE_SECONDS', float('nan')),
             ('RETRY_MAX_AGE_SECONDS', float('inf')), ('DEDUP_SECONDS', 0),
-            ('DEDUP_SECONDS', 959.9), ('DEDUP_SECONDS', float('nan')),
+            ('DEDUP_SECONDS', 3659.9), ('DEDUP_SECONDS', float('nan')),
             ('MAX_PENDING', 0), ('GPSD_READ_TIMEOUT', 0),
             ('GPSD_READ_TIMEOUT', float('inf')),
         ):
