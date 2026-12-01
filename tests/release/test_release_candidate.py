@@ -69,7 +69,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         result = candidate.verify_bundle(self.output)
         self.assertEqual(result['source'], SOURCE)
         self.assertEqual((result['schema_version'], result['candidate_version'], result['rollback_version']),
-                         (3, 'v5', 'v4'))
+                         (4, 'v5', 'v4'))
         actual = {str(path.relative_to(self.output)) for path in self.output.rglob('*') if path.is_file()}
         self.assertEqual(actual, set(result['files']) | {candidate.MANIFEST_NAME})
         self.assertEqual(result['manifest_sha256'], hashlib.sha256(
@@ -87,8 +87,8 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.assertEqual((self.output / 'images/requirements.txt').read_bytes(),
                          (self.source / 'image_service/requirements.txt').read_bytes())
 
-    def test_retained_schema_one_and_two_bundles_verify_without_rewriting_or_extending_them(self):
-        for legacy, schema, count in ((True, 1, 121), (False, 1, 130), (False, 2, 136)):
+    def test_retained_schema_bundles_verify_without_rewriting_or_extending_them(self):
+        for legacy, schema, count in ((True, 1, 121), (False, 1, 130), (False, 2, 136), (False, 3, 138)):
             with self.subTest(flat=legacy, schema=schema):
                 output = self.root / (('flat' if legacy else 'packaged') + str(schema))
                 files = {}
@@ -317,7 +317,7 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
     def test_manifest_types_duplicate_keys_and_excess_size_fail_closed(self):
         self.make()
         original = self.manifest()
-        for changed in ({'schema_version': True}, {'schema_version': 4}, {'candidate_version': 'v6'},
+        for changed in ({'schema_version': True}, {'schema_version': 5}, {'candidate_version': 'v6'},
                         {'rollback_version': 'v5'}, {'files': []},
                         {'source': {'commit': 'a' * 40, 'working_tree': 1}},
                         {'source': {'commit': None, 'working_tree': False}},

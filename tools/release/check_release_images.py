@@ -149,8 +149,7 @@ def _png_response(response, dimensions):
     digest = hashlib.sha256(data).hexdigest()
     expected = {'content-type': 'image/png', 'content-length': str(len(data)),
                 'x-content-type-options': 'nosniff', 'etag': '"' + digest + '"',
-                'cache-control': 'public, max-age=31536000, immutable',
-                'vercel-cdn-cache-control': 'public, max-age=31536000'}
+                'cache-control': 'public, max-age=31536000, immutable'}
     _require(all(headers.get(name) == value for name, value in expected.items()), 'PNG HTTP headers differ')
     return {'sha256': digest, 'bytes': len(data), 'width': dimensions[0], 'height': dimensions[1],
             'etag': headers['etag']}
@@ -456,8 +455,7 @@ def check_candidate(bundle, events, legacy_result, output):
                  and head['headers'].get('etag') == original['etag']
                  and head['headers'].get('content-type') == 'image/png'
                  and head['headers'].get('x-content-type-options') == 'nosniff'
-                 and head['headers'].get('cache-control') == 'public, max-age=31536000, immutable'
-                 and head['headers'].get('vercel-cdn-cache-control') == 'public, max-age=31536000',
+                 and head['headers'].get('cache-control') == 'public, max-age=31536000, immutable',
                  'HEAD differs from GET')
         conditional = _request(app, representative, etag=original['etag'])
         _require(conditional['status'] == '304 Not Modified' and not conditional['body']

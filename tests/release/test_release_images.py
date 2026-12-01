@@ -50,8 +50,7 @@ def png_response(data=PNG):
     return {'status': '200 OK', 'body': data, 'headers': {
         'content-type': 'image/png', 'content-length': str(len(data)),
         'x-content-type-options': 'nosniff', 'etag': '"' + hashlib.sha256(data).hexdigest() + '"',
-        'cache-control': 'public, max-age=31536000, immutable',
-        'vercel-cdn-cache-control': 'public, max-age=31536000'}}
+        'cache-control': 'public, max-age=31536000, immutable'}}
 
 
 class ReleaseImageTests(unittest.TestCase):
