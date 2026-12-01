@@ -5,7 +5,7 @@ from datetime import timedelta, timezone
 from azarashi.reports import dcr
 
 from shirasu.reports.dcx import MtInfoEvacuationError, is_evacuation_destination, mtinfo_evacuation
-from shirasu.reports.publication import ATTRIBUTION, post_message, report_hashtags
+from shirasu.reports.publication import post_message, report_hashtags
 
 
 JST = timezone(timedelta(hours=9), 'JST')

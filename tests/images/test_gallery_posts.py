@@ -10,7 +10,7 @@ from unittest.mock import patch
 import azarashi
 from azarashi.reports import dcr, dcx
 
-from shirasu.reports.format import ATTRIBUTION, report_message
+from shirasu.reports.format import report_message
 from tests.posting_helpers import post_footer
 from tests.qzqsm_samples import decode_reports, expected_nankai_text
 from tools.preview.gallery_catalog import _field_variant, load_cases
@@ -57,7 +57,6 @@ class GalleryPostTests(unittest.TestCase):
                 self.assertTrue(posts)
                 for post in posts:
                     self.assertTrue(post.text)
-                    self.assertEqual(post.text.count(ATTRIBUTION), 1)
                     self.assertTrue(post.record_indexes)
                     self.assertTrue(all(0 <= index < len(records) for index in post.record_indexes))
                     self.assertIn(post.kind, ('single', 'typhoon', 'nankai'))

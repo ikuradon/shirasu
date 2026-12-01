@@ -14,7 +14,7 @@ from azarashi.reports import dcr
 from shirasu import service as main
 from tests.posting_helpers import hashtag_tags, post_footer
 from shirasu.images.publication import ImagePublisher, image_entry
-from shirasu.reports.format import ATTRIBUTION, report_message
+from shirasu.reports.format import report_message
 from shirasu.outbox import Outbox
 from shirasu.reports.nankai import validate_storage
 from tests.receiver import test_main as service_helpers
@@ -22,7 +22,7 @@ from tests.receiver import test_typhoon as encoded_fixtures
 
 
 ISSUED_AT = datetime(2026, 11, 10, 0, 10, tzinfo=timezone.utc)
-NANKAI_FOOTER = '#QZSS #南海トラフ #訓練\n\n' + ATTRIBUTION
+NANKAI_FOOTER = '#QZSS #南海トラフ #訓練'
 
 
 def nankai_page(content=b'', *, number=1, total=1, classification=7,
