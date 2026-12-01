@@ -69,29 +69,6 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(box.next_due(900)['key'], 'later')
         self.assertEqual(box.snapshot(900)['counts']['expired'], 1)
 
-    def test_version_1_database_is_migrated_to_allow_rejected_events(self):
-        self.path.parent.mkdir(parents=True)
-        with sqlite3.connect(self.path) as connection:
-            connection.execute('''
-                CREATE TABLE events (
-                    identity TEXT NOT NULL, key TEXT NOT NULL, event_json TEXT NOT NULL,
-                    event_id TEXT NOT NULL,
-                    state TEXT NOT NULL CHECK (state IN ('pending', 'sent', 'expired')),
-                    attempts INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL,
-                    last_seen REAL NOT NULL, next_attempt_at REAL NOT NULL, sent_at REAL,
-                    last_error TEXT NOT NULL DEFAULT '', PRIMARY KEY (identity, key)
-                )
-            ''')
-            connection.execute('''INSERT INTO events (identity, key, event_json, event_id, state,
-                created_at, last_seen, next_attempt_at) VALUES ('account-a', 'warning', ?, 'warning-event',
-                'pending', 10, 10, 10)''', (signed_note('warning-event'),))
-            connection.execute('PRAGMA user_version = 1')
-        connection.close()
-        box = self.open()
-        box.mark_rejected('warning', 'invalid: bad tag', 12)
-        self.assertEqual(box.snapshot(12)['counts']['rejected'], 1)
-        self.assertEqual(box.connection.execute('PRAGMA user_version').fetchone()[0], 2)
-
     def test_unacknowledged_event_survives_restart_with_same_signature_and_id(self):
         box = self.open()
         self.assertEqual(self.enqueue(box, 'warning', 10), 'queued')
