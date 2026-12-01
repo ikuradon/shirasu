@@ -680,18 +680,37 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
     async def test_permanent_relay_rejections_are_not_retried(self):
         other = RelayUrl.parse('wss://other.example.test')
         for reason in ('blocked: banned', 'invalid: event too large', 'pow: difficulty 30 required',
-                       'restricted: not allowed'):
+                       'restricted: not allowed', 'blocked:'):
             with self.subTest(reason=reason):
                 self.client.send_event.return_value = SimpleNamespace(success=[], failed={self.relay: reason})
                 with self.assertRaises(main.RejectedError):
                     await self.nostr.send(self.event)
         for failures in ({self.relay: 'rate-limited: slow down'}, {self.relay: 'timeout'},
+                         {self.relay: 'rate-limited: current backlog too large'},
+                         {self.relay: 'event too large'}, {self.relay: 'error: blocked: by upstream'},
                          {self.relay: 'blocked: banned', other: 'relay not connected'}, {}):
             with self.subTest(failures=failures):
                 self.client.send_event.return_value = SimpleNamespace(success=[], failed=failures)
                 with self.assertRaises(main.DeliveryError) as raised:
                     await self.nostr.send(self.event)
                 self.assertNotIsInstance(raised.exception, main.RejectedError)
+
+    async def test_rejection_requires_every_configured_relay_to_refuse(self):
+        other = RelayUrl.parse('wss://other.example.test')
+        builder = Mock()
+        builder.authenticator.return_value = builder
+        builder.build.return_value = self.client
+        with patch.object(main, 'ClientBuilder', return_value=builder):
+            nostr = main.Nostr(self.keys.secret_key().to_bech32(),
+                               'wss://relay.example.test,wss://other.example.test')
+        self.client.send_event.return_value = SimpleNamespace(success=[], failed={self.relay: 'blocked: banned'})
+        with self.assertRaises(main.DeliveryError) as raised:
+            await nostr.send(self.event)
+        self.assertNotIsInstance(raised.exception, main.RejectedError)
+        self.client.send_event.return_value = SimpleNamespace(
+            success=[], failed={self.relay: 'blocked: banned', other: 'invalid: bad tag'})
+        with self.assertRaises(main.RejectedError):
+            await nostr.send(self.event)
 
     async def test_hung_send_is_bounded_by_the_outer_timeout(self):
         async def blocked_send(*args, **kwargs):
