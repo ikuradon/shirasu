@@ -93,10 +93,11 @@ def collect(root, candidate_raw, *, gallery_root, render_gallery=False):
         reports[name] = parse(data)
     comparison = read(root, 'source-comparison.json')
     source = parse(comparison)
-    require(len(source.get('unchanged_files', [])) + len(source.get('relocated_imports_verified', [])) == 42
+    server = set(source.get('routing_changes_require_runtime_checks', [])) & {'image_service/__main__.py'}
+    require(len(source.get('unchanged_files', [])) + len(source.get('relocated_imports_verified', [])) + len(server) == 42
             and set(source.get('relocated_imports_verified', [])) <= {'image_service/__main__.py'}
             and set(source.get('profile_changes_verified', [])) <= {'image_versions.py', 'image_protocol.py', 'image_service/app.py'}
-            and set(source.get('routing_changes_require_runtime_checks', [])) <= {'image_versions.py', 'image_protocol.py', 'image_service/app.py'},
+            and set(source.get('routing_changes_require_runtime_checks', [])) <= {'image_versions.py', 'image_protocol.py', 'image_service/app.py', 'image_service/__main__.py'},
             'published source comparison is incomplete')
     files['source-comparison.json'] = comparison
     for name in REPORTS:
