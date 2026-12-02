@@ -391,10 +391,14 @@ def snapshot(deployment, old_commit):
 
 
 def file_digest(deployment, file):
-    """The backup is root-owned (written by the old root image); hash it there."""
+    """The backup is root-owned (written by the old root image); hash it there.
+
+    Root needs only DAC_READ_SEARCH to enter the operator's private db/ directory.
+    """
     image = deployment.record()['images']['shirasu']
     output = run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--pull', 'never',
-                  '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', '0:0',
+                  '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--security-opt', 'no-new-privileges',
+                  '--user', '0:0',
                   '-v', f'{file.parent}:/db:ro', '--entrypoint', 'sha256sum', image, '/db/' + file.name],
                  'バックアップのハッシュ').split()
     require(output and re.fullmatch(r'[0-9a-f]{64}', output[0]), 'バックアップのハッシュが読めない')
@@ -520,7 +524,8 @@ def own(deployment, fresh=False):
                                  capture_output=True, check=False).returncode == 0
         if present:
             listing = run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--pull', 'never',
-                           '--cap-drop', 'ALL', '--user', '0:0', '-v', f'{info["volume"]}:/data:ro',
+                           '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--user', '0:0',
+                           '-v', f'{info["volume"]}:/data:ro',
                            '--entrypoint', 'ls', info['current_image'], '-A', '/data'], 'volume の確認')
             require(not listing.strip(), '状態の volume にデータがある（新しい設置ではない。移行の手順を使う）')
     else:
