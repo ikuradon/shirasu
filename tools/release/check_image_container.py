@@ -30,37 +30,56 @@ def get(path, headers=None):
         return error.code, error.headers, error.read()
 
 
+def _wait_until_loaded(paths):
+    """Fetch every path once while /healthz reports the preload, then wait for 200."""
+    status, loading = None, {}
+    # The server answers 503 while it preloads map data (about 20 s).
+    for _ in range(240):
+        try:
+            status, _, _ = get('/healthz')
+        except OSError:
+            status = None
+        if status == 503 and not loading:
+            # Signed URLs are served during the preload and must not differ.
+            loading = {target: get(path) for target, path in paths.items()}
+            continue
+        if status not in (None, 503):
+            break
+        time.sleep(0.5)
+    if status != 200:
+        raise SystemExit('/healthz returned ' + str(status))
+    if not loading:
+        raise SystemExit('/healthz never reported the preload')
+    return loading
+
+
 def main():
     key = secrets.token_bytes(32)
     server = subprocess.Popen(
         [sys.executable, '-B', '-m', 'image_service', '--serve', '--host', '0.0.0.0', '--port', '8080'],
         env=dict(os.environ, SHIRASU_IMAGE_KEYS=json.dumps({'check': key.hex()})))
     try:
-        status = None
-        # The server answers 503 while it preloads map data (about 20 s).
-        for _ in range(240):
-            try:
-                status, _, _ = get('/healthz')
-            except OSError:
-                status = None
-            if status not in (None, 503):
-                break
-            time.sleep(0.5)
-        if status != 200:
-            raise SystemExit('/healthz returned ' + str(status))
+        targets = [*((version, 'png') for version in SUPPORTED_VERSIONS),
+                   *((version, 'w1') for version in WEBP_VERSIONS)]
+        paths = {target: make_path((RECORD,), 'check', key, version=target[0], encoding=target[1])
+                 for target in targets}
+        loading = _wait_until_loaded(paths)
         checked = []
-        for version, encoding in [*((version, 'png') for version in SUPPORTED_VERSIONS),
-                                  *((version, 'w1') for version in WEBP_VERSIONS)]:
-            path = make_path((RECORD,), 'check', key, version=version, encoding=encoding)
+        for target, path in paths.items():
+            version, encoding = target
             status, headers, body = get(path)
             mime = 'image/png' if encoding == 'png' else 'image/webp'
             etag = '"' + hashlib.sha256(body).hexdigest() + '"'
             if status != 200 or headers['Content-Type'] != mime or headers['ETag'] != etag:
                 raise SystemExit(f'{version}/{encoding} returned {status} {headers["Content-Type"]}')
+            early_status, early_headers, early_body = loading[target]
+            if (early_status, early_headers['ETag'], early_body) != (status, etag, body):
+                raise SystemExit(f'{version}/{encoding} differed while map data was loading')
             if get(path, {'If-None-Match': etag})[0] != 304:
                 raise SystemExit(f'{version}/{encoding} did not revalidate')
             checked.append(f'{version}/{encoding}')
-        print('Image container served ' + ', '.join(checked), flush=True)
+        print('Image container served the same bytes and ETags while loading and after: '
+              + ', '.join(checked), flush=True)
     finally:
         server.terminate()
         server.wait(timeout=30)

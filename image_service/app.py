@@ -63,6 +63,7 @@ def app(environ, start_response):
     try:
         renderer = import_module(RENDERERS[path_version(path)])
         encoding = path_encoding(path)
+        preload.note_render()
         if encoding == 'png':
             image = renderer.render(records)
             data, mime = image.png, 'image/png'
@@ -77,6 +78,7 @@ def app(environ, start_response):
                     or data[12:16] not in (b'VP8L', b'VP8X')):
                 raise RuntimeError('Unexpected WebP encoder result')
     except (ValueError, OverflowError):
+        preload.note_render(False)
         return error('400 Bad Request', 'invalid report bundle')
     except Exception:
         # Never reflect signed payloads, NMEA text, key IDs or secrets in errors.

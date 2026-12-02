@@ -145,6 +145,19 @@ class ImageAppTests(unittest.TestCase):
         head = self.request('/healthz', REQUEST_METHOD='HEAD')
         self.assertEqual((head['status'], head['body'], head['headers']), ('200 OK', b'', response['headers']))
 
+    def test_only_image_requests_that_drew_mark_memory_for_release(self):
+        def marks(path, **environ):
+            with patch.object(app_module.preload, 'note_render') as note:
+                self.request(path, **environ)
+            return [call.args for call in note.call_args_list]
+        self.assertEqual(marks('/healthz'), [])
+        self.assertEqual(marks(self.path[:-3] + 'AAA'), [])  # 403 before any renderer
+        self.assertEqual(marks(self.path), [()])
+        self.renderer.render.side_effect = ValueError('bad bundle')
+        self.assertEqual(marks(self.path), [(), (False,)])
+        self.renderer.render.side_effect = RuntimeError('broken')
+        self.assertEqual(marks(self.path), [()])
+
     def test_health_waits_for_the_preload_while_images_are_still_served(self):
         with patch.object(app_module.preload, 'status', return_value='loading'):
             response = self.request('/healthz')
