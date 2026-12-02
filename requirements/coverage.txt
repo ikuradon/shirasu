@@ -1,0 +1,6 @@
+# Coverage measurement, installed only in CI's coverage job (beside receiver.txt and test.txt).
+# CPython 3.12 Linux amd64/arm64 wheels and the portable Python wheel; coverage has no dependencies.
+coverage==7.18.0 \
+    --hash=sha256:d1a1a25e4b1090df14e09d75f6d9d72540533861ddc1c42e496aa00a92a49155 \
+    --hash=sha256:9a63d93b51d8c9b39c202a6a6efe783cbc44264191471e02a50f1a978fbe9cc4 \
+    --hash=sha256:b4f867fe47373534b6caed43cbe3882a0f14766aa272e448a1cfc78595538185

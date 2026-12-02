@@ -321,6 +321,14 @@ class Service:
             self.state['last_queued'] = now
             logger.info('Queued %s summary event=%s', label, event.id().to_hex())
 
+    def _forget_full_summaries(self, label):
+        """Nothing of this kind is due, so none of its summaries waits for space any more.
+
+        A waiting summary whose collection expired or was replaced is never
+        completed under its key again; without this its key would stay forever.
+        """
+        self.full_summaries = {entry for entry in self.full_summaries if entry[0] != label}
+
     def _signing_failed(self, label, error, now):
         """Keep the collection, back off, and log the 1st, 2nd, 4th, 8th... failure."""
         failures = self.signing_failures.get(label, 0) + 1
@@ -417,7 +425,11 @@ class Service:
         self.nankai.maintain(now)
         if self.typhoons is not None:
             self.typhoons.maintain(now)
-        batch = self.nankai.due(now) if now >= self.signing_retry_at.get('Nankai', 0) else None
+        batch = None
+        if now >= self.signing_retry_at.get('Nankai', 0):
+            batch = self.nankai.due(now)
+            if batch is None:
+                self._forget_full_summaries('Nankai')
         if batch is not None:
             entries = ()
             if self.images is not None and self.images.supports_nankai_topic:
@@ -431,8 +443,11 @@ class Service:
                             lambda row: nankai_page_message(batch, row['page'], row['text'], row['nmea']),
                             'Nankai', now)
         if self.typhoons is not None:
-            batch = (self.typhoons.due(self.clock())
-                     if self.clock() >= self.signing_retry_at.get('typhoon', 0) else None)
+            batch = None
+            if self.clock() >= self.signing_retry_at.get('typhoon', 0):
+                batch = self.typhoons.due(self.clock())
+                if batch is None:
+                    self._forget_full_summaries('typhoon')
             if batch is not None:
                 self._summarize(
                     self.typhoons, batch, lambda: typhoon_summary(batch.reports, update=batch.update),

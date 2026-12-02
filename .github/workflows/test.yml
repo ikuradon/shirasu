@@ -33,6 +33,36 @@ jobs:
         run: .venv-lint/bin/ruff check --output-format github .
       - name: Type check the receiver
         run: .venv-lint/bin/mypy
+  coverage:
+    # Reported only (job log and summary); there is no minimum.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned receiver, test and coverage dependencies
+        run: |
+          test "$(python3 -c 'import sys; print(sys.version_info[:2])')" = '(3, 12)'
+          python3 -m venv .venv-coverage
+          .venv-coverage/bin/pip install --no-deps --require-hashes --only-binary :all: \
+            -r requirements/receiver.txt -r requirements/test.txt -r requirements/coverage.txt
+      - name: Run the receiver, integration and image app tests with coverage
+        run: |
+          .venv-coverage/bin/python -B -m coverage run -m unittest discover -s tests/receiver
+          .venv-coverage/bin/python -B -m coverage run -m unittest discover -s tests/integration
+          .venv-coverage/bin/python -B -m coverage run -m unittest \
+            tests.images.test_image_app tests.images.test_webp_http
+      - name: Report coverage
+        run: |
+          .venv-coverage/bin/coverage combine
+          .venv-coverage/bin/coverage report --show-missing
+          {
+            echo '## Coverage (statements and branches)'
+            echo
+            .venv-coverage/bin/coverage report --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
   image-service:
     needs: test
     runs-on: ubuntu-24.04

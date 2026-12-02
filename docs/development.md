@@ -58,6 +58,21 @@ python3.12 -m venv .venv-lint
 .venv-lint/bin/mypy
 ```
 
+カバレッジ（文＋分岐）はCIの`coverage`ジョブが`shirasu`と`image_service/app.py`について測り、
+ジョブのログとジョブの要約に出します（下限は設けていません）。手元では次の手順です。
+CLIや各`main()`をサブプロセスで起動するテストの分は測れないので、それらの関数は同じプロセスで呼ぶテストも置いています。
+
+```sh
+python3.12 -m venv .venv-coverage
+.venv-coverage/bin/pip install --no-deps --require-hashes --only-binary :all: \
+  -r requirements/receiver.txt -r requirements/test.txt -r requirements/coverage.txt
+.venv-coverage/bin/coverage run -m unittest discover -s tests/receiver
+.venv-coverage/bin/coverage run -m unittest discover -s tests/integration
+.venv-coverage/bin/coverage run -m unittest tests.images.test_image_app tests.images.test_webp_http
+.venv-coverage/bin/coverage combine
+.venv-coverage/bin/coverage report
+```
+
 `tests/images/test_image_bytes.py`は、公開済みのv1〜v5（PNG）とv5のw1が、ギャラリーの代表ケースで
 `tests/images/image_bytes_amd64.json`のSHA-256と同じバイトを返すことを確かめます。
 基準は本番の画像サービスと同じamd64で持ちます。arm64では一部の画像のバイトが変わるため、
