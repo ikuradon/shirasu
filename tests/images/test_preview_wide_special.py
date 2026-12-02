@@ -32,19 +32,16 @@ class WideSpecialTests(unittest.TestCase):
         return fig
 
     def test_repeated_ash_forecasts_keep_discrete_hours_and_simultaneous_phenomena(self):
-        reports = base._decode(ash_forecast((4620100, 1, 3), (4620100, 3, 3),
-                                           (4620100, 6, 3), (4620100, 3, 4)))
-        notice, = ash_plan(reports).notices
+        reports = base._decode(ash_forecast((4620100, 1, 3), (4620100, 3, 3), (4620100, 6, 3), (4620100, 3, 4)))
+        (notice,) = ash_plan(reports).notices
         hours = special._ash_hours(notice)
-        self.assertEqual(hours, {1: {'ash': 3}, 2: {}, 3: {'ash': 3, 'cinders': 4},
-                                 4: {}, 5: {}, 6: {'ash': 3}})
+        self.assertEqual(hours, {1: {'ash': 3}, 2: {}, 3: {'ash': 3, 'cinders': 4}, 4: {}, 5: {}, 6: {'ash': 3}})
         with self.assertRaises(ValueError):
             special._ash_hours(SimpleNamespace(lines=('not a forecast',), styles=(notice.styles[0],)))
         fig = self.figure()
         special.draw_ash(fig, reports)
         wide.validate(fig)
-        cells = {artist.get_gid(): artist for artist in fig.artists
-                 if (artist.get_gid() or '').startswith('ash-cell-')}
+        cells = {artist.get_gid(): artist for artist in fig.artists if (artist.get_gid() or '').startswith('ash-cell-')}
         self.assertEqual(len(cells), 12, 'Cinders must use a lane independent of ash')
         self.assertEqual(cells['ash-cell-4620100-3-ash'].get_facecolor(), to_rgba('#ff0000'))
         self.assertEqual(cells['ash-cell-4620100-3-cinders'].get_edgecolor(), to_rgba('#ff0000'))
@@ -63,17 +60,15 @@ class WideSpecialTests(unittest.TestCase):
         text = ''.join(label.get_text() for label in fig.findobj(Text))
         for notice in plan.notices:
             self.assertIn(notice.title, text)
-        cells = {artist.get_gid(): artist for artist in fig.artists
-                 if (artist.get_gid() or '').startswith('ash-cell-')}
+        cells = {artist.get_gid(): artist for artist in fig.artists if (artist.get_gid() or '').startswith('ash-cell-')}
         self.assertEqual(len(cells), 18)
         for notice in plan.notices:
             for line, style in zip(notice.lines, notice.styles, strict=True):
                 hour = int(line.removeprefix('基点＋').split('時間')[0])
-                self.assertEqual(cells[f'ash-cell-{notice.code}-{hour}-ash'].get_facecolor(),
-                                 to_rgba(style.background))
+                self.assertEqual(cells[f'ash-cell-{notice.code}-{hour}-ash'].get_facecolor(), to_rgba(style.background))
         self.assertNotIn('基点＋2・3・4', text)
         wide.validate(fig)
-        locator, = [ax for ax in fig.axes if ax.get_gid() == 'preview-locator']
+        (locator,) = [ax for ax in fig.axes if ax.get_gid() == 'preview-locator']
         self.assertLess(locator.get_position().x1, wide.PANEL_X)
 
     def test_inland_aso_map_retains_coastal_context_and_correct_land_sea_colours(self):
@@ -88,21 +83,25 @@ class WideSpecialTests(unittest.TestCase):
         for lon, lat in ((130.45, 32.7),):
             pixel = main.transData.transform((lon, base._my(lat)))
             x, y = fig.transFigure.inverted().transform(pixel)
-            self.assertTrue(.015 < x < wide.PANEL_X and .055 < y < .78)
-            self.assertFalse(wide.LOCATOR_OBSTACLE[0] <= x <= wide.LOCATOR_OBSTACLE[2]
-                             and wide.LOCATOR_OBSTACLE[1] <= y <= wide.LOCATOR_OBSTACLE[3])
+            self.assertTrue(0.015 < x < wide.PANEL_X and 0.055 < y < 0.78)
+            self.assertFalse(
+                wide.LOCATOR_OBSTACLE[0] <= x <= wide.LOCATOR_OBSTACLE[2]
+                and wide.LOCATOR_OBSTACLE[1] <= y <= wide.LOCATOR_OBSTACLE[3]
+            )
             actual = pixels[wide.HEIGHT - 1 - round(pixel[1]), round(pixel[0]), :3]
             expected = np.rint(np.asarray(to_rgba(wide.SEA)[:3]) * 255).astype(int)
             np.testing.assert_array_equal(actual, expected)
         # Adaptive county framing need not include another prefecture's bay.
         # Require a recognisable sea area in the unobstructed map body itself.
-        body = pixels[round(.24 * wide.HEIGHT):round(.89 * wide.HEIGHT),
-                      round(.04 * wide.WIDTH):round(.55 * wide.WIDTH), :3]
-        self.assertGreater(np.all(body == expected, axis=2).mean(), .02)
-        volcano, = [artist for artist in main.collections
-                    if (artist.get_gid() or '').startswith('volcano-point-')]
+        body = pixels[
+            round(0.24 * wide.HEIGHT) : round(0.89 * wide.HEIGHT),
+            round(0.04 * wide.WIDTH) : round(0.55 * wide.WIDTH),
+            :3,
+        ]
+        self.assertGreater(np.all(body == expected, axis=2).mean(), 0.02)
+        (volcano,) = [artist for artist in main.collections if (artist.get_gid() or '').startswith('volcano-point-')]
         x, y = volcano.get_offsets()[0]
-        land, = [artist for artist in main.patches if artist.get_gid() == 'v3-land']
+        (land,) = [artist for artist in main.patches if artist.get_gid() == 'v3-land']
         self.assertTrue(land.get_path().contains_point((x, y)))
         self.assertEqual(land.get_facecolor(), to_rgba(wide.LAND))
 
@@ -130,23 +129,26 @@ class WideSpecialTests(unittest.TestCase):
         ax.set_xlim(0, 1)
         ax.set_ylim(0, 1)
         ax.set_axis_off()
-        view = wide.MapView(ax, None, (0, 1, 0, 1), (0, .755, 0, 1), wide.OBSTACLES)
-        points = ((.3, .4), (.3, .4), (.301, .403))
+        view = wide.MapView(ax, None, (0, 1, 0, 1), (0, 0.755, 0, 1), wide.OBSTACLES)
+        points = ((0.3, 0.4), (0.3, 0.4), (0.301, 0.403))
         notices = [SimpleNamespace(code=index, color=wide.WHITE) for index in range(3)]
         boxes = special._numbered_markers(fig, view, points, notices, prefix='test-anchor')
         fig.canvas.draw()
         self.assertEqual(len(boxes), 3)
         for index, box in enumerate(boxes):
-            self.assertFalse(any(base._overlap(box, other) for other in boxes[index + 1:]))
+            self.assertFalse(any(base._overlap(box, other) for other in boxes[index + 1 :]))
         for artist, expected in zip(ax.collections, points, strict=True):
             self.assertEqual(tuple(artist.get_offsets()[0]), expected)
         labels = [label for label in fig.texts if label.get_gid().startswith('wide-number-')]
         self.assertEqual({label.get_text() for label in labels}, {'1', '2', '3'})
 
     def test_nwp_potential_categories_remain_distinct_and_small_is_not_no_possibility(self):
-        expected = {1: '破壊的津波の可能性：海洋全域', 2: '破壊的津波の可能性：地域規模',
-                    3: '破壊的津波の可能性：震源付近（局地的）',
-                    4: '局地的な破壊的津波の可能性はごく小さい'}
+        expected = {
+            1: '破壊的津波の可能性：海洋全域',
+            2: '破壊的津波の可能性：地域規模',
+            3: '破壊的津波の可能性：震源付近（局地的）',
+            4: '局地的な破壊的津波の可能性はごく小さい',
+        }
         for code, description in expected.items():
             with self.subTest(potential=code):
                 fig = self.figure()

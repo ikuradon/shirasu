@@ -25,11 +25,14 @@ ROOT = Path(__file__).resolve().parents[2]
 def decoded(case):
     # Independent decoder verification must not leave fixture pages in the
     # process-wide assembler used by other publication tests.
-    with patch.object(dcr.NankaiTroughEarthquake, 'completed', False), \
-            patch.object(dcr.NankaiTroughEarthquake, 'reports', {}), \
-            patch.object(dcr.NankaiTroughEarthquake, 'announcement', None):
-        return [azarashi.decode(sentence, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
-                for sentence, ms in case.records]
+    with (
+        patch.object(dcr.NankaiTroughEarthquake, 'completed', False),
+        patch.object(dcr.NankaiTroughEarthquake, 'reports', {}),
+        patch.object(dcr.NankaiTroughEarthquake, 'announcement', None),
+    ):
+        return [
+            azarashi.decode(sentence, timestamp=datetime.fromtimestamp(ms / 1000, UTC)) for sentence, ms in case.records
+        ]
 
 
 class GalleryCatalogTests(unittest.TestCase):
@@ -38,11 +41,27 @@ class GalleryCatalogTests(unittest.TestCase):
 
     def test_catalog_covers_image_categories_with_stable_unique_output_names(self):
         self.assertEqual(len(self.cases), 40)
-        self.assertEqual({case.category for case in self.cases.values()}, {
-            'Typhoon', 'Hypocenter', 'Weather', 'EarthquakeEarlyWarning', 'SeismicIntensity',
-            'Tsunami', 'Volcano', 'AshFall', 'Flood', 'NorthwestPacificTsunami', 'Marine',
-            'LAlert', 'JAlert', 'MTInfo', 'OutsideJapan', 'NankaiTroughEarthquake',
-        })
+        self.assertEqual(
+            {case.category for case in self.cases.values()},
+            {
+                'Typhoon',
+                'Hypocenter',
+                'Weather',
+                'EarthquakeEarlyWarning',
+                'SeismicIntensity',
+                'Tsunami',
+                'Volcano',
+                'AshFall',
+                'Flood',
+                'NorthwestPacificTsunami',
+                'Marine',
+                'LAlert',
+                'JAlert',
+                'MTInfo',
+                'OutsideJapan',
+                'NankaiTroughEarthquake',
+            },
+        )
         self.assertEqual(tuple(self.cases.values()), load_cases())
         for case in self.cases.values():
             with self.subTest(case=case.slug):
@@ -61,8 +80,7 @@ class GalleryCatalogTests(unittest.TestCase):
                     self.assertIsNone(case.source_url)
                     continue
                 self.assertRegex(case.source_url, r'/[0-9a-f]{40}/tests/qzqsm_[a-z0-9_]+\.log$')
-                source = next(item for item in manifest['recordings'].values()
-                              if item['source_url'] == case.source_url)
+                source = next(item for item in manifest['recordings'].values() if item['source_url'] == case.source_url)
                 reference_ms = round(datetime.fromisoformat(source['reference_time']).timestamp() * 1000)
                 original = raw.decode().splitlines()
                 for sentence, ms in case.records:
@@ -73,21 +91,38 @@ class GalleryCatalogTests(unittest.TestCase):
         typhoon = decoded(self.cases['typhoon-track'])
         self.assertEqual(len(typhoon), 7)
         self.assertEqual({report.typhoon_number_raw for report in typhoon}, {26})
-        self.assertEqual([report.elapsed_time_from_reference_time_raw for report in typhoon],
-                         [0, 12, 24, 48, 72, 96, 120])
+        self.assertEqual(
+            [report.elapsed_time_from_reference_time_raw for report in typhoon], [0, 12, 24, 48, 72, 96, 120]
+        )
         ash = decoded(self.cases['ash-detail'])
         expected = json.loads((ROOT / 'tests/fixtures/qzqsm/official_scenarios.json').read_text())['ash_detail']
         self.assertEqual(len(ash), expected['frame_count'])
-        entries = [entry for report in ash for entry in zip(report.expected_ash_fall_times_raw,
-                   report.ash_fall_warning_codes_raw, report.local_governments_raw, strict=True)]
-        self.assertCountEqual(entries, [(row['hour'], row['warning_code'], row['municipality_code'])
-                                       for row in expected['entries']])
+        entries = [
+            entry
+            for report in ash
+            for entry in zip(
+                report.expected_ash_fall_times_raw,
+                report.ash_fall_warning_codes_raw,
+                report.local_governments_raw,
+                strict=True,
+            )
+        ]
+        self.assertCountEqual(
+            entries, [(row['hour'], row['warning_code'], row['municipality_code']) for row in expected['entries']]
+        )
         weather = decoded(self.cases['weather-many'])
         self.assertEqual(len(weather), 3)
         self.assertEqual(len({code for report in weather for code in report.weather_forecast_regions_raw}), 7)
         for reports in (typhoon, ash, weather):
-            self.assertEqual(len({(report.report_time, report.report_classification_no,
-                                   report.information_type_no) for report in reports}), 1)
+            self.assertEqual(
+                len(
+                    {
+                        (report.report_time, report.report_classification_no, report.information_type_no)
+                        for report in reports
+                    }
+                ),
+                1,
+            )
 
     def test_training_origin_and_cancellation_or_release_are_separate_properties(self):
         for name in ('nwp', 'weather-cancel', 'seismic-islands'):
@@ -99,36 +134,41 @@ class GalleryCatalogTests(unittest.TestCase):
         self.assertEqual(decoded(self.cases['seismic-islands'])[0].prefectures_raw, [13])
         for name in ('tsunami-release', 'flood-release'):
             case = self.cases[name]
-            self.assertEqual((case.source_kind, case.classification, case.state),
-                             ('receiver', 'training', 'release'))
+            self.assertEqual((case.source_kind, case.classification, case.state), ('receiver', 'training', 'release'))
             self.assertEqual(decoded(case)[0].information_type_no, 0)
         self.assertEqual(decoded(self.cases['tsunami-release'])[0].tsunami_warning_code_raw, 2)
         self.assertEqual(decoded(self.cases['flood-release'])[0].flood_warning_levels_raw, [1])
-        self.assertEqual((self.cases['weather'].source_kind, self.cases['weather'].classification),
-                         ('receiver', 'ordinary'))
-        self.assertEqual((self.cases['eew'].source_kind, self.cases['eew'].classification),
-                         ('receiver', 'training'))
+        self.assertEqual(
+            (self.cases['weather'].source_kind, self.cases['weather'].classification), ('receiver', 'ordinary')
+        )
+        self.assertEqual((self.cases['eew'].source_kind, self.cases['eew'].classification), ('receiver', 'training'))
 
     def test_cancellation_background_examples_are_explicit_training_variants_at_the_end(self):
-        names = ('weather-cancel-area', 'weather-cancel-reference',
-                 'weather-cancel-unknown', 'typhoon-cancel-reference')
+        names = (
+            'weather-cancel-area',
+            'weather-cancel-reference',
+            'weather-cancel-unknown',
+            'typhoon-cancel-reference',
+        )
         self.assertEqual(tuple(self.cases)[-4:], names)
         self.assertTrue(all(not case.cancel_reference for case in tuple(self.cases.values())[:-4]))
         for slug in names:
             with self.subTest(case=slug):
                 case = self.cases[slug]
-                self.assertEqual((case.source_kind, case.classification, case.state),
-                                 ('synthetic', 'training', 'cancel'))
+                self.assertEqual(
+                    (case.source_kind, case.classification, case.state), ('synthetic', 'training', 'cancel')
+                )
                 self.assertIsNone(case.source_url)
                 self.assertIn('合成訓練例', case.title)
                 self.assertIn('実受信の取消ではありません', case.description)
                 self.assertIn('CRC-24Q', case.description)
                 self.assertIn('NMEA', case.description)
-                report, = decoded(case)
+                (report,) = decoded(case)
                 self.assertEqual((report.information_type_no, report.report_classification_no), (2, 7))
                 source = json.loads((ROOT / case.source_file).read_text())[0]
-                source_report = azarashi.decode(source['nmea'], timestamp=datetime.fromtimestamp(
-                    source['received_ms'] / 1000, UTC))
+                source_report = azarashi.decode(
+                    source['nmea'], timestamp=datetime.fromtimestamp(source['received_ms'] / 1000, UTC)
+                )
                 self.assertEqual(report.report_time, source_report.report_time)
                 self.assertEqual(case.records[0][1], source['received_ms'])
                 changes = ((14, 3), (41, 2), (226, 24))
@@ -149,8 +189,7 @@ class GalleryCatalogTests(unittest.TestCase):
                 for offset, width in changes:
                     allowed |= ((1 << width) - 1) << (256 - offset - width)
                 self.assertEqual((actual ^ original) & ~allowed, 0)
-        self.assertEqual(self.cases['weather-cancel-area'].records,
-                         self.cases['weather-cancel-reference'].records)
+        self.assertEqual(self.cases['weather-cancel-area'].records, self.cases['weather-cancel-reference'].records)
 
     def test_explicit_cancel_references_keep_the_complete_known_original_bundle(self):
         for slug, count in (('weather-cancel-reference', 1), ('typhoon-cancel-reference', 6)):
@@ -163,11 +202,9 @@ class GalleryCatalogTests(unittest.TestCase):
                 self.assertEqual({type(report).__name__ for report in reference}, {case.category})
                 self.assertEqual({report.report_classification_no for report in reference}, {7})
                 self.assertEqual({report.information_type_no for report in reference}, {0})
-                self.assertEqual({report.report_time for report in reference},
-                                 {decoded(case)[0].report_time})
+                self.assertEqual({report.report_time for report in reference}, {decoded(case)[0].report_time})
                 source = json.loads((ROOT / case.source_file).read_text())
-                self.assertEqual([ms for _, ms in case.cancel_reference],
-                                 [row['received_ms'] for row in source])
+                self.assertEqual([ms for _, ms in case.cancel_reference], [row['received_ms'] for row in source])
                 for (sentence, _), row in zip(case.cancel_reference, source, strict=True):
                     changes = ((14, 3), (41, 2), (226, 24))
                     if case.category == 'Weather':
@@ -180,8 +217,9 @@ class GalleryCatalogTests(unittest.TestCase):
                     self.assertEqual((actual ^ original) & ~allowed, 0)
                 if case.category == 'Typhoon':
                     self.assertEqual(len({report.reference_time for report in reference}), 6)
-                    self.assertEqual({report.typhoon_number_raw for report in reference},
-                                     {decoded(case)[0].typhoon_number_raw})
+                    self.assertEqual(
+                        {report.typhoon_number_raw for report in reference}, {decoded(case)[0].typhoon_number_raw}
+                    )
 
     def test_catalog_rejects_unlabelled_mixed_or_nontraining_cancel_references(self):
         case = self.cases['weather-cancel-reference']
@@ -210,8 +248,9 @@ class GalleryCatalogTests(unittest.TestCase):
         for slug, original_slug, changed_fields in variants:
             with self.subTest(case=slug):
                 case, original = self.cases[slug], self.cases[original_slug]
-                self.assertEqual((case.source_kind, case.classification, case.state),
-                                 ('synthetic', 'training', 'issue'))
+                self.assertEqual(
+                    (case.source_kind, case.classification, case.state), ('synthetic', 'training', 'issue')
+                )
                 self.assertIsNone(case.source_url)
                 self.assertEqual(case.source_file, original.source_file)
                 self.assertEqual(case.source_sha256, original.source_sha256)
@@ -225,11 +264,11 @@ class GalleryCatalogTests(unittest.TestCase):
                 # The independent decoder verifies CRC-24Q and the NMEA checksum.
                 report = decoded(case)[0]
                 self.assertEqual((report.camf.vn, report.camf.a1), (1, 0))
-                self.assertEqual((report.camf.sdmt, report.camf.sdm),
-                                 (decoded(original)[0].camf.sdmt, decoded(original)[0].camf.sdm))
+                self.assertEqual(
+                    (report.camf.sdmt, report.camf.sdm), (decoded(original)[0].camf.sdmt, decoded(original)[0].camf.sdm)
+                )
                 # The satellite mask, original hazard and all unlisted fields stay intact.
-                payloads = [int(item.records[0][0].split('*')[0].split(',')[2] + '0', 16)
-                            for item in (case, original)]
+                payloads = [int(item.records[0][0].split('*')[0].split(',')[2] + '0', 16) for item in (case, original)]
                 allowed = 0
                 for offset, width in (*changed_fields, (24, 2), (214, 6), (226, 24)):
                     allowed |= ((1 << width) - 1) << (256 - offset - width)
@@ -275,8 +314,9 @@ class GalleryCatalogTests(unittest.TestCase):
         for slug, expected in variants:
             with self.subTest(case=slug):
                 case = self.cases[slug]
-                self.assertEqual((case.source_kind, case.classification, case.state),
-                                 ('synthetic', 'training', 'issue'))
+                self.assertEqual(
+                    (case.source_kind, case.classification, case.state), ('synthetic', 'training', 'issue')
+                )
                 self.assertEqual(case.category, 'OutsideJapan')
                 self.assertIsNone(case.source_url)
                 self.assertEqual(case.source_file, original.source_file)
@@ -298,13 +338,15 @@ class GalleryCatalogTests(unittest.TestCase):
                 self.assertEqual(report.c9_bearing_angle_of_second_ellipse, expected[2] * 11.25)
                 for field in ('a12', 'a13', 'a14', 'a15', 'a16'):
                     self.assertEqual(getattr(report.camf, field), getattr(source_report.camf, field))
-                payloads = [int(item.records[0][0].split('*')[0].split(',')[2] + '0', 16)
-                            for item in (case, original)]
+                payloads = [int(item.records[0][0].split('*')[0].split(',')[2] + '0', 16) for item in (case, original)]
                 allowed = 0
                 for offset, width in ((24, 2), (129, 17), (226, 24)):
                     allowed |= ((1 << width) - 1) << (256 - offset - width)
-                self.assertEqual((payloads[0] ^ payloads[1]) & ~allowed, 0,
-                                 'Only B3 settings, the forced training flag and CRC may change')
+                self.assertEqual(
+                    (payloads[0] ^ payloads[1]) & ~allowed,
+                    0,
+                    'Only B3 settings, the forced training flag and CRC may change',
+                )
         evacuation = self.cases['dcx-secondary-evacuation']
         self.assertIn('既定指示', evacuation.description)
         self.assertIn('投稿本文', evacuation.description)
@@ -326,10 +368,11 @@ class GalleryCatalogTests(unittest.TestCase):
         for slug, direction, changes in variants:
             with self.subTest(case=slug):
                 case = self.cases[slug]
-                self.assertEqual((case.source_kind, case.classification, case.state, case.category),
-                                 ('synthetic', 'training', 'issue', 'MTInfo'))
-                self.assertEqual((case.source_file, case.source_sha256),
-                                 (original.source_file, original.source_sha256))
+                self.assertEqual(
+                    (case.source_kind, case.classification, case.state, case.category),
+                    ('synthetic', 'training', 'issue', 'MTInfo'),
+                )
+                self.assertEqual((case.source_file, case.source_sha256), (original.source_file, original.source_sha256))
                 self.assertIsNone(case.source_url)
                 for text in (case.title, case.source_label, case.description):
                     self.assertIn('合成訓練例', text)
@@ -339,13 +382,26 @@ class GalleryCatalogTests(unittest.TestCase):
                 self.assertNotEqual(case.records[0][0], original.records[0][0])
                 # Decode separately to verify the altered raw frame and checksums.
                 report = decoded(case)[0]
-                self.assertEqual((report.camf.a1, report.camf.a2, report.camf.a3,
-                                  report.camf.a9, report.camf.a10, report.camf.a17,
-                                  report.camf.ex1, report.camf.ex2, report.camf.vn),
-                                 (0, 111, 4, 1, 0, 0, 1202, direction, 1))
+                self.assertEqual(
+                    (
+                        report.camf.a1,
+                        report.camf.a2,
+                        report.camf.a3,
+                        report.camf.a9,
+                        report.camf.a10,
+                        report.camf.a17,
+                        report.camf.ex1,
+                        report.camf.ex2,
+                        report.camf.vn,
+                    ),
+                    (0, 111, 4, 1, 0, 0, 1202, direction, 1),
+                )
                 self.assertFalse(report.ignore_ex2_to_ex7)
-                expected_direction = ('Leave the additional target area range.' if direction == 0
-                                      else 'Head to the additional target area range.')
+                expected_direction = (
+                    'Leave the additional target area range.'
+                    if direction == 0
+                    else 'Head to the additional target area range.'
+                )
                 self.assertEqual(report.ex2_evacuate_direction_type, expected_direction)
                 for field in ('a4', 'a5', 'a6', 'a7', 'a8', 'a11', 'ex3', 'ex4', 'ex5', 'ex6', 'ex7'):
                     self.assertEqual(getattr(report.camf, field), getattr(source_report.camf, field))
@@ -355,29 +411,45 @@ class GalleryCatalogTests(unittest.TestCase):
                     self.assertIn('80〜128', case.description)
                     self.assertIn('131〜145', case.description)
                 else:
-                    self.assertEqual(tuple(getattr(report.camf, name) for name in main_fields),
-                                     tuple(getattr(source_report.camf, name) for name in main_fields))
-                payloads = [int(item.records[0][0].split('*')[0].split(',')[2] + '0', 16)
-                            for item in (case, original)]
+                    self.assertEqual(
+                        tuple(getattr(report.camf, name) for name in main_fields),
+                        tuple(getattr(source_report.camf, name) for name in main_fields),
+                    )
+                payloads = [int(item.records[0][0].split('*')[0].split(',')[2] + '0', 16) for item in (case, original)]
                 allowed = 0
                 for offset, width in (*changes, (24, 2), (214, 6), (226, 24)):
                     allowed |= ((1 << width) - 1) << (256 - offset - width)
-                self.assertEqual((payloads[0] ^ payloads[1]) & ~allowed, 0,
-                                 'Only declared fields, the training flag and CRC may change')
+                self.assertEqual(
+                    (payloads[0] ^ payloads[1]) & ~allowed,
+                    0,
+                    'Only declared fields, the training flag and CRC may change',
+                )
 
     def test_earthquake_vector_sample_preserves_source_geometry_and_original_post_text(self):
         case = self.cases['dcx-earthquake-vector']
         original = self.cases['dcx-outside-japan']
         source_report = decoded(original)[0]
-        self.assertEqual((case.source_kind, case.classification, case.state, case.category),
-                         ('synthetic', 'training', 'issue', 'OutsideJapan'))
-        self.assertEqual((case.source_file, case.source_sha256),
-                         (original.source_file, original.source_sha256))
+        self.assertEqual(
+            (case.source_kind, case.classification, case.state, case.category),
+            ('synthetic', 'training', 'issue', 'OutsideJapan'),
+        )
+        self.assertEqual((case.source_file, case.source_sha256), (original.source_file, original.source_sha256))
         self.assertIsNone(case.source_url)
         for text in (case.title, case.source_label, case.description):
             self.assertIn('合成訓練例', text)
-        for text in ('フレーム70', '国外Vn=0', 'ビット40〜46', '129〜145', 'CRC', 'NMEA',
-                     '0°', '0.25倍', '方位基準', '未確認', '主楕円だけを描かずトピック表示'):
+        for text in (
+            'フレーム70',
+            '国外Vn=0',
+            'ビット40〜46',
+            '129〜145',
+            'CRC',
+            'NMEA',
+            '0°',
+            '0.25倍',
+            '方位基準',
+            '未確認',
+            '主楕円だけを描かずトピック表示',
+        ):
             self.assertIn(text, case.description)
         self.assertNotEqual(case.records[0][0], original.records[0][0])
         self.assertEqual(case.records[0][1], original.records[0][1])
@@ -388,18 +460,20 @@ class GalleryCatalogTests(unittest.TestCase):
         self.assertEqual(tuple(getattr(report.camf, f'd{i}') for i in range(1, 5)), (5, 3, 0, 0))
         self.assertEqual(report.d1_magnitude_on_richter_scale, '6.0-6.9 - Strong')
         self.assertEqual(report.d2_seismic_coefficient, '5 weak')
-        self.assertEqual(report.d3_azimuth_from_centre_of_main_ellipse_to_epicentre, 0.)
-        self.assertEqual(report.d4_vector_length_between_centre_of_main_ellipse_and_epicentre, .25)
+        self.assertEqual(report.d3_azimuth_from_centre_of_main_ellipse_to_epicentre, 0.0)
+        self.assertEqual(report.d4_vector_length_between_centre_of_main_ellipse_and_epicentre, 0.25)
         for field in ('a6', 'a7', 'a12', 'a13', 'a14', 'a15', 'a16'):
             self.assertEqual(getattr(report.camf, field), getattr(source_report.camf, field))
         self.assertEqual(report_message(report), f'{report}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
-        payloads = [int(item.records[0][0].split('*')[0].split(',')[2] + '0', 16)
-                    for item in (case, original)]
+        payloads = [int(item.records[0][0].split('*')[0].split(',')[2] + '0', 16) for item in (case, original)]
         allowed = 0
         for offset, width in ((24, 2), (40, 7), (129, 17), (226, 24)):
             allowed |= ((1 << width) - 1) << (256 - offset - width)
-        self.assertEqual((payloads[0] ^ payloads[1]) & ~allowed, 0,
-                         'Only the hazard, B4 settings, forced training flag and CRC may change')
+        self.assertEqual(
+            (payloads[0] ^ payloads[1]) & ~allowed,
+            0,
+            'Only the hazard, B4 settings, forced training flag and CRC may change',
+        )
 
     def test_dcx_derivation_always_forces_the_test_flag_without_altering_satellite_designation(self):
         original = self.cases['dcx-lalert']
@@ -408,8 +482,9 @@ class GalleryCatalogTests(unittest.TestCase):
         changed = _dcx_training_variant(sentence, ((24, 2, 1), (214, 6, 1)))
         report = azarashi.decode(changed, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
         self.assertEqual(report.camf.a1, 0)
-        self.assertEqual((report.camf.sdmt, report.camf.sdm),
-                         (decoded(original)[0].camf.sdmt, decoded(original)[0].camf.sdm))
+        self.assertEqual(
+            (report.camf.sdmt, report.camf.sdm), (decoded(original)[0].camf.sdmt, decoded(original)[0].camf.sdm)
+        )
 
     def test_modified_public_source_is_rejected_before_selecting_frames(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -423,9 +498,11 @@ class GalleryCatalogTests(unittest.TestCase):
 
     def test_catalog_reading_does_not_touch_nankai_decoder_state(self):
         pages, announcement = {99: object()}, object()
-        with patch.object(dcr.NankaiTroughEarthquake, 'reports', pages), \
-                patch.object(dcr.NankaiTroughEarthquake, 'announcement', announcement), \
-                patch.object(dcr.NankaiTroughEarthquake, 'completed', False):
+        with (
+            patch.object(dcr.NankaiTroughEarthquake, 'reports', pages),
+            patch.object(dcr.NankaiTroughEarthquake, 'announcement', announcement),
+            patch.object(dcr.NankaiTroughEarthquake, 'completed', False),
+        ):
             load_cases()
             self.assertIs(dcr.NankaiTroughEarthquake.reports, pages)
             self.assertEqual(set(pages), {99})
@@ -441,8 +518,10 @@ class GalleryCatalogTests(unittest.TestCase):
         for slug, (serial, state, body) in expected.items():
             with self.subTest(case=slug):
                 case = self.cases[slug]
-                self.assertEqual((case.category, case.source_kind, case.classification, case.state),
-                                 ('NankaiTroughEarthquake', 'synthetic', 'training', state))
+                self.assertEqual(
+                    (case.category, case.source_kind, case.classification, case.state),
+                    ('NankaiTroughEarthquake', 'synthetic', 'training', state),
+                )
                 self.assertEqual(case.source_file, f'image_service/examples/{slug}.json')
                 self.assertIsNone(case.source_url)
                 self.assertFalse(case.cancel_reference)
@@ -452,8 +531,7 @@ class GalleryCatalogTests(unittest.TestCase):
                 self.assertTrue(all('Synthetic training' in row['description'] for row in rows))
                 self.assertEqual(case.records, tuple((row['nmea'], row['received_ms']) for row in rows))
                 headers = tuple(nankai_header(entry) for entry in case.records)
-                self.assertEqual({item.issued_at for item in headers},
-                                 {datetime(2026, 11, 10, 0, 10, tzinfo=UTC)})
+                self.assertEqual({item.issued_at for item in headers}, {datetime(2026, 11, 10, 0, 10, tzinfo=UTC)})
                 self.assertEqual({item.classification for item in headers}, {7})
                 self.assertEqual({item.serial for item in headers}, {serial})
                 self.assertEqual({item.information for item in headers}, {2 if state == 'cancel' else 0})
@@ -465,8 +543,7 @@ class GalleryCatalogTests(unittest.TestCase):
                     self.assertEqual([(item.page, item.total) for item in headers], [(1, 2)])
                     self.assertIn('総2ページのうち1ページだけ', case.description)
                 else:
-                    self.assertEqual([(item.page, item.total) for item in headers],
-                                     [(page, 5) for page in range(1, 6)])
+                    self.assertEqual([(item.page, item.total) for item in headers], [(page, 5) for page in range(1, 6)])
                     with self.assertRaises(UnicodeDecodeError):
                         chunks[0].decode('utf-8')
         self.assertIn('警報解除や安全宣言として扱いません', self.cases['nankai-ended'].description)
@@ -485,12 +562,13 @@ class GalleryCatalogTests(unittest.TestCase):
             replace(case, cancel_reference=case.records),
         )
         pages, announcement = {99: object()}, object()
-        with patch.object(dcr.NankaiTroughEarthquake, 'reports', pages), \
-                patch.object(dcr.NankaiTroughEarthquake, 'announcement', announcement), \
-                patch.object(dcr.NankaiTroughEarthquake, 'completed', False):
+        with (
+            patch.object(dcr.NankaiTroughEarthquake, 'reports', pages),
+            patch.object(dcr.NankaiTroughEarthquake, 'announcement', announcement),
+            patch.object(dcr.NankaiTroughEarthquake, 'completed', False),
+        ):
             for variant in variants:
-                with self.subTest(category=variant.category, state=variant.state,
-                                  records=len(variant.records)):
+                with self.subTest(category=variant.category, state=variant.state, records=len(variant.records)):
                     with self.assertRaises(ValueError):
                         _validated(variant)
                     self.assertIs(dcr.NankaiTroughEarthquake.reports, pages)

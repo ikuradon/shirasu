@@ -4,20 +4,24 @@ Only the footer created here becomes Nostr hashtag metadata. Hashtags quoted
 inside a bulletin, attachment URL or raw NMEA record are not indexed.
 """
 
-
 # Posts before 2026-12 ended with this notice; it is only read back now.
 LEGACY_ATTRIBUTION = '出典・利用条件：https://github.com/ikuradon/shirasu/blob/main/licenses/README.md'
 _DCR_TAGS = {
     'Typhoon': '台風',
-    'Hypocenter': '地震', 'SeismicIntensity': '地震', 'EarthquakeEarlyWarning': '地震',
-    'Tsunami': '津波', 'NorthwestPacificTsunami': '津波',
-    'Weather': '気象情報', 'Volcano': '火山', 'AshFall': '降灰',
-    'Flood': '洪水', 'Marine': '海上警報', 'NankaiTroughEarthquake': '南海トラフ',
+    'Hypocenter': '地震',
+    'SeismicIntensity': '地震',
+    'EarthquakeEarlyWarning': '地震',
+    'Tsunami': '津波',
+    'NorthwestPacificTsunami': '津波',
+    'Weather': '気象情報',
+    'Volcano': '火山',
+    'AshFall': '降灰',
+    'Flood': '洪水',
+    'Marine': '海上警報',
+    'NankaiTroughEarthquake': '南海トラフ',
 }
-_DCX_TAGS = {'LAlert': 'Lアラート', 'JAlert': 'Jアラート',
-             'MTInfo': '自治体情報', 'OutsideJapan': '海外災害情報'}
-_DISPLAY_TAGS = {value.lower(): value for value in
-                 ('QZSS', *_DCR_TAGS.values(), *_DCX_TAGS.values(), '訓練')}
+_DCX_TAGS = {'LAlert': 'Lアラート', 'JAlert': 'Jアラート', 'MTInfo': '自治体情報', 'OutsideJapan': '海外災害情報'}
+_DISPLAY_TAGS = {value.lower(): value for value in ('QZSS', *_DCR_TAGS.values(), *_DCX_TAGS.values(), '訓練')}
 
 
 def report_hashtags(report):
@@ -34,8 +38,7 @@ def report_hashtags(report):
         return ('QZSS',) + ((label,) if label else ()) + (('訓練',) if training else ())
     if kind in dcx_tags:
         camf = report.camf
-        known_version = (type(camf.vn) is int and camf.vn in (0, 1)
-                         and report.dcx_version == camf.vn)
+        known_version = type(camf.vn) is int and camf.vn in (0, 1) and report.dcx_version == camf.vn
         training = known_version and type(camf.a1) is int and camf.a1 == 0
         return ('QZSS', dcx_tags[kind]) + (('訓練',) if training else ())
     return ('QZSS',)
@@ -49,9 +52,12 @@ def _hashtags(values):
         canonical = _DISPLAY_TAGS[value.lower()]
         if canonical not in result:
             result.append(canonical)
-    if result and (result[0] != 'QZSS' or len(result) > 3
-                   or ('訓練' in result and result[-1] != '訓練')
-                   or len([value for value in result if value not in ('QZSS', '訓練')]) > 1):
+    if result and (
+        result[0] != 'QZSS'
+        or len(result) > 3
+        or ('訓練' in result and result[-1] != '訓練')
+        or len([value for value in result if value not in ('QZSS', '訓練')]) > 1
+    ):
         raise ValueError('Use QZSS, at most one report type, and an optional training tag')
     return tuple(result)
 

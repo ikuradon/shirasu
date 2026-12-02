@@ -30,11 +30,20 @@ class OutboxBoundaryTests(unittest.TestCase):
 
     def test_invalid_settings_are_refused_before_creating_storage(self):
         invalid = (
-            {'identity': ''}, {'identity': None}, {'identity': b'account'},
-            {'dedup_seconds': 0}, {'dedup_seconds': -1}, {'dedup_seconds': float('nan')},
-            {'dedup_seconds': float('inf')}, {'dedup_seconds': 'day'},
-            {'max_age_seconds': -0.001}, {'max_age_seconds': float('inf')},
-            {'max_pending': 0}, {'max_pending': -1}, {'max_pending': True}, {'max_pending': 1.0},
+            {'identity': ''},
+            {'identity': None},
+            {'identity': b'account'},
+            {'dedup_seconds': 0},
+            {'dedup_seconds': -1},
+            {'dedup_seconds': float('nan')},
+            {'dedup_seconds': float('inf')},
+            {'dedup_seconds': 'day'},
+            {'max_age_seconds': -0.001},
+            {'max_age_seconds': float('inf')},
+            {'max_pending': 0},
+            {'max_pending': -1},
+            {'max_pending': True},
+            {'max_pending': 1.0},
             {'max_pending': '10'},
         )
         for options in invalid:
@@ -62,8 +71,14 @@ class OutboxBoundaryTests(unittest.TestCase):
 
     def test_enqueue_refuses_empty_or_non_text_values_and_bad_times(self):
         box = self.open()
-        for key, event_json, event_id in (('', '{}', 'id'), ('key', '', 'id'), ('key', '{}', ''),
-                                          (None, '{}', 'id'), ('key', b'{}', 'id'), ('key', '{}', 1)):
+        for key, event_json, event_id in (
+            ('', '{}', 'id'),
+            ('key', '', 'id'),
+            ('key', '{}', ''),
+            (None, '{}', 'id'),
+            ('key', b'{}', 'id'),
+            ('key', '{}', 1),
+        ):
             with self.subTest(values=(key, event_json, event_id)), self.assertRaises(ValueError):
                 box.enqueue(key, event_json, event_id, 10)
         for now in (float('nan'), float('inf'), float('-inf')):

@@ -40,8 +40,11 @@ def _municipalities():
     features = {}
     for feature in collection['features']:
         code = layout._code(feature['properties']['code'])
-        if (code in features or feature.get('type') != 'Feature'
-                or feature['geometry']['type'] not in ('Polygon', 'MultiPolygon')):
+        if (
+            code in features
+            or feature.get('type') != 'Feature'
+            or feature['geometry']['type'] not in ('Polygon', 'MultiPolygon')
+        ):
             raise RuntimeError('Duplicate or invalid municipal feature')
         features[code] = feature
     return features

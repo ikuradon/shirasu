@@ -18,6 +18,8 @@ def image_platforms(receipt):
     if platforms not in (PLATFORMS, LEGACY_PLATFORMS):
         raise ValueError('Unsupported image platforms')
     return platforms
+
+
 RELEASE_TAG_RE = re.compile(r'images-(?P<version>v[1-9][0-9]*)(?:-r[1-9][0-9]*)?')
 VERSION_RE = re.compile(r'v[1-9][0-9]*')
 
@@ -43,9 +45,11 @@ def receipt_tag(receipt):
     old and new readers assign different tags to the same receipt. This helper
     validates tag identity only; the caller validates hashes and other fields.
     """
-    if (not isinstance(receipt, dict)
-            or type(receipt.get('schema_version')) is not int
-            or receipt['schema_version'] not in (1, 2)):
+    if (
+        not isinstance(receipt, dict)
+        or type(receipt.get('schema_version')) is not int
+        or receipt['schema_version'] not in (1, 2)
+    ):
         raise ValueError('Unsupported release receipt')
     version = receipt.get('version')
     if receipt['schema_version'] == 1:

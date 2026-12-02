@@ -23,8 +23,11 @@ class InspectionTests(unittest.TestCase):
             'counts': {'pending': 2, 'sent': 12, 'expired': 1},
             'oldest_pending_age_seconds': 34,
             'status': {
-                'running': True, 'gpsd_connected': True, 'relay_connected': True,
-                'heartbeat': now - 1, 'last_received': now - 3,
+                'running': True,
+                'gpsd_connected': True,
+                'relay_connected': True,
+                'heartbeat': now - 1,
+                'last_received': now - 3,
                 'last_published': now - 720,
             },
         }
@@ -32,12 +35,24 @@ class InspectionTests(unittest.TestCase):
     def history(self):
         report = azarashi.decode(DCR_NMEA, timestamp=RECEIVED_AT)
         event = EventBuilder(Kind(1), f'{report}\n---\nNMEA: {DCR_NMEA}').finalize(Keys.generate())
-        return {'identity': event.author().to_hex(), 'total': 5, 'events': [{
-            'key': 'report-key', 'event_id': event.id().to_hex(), 'event_json': event.as_json(),
-            'state': 'pending', 'attempts': 2, 'created_at': RECEIVED_AT.timestamp(),
-            'last_seen': RECEIVED_AT.timestamp(), 'next_attempt_at': RECEIVED_AT.timestamp() + 60,
-            'sent_at': None, 'last_error': 'relay rejected event',
-        }]}
+        return {
+            'identity': event.author().to_hex(),
+            'total': 5,
+            'events': [
+                {
+                    'key': 'report-key',
+                    'event_id': event.id().to_hex(),
+                    'event_json': event.as_json(),
+                    'state': 'pending',
+                    'attempts': 2,
+                    'created_at': RECEIVED_AT.timestamp(),
+                    'last_seen': RECEIVED_AT.timestamp(),
+                    'next_attempt_at': RECEIVED_AT.timestamp() + 60,
+                    'sent_at': None,
+                    'last_error': 'relay rejected event',
+                }
+            ],
+        }
 
     def detail(self):
         history = self.history()
@@ -91,8 +106,13 @@ class InspectionTests(unittest.TestCase):
 
     def test_corrupt_and_unsupported_history_rows_are_kept(self):
         history = self.history()
-        for raw in ('broken JSON', '[]', '{"content":null}', '{"content":"old format"}',
-                    '{"content":"text\\nNMEA: invalid"}'):
+        for raw in (
+            'broken JSON',
+            '[]',
+            '{"content":null}',
+            '{"content":"old format"}',
+            '{"content":"text\\nNMEA: invalid"}',
+        ):
             with self.subTest(raw=raw):
                 history['events'][0]['event_json'] = raw
                 result = prepare_history(history)
@@ -120,8 +140,15 @@ class InspectionTests(unittest.TestCase):
     def test_history_has_jst_states_failures_and_short_event_id(self):
         history = prepare_history(self.history())
         text = format_history(history)
-        for expected in ('JST', '2026-11-08 09:00:00', '緊急地震速報',
-                         '送信待ち', '失敗回数', '表示 1件 / 対象 5件', 'relay rejected event'):
+        for expected in (
+            'JST',
+            '2026-11-08 09:00:00',
+            '緊急地震速報',
+            '送信待ち',
+            '失敗回数',
+            '表示 1件 / 対象 5件',
+            'relay rejected event',
+        ):
             self.assertIn(expected, text)
         self.assertNotIn('EarthquakeEarlyWarning', text)
         event_id = history['events'][0]['event_id']
@@ -147,12 +174,13 @@ class InspectionTests(unittest.TestCase):
     def test_delivery_error_resolved_by_reconnection_stays_visible_as_resolved(self):
         snapshot = self.snapshot(1000)
         snapshot['counts']['pending'] = 0
-        snapshot['status'].update(last_delivery_error='relay unavailable',
-                                  last_delivery_error_at=900, relay_confirmed_at=950)
-        line, = [line for line in format_status(snapshot, 1000).splitlines() if '配送エラー' in line]
+        snapshot['status'].update(
+            last_delivery_error='relay unavailable', last_delivery_error_at=900, relay_confirmed_at=950
+        )
+        (line,) = [line for line in format_status(snapshot, 1000).splitlines() if '配送エラー' in line]
         self.assertIn('解消済み: relay unavailable', line)
         snapshot['status']['relay_confirmed_at'] = 900
-        line, = [line for line in format_status(snapshot, 1000).splitlines() if '配送エラー' in line]
+        (line,) = [line for line in format_status(snapshot, 1000).splitlines() if '配送エラー' in line]
         self.assertNotIn('解消済み', line)
         self.assertIn('期限切れ', format_status(snapshot, 1000))
 
@@ -186,15 +214,27 @@ class InspectionTests(unittest.TestCase):
 
     def test_event_displays_full_metadata_with_jst_times_and_no_truncation(self):
         detail = self.detail()
-        detail['event'].update(state='sent', sent_at=RECEIVED_AT.timestamp() + 61,
-                               attempts=123, last_error='長い理由' * 100)
+        detail['event'].update(
+            state='sent', sent_at=RECEIVED_AT.timestamp() + 61, attempts=123, last_error='長い理由' * 100
+        )
         prepared = prepare_event(detail)
         before = copy.deepcopy(prepared)
         text = format_event(prepared)
-        for expected in ('イベントID', detail['event']['event_id'], '緊急地震速報',
-                         '送信済み', '受信日時(JST)', '送信日時(JST)',
-                         '2026-11-08 09:00:00', '2026-11-08 09:01:01',
-                         '失敗回数', '123', '長い理由' * 100, '投稿本文（保存当時）', DCR_NMEA):
+        for expected in (
+            'イベントID',
+            detail['event']['event_id'],
+            '緊急地震速報',
+            '送信済み',
+            '受信日時(JST)',
+            '送信日時(JST)',
+            '2026-11-08 09:00:00',
+            '2026-11-08 09:01:01',
+            '失敗回数',
+            '123',
+            '長い理由' * 100,
+            '投稿本文（保存当時）',
+            DCR_NMEA,
+        ):
             self.assertIn(expected, text)
         self.assertEqual(prepared, before)
 
@@ -249,8 +289,7 @@ class InspectionTests(unittest.TestCase):
         text = format_event(prepared)
         for control in ('\x1b', '\r', '\t', '\u202e', '\x00', '\u2028', '\ud800'):
             self.assertNotIn(control, text)
-        for escaped in (r'\u001b', r'\u000d', r'\u0009', r'\u202e',
-                        r'\u0000', r'\u2028', r'\ud800'):
+        for escaped in (r'\u001b', r'\u000d', r'\u0009', r'\u202e', r'\u0000', r'\u2028', r'\ud800'):
             self.assertIn(escaped, text)
         self.assertIn('制御文字をエスケープ表示', text)
         self.assertIn('本文\n', text)

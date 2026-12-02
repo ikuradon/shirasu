@@ -23,7 +23,7 @@ HASH = re.compile(r'[0-9a-f]{64}')
 
 # Run only inside a disposable, read-only container, without mounts or network.
 # Do not import the application (which could load a deployment's configuration).
-VERIFY_IMAGE = '''import hashlib, json, pathlib, sys
+VERIFY_IMAGE = """import hashlib, json, pathlib, sys
 expected = json.load(sys.stdin)
 root = pathlib.Path('/app')
 actual = {}
@@ -46,12 +46,13 @@ for path in root.rglob('*'):
 if actual != expected:
     raise SystemExit('Receiver image differs from the candidate')
 print(json.dumps({'verified_files': len(actual)}))
-'''
+"""
 
 
 def _docker(arguments, *, input=None):
-    result = subprocess.run(['docker', *arguments], input=input, capture_output=True,
-                            text=True, timeout=120, check=False)
+    result = subprocess.run(
+        ['docker', *arguments], input=input, capture_output=True, text=True, timeout=120, check=False
+    )
     if result.returncode:
         # Never dump image configuration, arbitrary container output or secrets.
         raise ValueError('Docker ' + arguments[0] + ' failed; check the local image and Docker access')
@@ -67,24 +68,25 @@ def runtime_users(manifest):
 
 
 def inspect_image(image, *, legacy=False, users=(RUNTIME_USER,)):
-    if (not isinstance(image, str) or len(image) > 512
-            or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:/@-]*', image) is None):
+    if not isinstance(image, str) or len(image) > 512 or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:/@-]*', image) is None:
         raise ValueError('Expected a local Docker image reference')
     fields = ('WorkingDir', 'Cmd', 'Entrypoint', 'User', 'Volumes')
     # Docker can omit unset optional Config keys instead of returning null.
-    template = '{{json .Id}}\n' + '\n'.join(
-        '{{json (index .Config "' + field + '")}}' for field in fields)
+    template = '{{json .Id}}\n' + '\n'.join('{{json (index .Config "' + field + '")}}' for field in fields)
     try:
-        values = [json.loads(line) for line in _docker(
-            ['image', 'inspect', '--format', template, image]).splitlines()]
+        values = [json.loads(line) for line in _docker(['image', 'inspect', '--format', template, image]).splitlines()]
         image_id, workdir, command, entrypoint, user, volumes = values
     except (json.JSONDecodeError, ValueError) as error:
         raise ValueError('Cannot inspect the local receiver image') from error
     if not isinstance(image_id, str) or IMAGE_ID.fullmatch(image_id) is None:
         raise ValueError('Docker did not return a full image ID')
-    if (workdir != '/app' or command != commands(legacy)['shirasu']
-            or entrypoint not in (None, []) or user not in users
-            or volumes not in (None, {})):
+    if (
+        workdir != '/app'
+        or command != commands(legacy)['shirasu']
+        or entrypoint not in (None, [])
+        or user not in users
+        or volumes not in (None, {})
+    ):
         raise ValueError('Receiver image startup configuration differs from the candidate Dockerfile')
     return image_id
 
@@ -103,12 +105,15 @@ def render_override(image_id, manifest_sha256, *, legacy=False):
         'services:',
     ]
     for service in SERVICES:
-        lines += ['  ' + service + ':', '    build: !reset null',
-                  '    image: "' + image_id + '"', '    pull_policy: never',
-                  '    command: ' + json.dumps(commands(legacy)[service])]
+        lines += [
+            '  ' + service + ':',
+            '    build: !reset null',
+            '    image: "' + image_id + '"',
+            '    pull_policy: never',
+            '    command: ' + json.dumps(commands(legacy)[service]),
+        ]
         if service in healthchecks(legacy):
-            lines += ['    healthcheck:',
-                      '      test: ' + json.dumps(healthchecks(legacy)[service])]
+            lines += ['    healthcheck:', '      test: ' + json.dumps(healthchecks(legacy)[service])]
     return '\n'.join(lines) + '\n'
 
 
@@ -121,13 +126,36 @@ def prepare(bundle, image, output):
     manifest = verify_bundle(bundle)
     legacy = is_legacy(manifest)
     image_id = inspect_image(image, legacy=legacy, users=runtime_users(manifest))
-    expected = {name.removeprefix('receiver/'): digest
-                for name, digest in manifest['files'].items() if name.startswith('receiver/')}
-    result = json.loads(_docker(
-        ['run', '--rm', '--pull', 'never', '--network', 'none', '--read-only',
-         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-         '--entrypoint', 'python', '-i', image_id, '-B', '-c', VERIFY_IMAGE],
-        input=json.dumps(expected)))
+    expected = {
+        name.removeprefix('receiver/'): digest
+        for name, digest in manifest['files'].items()
+        if name.startswith('receiver/')
+    }
+    result = json.loads(
+        _docker(
+            [
+                'run',
+                '--rm',
+                '--pull',
+                'never',
+                '--network',
+                'none',
+                '--read-only',
+                '--cap-drop',
+                'ALL',
+                '--security-opt',
+                'no-new-privileges',
+                '--entrypoint',
+                'python',
+                '-i',
+                image_id,
+                '-B',
+                '-c',
+                VERIFY_IMAGE,
+            ],
+            input=json.dumps(expected),
+        )
+    )
     if result != {'verified_files': len(expected)}:
         raise ValueError('Receiver image file verification did not complete')
     if verify_bundle(bundle) != manifest:
@@ -136,8 +164,7 @@ def prepare(bundle, image, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open('x', encoding='utf-8') as stream:
         stream.write(override)
-    return {'bundle_manifest_sha256': manifest['manifest_sha256'],
-            'image_id': image_id, 'compose_file': str(output)}
+    return {'bundle_manifest_sha256': manifest['manifest_sha256'], 'image_id': image_id, 'compose_file': str(output)}
 
 
 def main(argv=None):

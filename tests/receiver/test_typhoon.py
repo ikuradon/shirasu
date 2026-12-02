@@ -58,7 +58,9 @@ def report(index=0, changes=(), received_ms=None, satellite=None):
         for char in body:
             checksum ^= ord(char)
         nmea = f'${body}*{checksum:02X}'
-    return azarashi.decode(nmea, timestamp=datetime.fromtimestamp((ms if received_ms is None else received_ms) / 1000, UTC))
+    return azarashi.decode(
+        nmea, timestamp=datetime.fromtimestamp((ms if received_ms is None else received_ms) / 1000, UTC)
+    )
 
 
 def signed_note(event_id='summary-event'):
@@ -154,7 +156,10 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertEqual(late.created_at, 11)
         self.complete(collector, 14, 'late-event')
         self.assertEqual(box.snapshot(14)['counts'], {'pending': 1, 'sent': 1, 'expired': 0})
-        self.assertEqual(box.connection.execute('SELECT event_json FROM events WHERE key = ?', (first.key,)).fetchone()[0], signed_note())
+        self.assertEqual(
+            box.connection.execute('SELECT event_json FROM events WHERE key = ?', (first.key,)).fetchone()[0],
+            signed_note(),
+        )
         validate_storage(box.connection)
 
     def test_late_changed_slot_replaces_old_point_in_full_track(self):
@@ -169,7 +174,10 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertEqual(batch.report_keys, (report_key(changed),))
         self.assertEqual(collector.accept(report(), 7), 'duplicate')
         self.complete(collector, 7, 'changed')
-        self.assertEqual(box.connection.execute('SELECT event_json FROM events WHERE key = ?', (first.key,)).fetchone()[0], signed_note())
+        self.assertEqual(
+            box.connection.execute('SELECT event_json FROM events WHERE key = ?', (first.key,)).fetchone()[0],
+            signed_note(),
+        )
         validate_storage(box.connection)
 
     def test_maximum_slots_includes_previously_completed_points(self):
@@ -252,10 +260,10 @@ class TyphoonCollectorTests(unittest.TestCase):
         box, collector = self.open()
         december = int(datetime(2026, 12, 31, 23, 55, tzinfo=UTC).timestamp() * 1000)
         january = int(datetime(2027, 1, 1, 0, 5, tzinfo=UTC).timestamp() * 1000)
-        original = report(changes=((21, 4, 12), (25, 5, 31), (30, 5, 23),
-                                   (53, 5, 31), (58, 5, 23)), received_ms=december)
-        cancel = report(changes=((21, 4, 1), (25, 5, 1), (30, 5, 0),
-                                 (35, 6, 0), (41, 2, 2)), received_ms=january)
+        original = report(
+            changes=((21, 4, 12), (25, 5, 31), (30, 5, 23), (53, 5, 31), (58, 5, 23)), received_ms=december
+        )
+        cancel = report(changes=((21, 4, 1), (25, 5, 1), (30, 5, 0), (35, 6, 0), (41, 2, 2)), received_ms=january)
         self.assertEqual(original.report_time.year, 2026)
         self.assertEqual(cancel.report_time.year, 2027)
         self.assertIn('2027/01/01 08:50 JST', typhoon_summary((original,)))
@@ -327,7 +335,9 @@ class TyphoonCollectorTests(unittest.TestCase):
         box, collector = self.open()
         collector.accept(report(), 0)
         batch = collector.due(3)
-        box.connection.execute("CREATE TRIGGER fail_close BEFORE UPDATE OF state ON typhoon_reports WHEN NEW.state = 'done' BEGIN SELECT RAISE(ABORT, 'simulated crash'); END")
+        box.connection.execute(
+            "CREATE TRIGGER fail_close BEFORE UPDATE OF state ON typhoon_reports WHEN NEW.state = 'done' BEGIN SELECT RAISE(ABORT, 'simulated crash'); END"
+        )
         with self.assertRaises(sqlite3.IntegrityError):
             collector.complete(batch, signed_note(), 'summary', 3)
         self.assertIsNone(box.next_due(3))
@@ -467,8 +477,7 @@ class TyphoonSummaryTests(unittest.TestCase):
         self.assertIn('【追加更新】', typhoon_summary((report(1),), update=True))
 
     def test_mixed_issuance_or_cancellation_cannot_be_formatted_as_one_summary(self):
-        for reports in ((), (report(), report(changes=((41, 2, 1),))),
-                        (report(changes=((41, 2, 2),)),)):
+        for reports in ((), (report(), report(changes=((41, 2, 1),))), (report(changes=((41, 2, 2),)),)):
             with self.subTest(reports=reports), self.assertRaises(ValueError):
                 typhoon_summary(reports)
 

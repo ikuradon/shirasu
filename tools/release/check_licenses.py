@@ -14,8 +14,12 @@ from pathlib import Path
 import re
 
 
-PROJECT_NOTICES = ('LICENSE', 'licenses/README.md',
-                   'licenses/ACKNOWLEDGEMENTS.txt', 'licenses/pyserial-3.5-LICENSE.txt')
+PROJECT_NOTICES = (
+    'LICENSE',
+    'licenses/README.md',
+    'licenses/ACKNOWLEDGEMENTS.txt',
+    'licenses/pyserial-3.5-LICENSE.txt',
+)
 NOTICE_NAME = re.compile(r'^(?:LICEN[CS]E|COPYING|NOTICE)(?:$|[._-])', re.IGNORECASE)
 FALLBACKS = {('pyserial', '3.5'): 'licenses/pyserial-3.5-LICENSE.txt'}
 
@@ -53,9 +57,12 @@ def inspect_distribution(name, version, root, distribution=metadata.distribution
     if installed.version != version:
         raise ValueError(f'Installed version differs from lock: {name}')
     files = tuple(installed.files or ())
-    notices = [path for path in files
-               if any(part.endswith('.dist-info') for part in path.parts)
-               and (NOTICE_NAME.match(path.name) or 'licenses' in path.parts)]
+    notices = [
+        path
+        for path in files
+        if any(part.endswith('.dist-info') for part in path.parts)
+        and (NOTICE_NAME.match(path.name) or 'licenses' in path.parts)
+    ]
     for path in notices:
         location = Path(installed.locate_file(path))
         require_text(location)
@@ -76,8 +83,7 @@ def inspect_distribution(name, version, root, distribution=metadata.distribution
         require_text(root / fallback)
     if not notices and not fallback:
         raise ValueError(f'No retained license text for {name}=={version}')
-    return {'name': name, 'version': version,
-            'notices': [str(path) for path in notices], 'supplement': fallback}
+    return {'name': name, 'version': version, 'notices': [str(path) for path in notices], 'supplement': fallback}
 
 
 def check(root, requirements, distribution=metadata.distribution):
@@ -85,10 +91,13 @@ def check(root, requirements, distribution=metadata.distribution):
     for filename in PROJECT_NOTICES:
         require_text(root / filename)
     dependencies = locked_dependencies(requirements)
-    return {'scope': 'application notices and installed Python distribution notices',
-            'project_notices': list(PROJECT_NOTICES),
-            'dependencies': [inspect_distribution(name, version, root, distribution)
-                             for name, version in sorted(dependencies.items())]}
+    return {
+        'scope': 'application notices and installed Python distribution notices',
+        'project_notices': list(PROJECT_NOTICES),
+        'dependencies': [
+            inspect_distribution(name, version, root, distribution) for name, version in sorted(dependencies.items())
+        ],
+    }
 
 
 def main():

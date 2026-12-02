@@ -15,9 +15,11 @@ class ReleaseBaselineTests(unittest.TestCase):
         old = b'import image_protocol\nfrom image_versions import SUPPORTED_VERSIONS\ndef parse():\n    return image_protocol.parse_path(SUPPORTED_VERSIONS)\n'
         new = b'from shirasu.images import protocol as image_protocol\nfrom shirasu.images.versions import SUPPORTED_VERSIONS\ndef parse():\n    return image_protocol.parse_path(SUPPORTED_VERSIONS)\n'
         self.assertEqual(baseline._logic(old), baseline._logic(new))
-        for changed in (new.replace(b'as image_protocol', b'as protocol'),
-                        new.replace(b'parse_path(SUPPORTED_VERSIONS)', b'parse_path(())'),
-                        new.replace(b'shirasu.images.versions', b'shirasu.images.protocol')):
+        for changed in (
+            new.replace(b'as image_protocol', b'as protocol'),
+            new.replace(b'parse_path(SUPPORTED_VERSIONS)', b'parse_path(())'),
+            new.replace(b'shirasu.images.versions', b'shirasu.images.protocol'),
+        ):
             with self.subTest(changed=changed):
                 self.assertNotEqual(baseline._logic(old), baseline._logic(changed))
 
@@ -30,6 +32,7 @@ class ReleaseBaselineTests(unittest.TestCase):
             'licenses/pyserial-3.5-LICENSE.txt': b'upstream license fixture\n',
         }
         reads = []
+
         def git(*args):
             if args[0] == 'rev-parse':
                 return b'a' * 40 + b'\n'
@@ -38,13 +41,15 @@ class ReleaseBaselineTests(unittest.TestCase):
             name = args[1].split(':', 1)[1]
             reads.append(name)
             return blobs[name]
+
         with tempfile.TemporaryDirectory() as directory, patch.object(baseline, '_git', side_effect=git):
             output = Path(directory) / 'legacy'
             baseline.prepare(output)
             self.assertEqual(set(reads), set(blobs))
             self.assertEqual((output / 'image_service/render.py').read_bytes(), blobs['image_service/render.py'])
-            self.assertEqual((output / 'licenses/pyserial-3.5-LICENSE.txt').read_bytes(),
-                             blobs['licenses/pyserial-3.5-LICENSE.txt'])
+            self.assertEqual(
+                (output / 'licenses/pyserial-3.5-LICENSE.txt').read_bytes(), blobs['licenses/pyserial-3.5-LICENSE.txt']
+            )
             self.assertFalse((output / 'config.py').exists())
             with self.assertRaises(FileExistsError):
                 baseline.prepare(output)
@@ -59,9 +64,15 @@ class ReleaseBaselineTests(unittest.TestCase):
             candidate.mkdir()
             (legacy / 'image_protocol.py').write_bytes(old)
             (candidate / 'image_protocol.py').write_bytes(new)
-            (legacy / baseline.MANIFEST).write_text(json.dumps({
-                'schema_version': 1, 'commit': 'a' * 40,
-                'files': {'image_protocol.py': hashlib.sha256(old).hexdigest()}}))
+            (legacy / baseline.MANIFEST).write_text(
+                json.dumps(
+                    {
+                        'schema_version': 1,
+                        'commit': 'a' * 40,
+                        'files': {'image_protocol.py': hashlib.sha256(old).hexdigest()},
+                    }
+                )
+            )
             result = baseline.compare_sources(legacy, candidate)
             self.assertEqual(result['profile_changes_verified'], ['image_protocol.py'])
             (candidate / 'image_protocol.py').write_bytes(new.replace(b'return 1', b'return 2'))
@@ -100,9 +111,15 @@ class ReleaseBaselineTests(unittest.TestCase):
             for folder in (legacy / 'image_service', candidate / 'image_service'):
                 folder.mkdir(parents=True)
             (legacy / renderer).write_bytes(b'REVISION = 0\n')
-            (legacy / baseline.MANIFEST).write_text(json.dumps({
-                'schema_version': 1, 'commit': 'a' * 40,
-                'files': {renderer: hashlib.sha256(b'REVISION = 0\n').hexdigest()}}))
+            (legacy / baseline.MANIFEST).write_text(
+                json.dumps(
+                    {
+                        'schema_version': 1,
+                        'commit': 'a' * 40,
+                        'files': {renderer: hashlib.sha256(b'REVISION = 0\n').hexdigest()},
+                    }
+                )
+            )
             (candidate / renderer).write_bytes(b'REVISION = 1\n')
             pinned = {renderer: hashlib.sha256(b'REVISION = 1\n').hexdigest()}
             with patch.dict(baseline.REVISED_RENDERERS, pinned, clear=True):
@@ -121,17 +138,25 @@ class ReleaseBaselineTests(unittest.TestCase):
                 baseline.compare_sources(legacy, candidate, allow_routing_changes=True)
 
     def test_unsafe_allowlist_and_symlinks_are_rejected(self):
-        for value in ('../config.py', 'config.py', '/image_protocol.py', 'image_service/../config.py',
-                      'licenses/other.txt', 'licenses/../config.py'):
+        for value in (
+            '../config.py',
+            'config.py',
+            '/image_protocol.py',
+            'image_service/../config.py',
+            'licenses/other.txt',
+            'licenses/../config.py',
+        ):
             self.assertFalse(baseline._allowed(value))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+
             def git(*args):
                 if args[0] == 'rev-parse':
                     return b'a' * 40
                 if args[0] == 'show':
                     return b"FILES = ('image_protocol.py',)"
                 return b'120000 blob abc\timage_protocol.py'
+
             with patch.object(baseline, '_git', side_effect=git), self.assertRaises(ValueError):
                 baseline.prepare(root / 'legacy')
             self.assertFalse((root / 'legacy').exists())

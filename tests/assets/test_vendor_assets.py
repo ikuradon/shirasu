@@ -103,9 +103,14 @@ class VendorAssetsTests(unittest.TestCase):
             vendor.prepare(self.root)
 
     def test_lock_rejects_traversal_unknown_providers_and_undeclared_destinations(self):
-        for field, value in (('source', '../external'), ('source', '/tmp/external'),
-                             ('source', 'vendor/jma/../private'), ('source', 'vendor/private/file'),
-                             ('destination', 'config.py'), ('destination', 'image_service/assets/v1/manifest.json')):
+        for field, value in (
+            ('source', '../external'),
+            ('source', '/tmp/external'),
+            ('source', 'vendor/jma/../private'),
+            ('source', 'vendor/private/file'),
+            ('destination', 'config.py'),
+            ('destination', 'image_service/assets/v1/manifest.json'),
+        ):
             with self.subTest(field=field, value=value):
                 changed = copy.deepcopy(self.lock)
                 changed['files'][0][field] = value
@@ -122,8 +127,12 @@ class VendorAssetsTests(unittest.TestCase):
         duplicate = copy.deepcopy(self.lock)
         duplicate['files'][-1] = duplicate['files'][0]
         mutations.append(duplicate)
-        for key, value in (('sha256', 'not-a-hash'), ('size_bytes', True),
-                           ('size_bytes', -1), ('size_bytes', vendor.MAX_FILE_BYTES + 1)):
+        for key, value in (
+            ('sha256', 'not-a-hash'),
+            ('size_bytes', True),
+            ('size_bytes', -1),
+            ('size_bytes', vendor.MAX_FILE_BYTES + 1),
+        ):
             changed = copy.deepcopy(self.lock)
             changed['files'][0][key] = value
             mutations.append(changed)
@@ -142,11 +151,15 @@ class VendorAssetsTests(unittest.TestCase):
     def test_source_change_during_copy_never_installs_partial_bytes(self):
         original = vendor.install
         row = self.lock['files'][0]
+
         def changed(root, item):
             (root / item['source']).write_bytes(b'raced source')
             return original(root, item)
-        with patch.object(vendor, 'install', side_effect=changed), \
-                self.assertRaisesRegex(ValueError, 'vendor source changed'):
+
+        with (
+            patch.object(vendor, 'install', side_effect=changed),
+            self.assertRaisesRegex(ValueError, 'vendor source changed'),
+        ):
             vendor.prepare(self.root)
         self.assertFalse((self.root / row['destination']).exists())
         self.assertEqual(list(self.root.rglob('.vendor-*')), [])

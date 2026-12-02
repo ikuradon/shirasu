@@ -15,8 +15,7 @@ from image_service import render as base
 
 # Geographic names must leave the central message, header and footer clear.
 # The existing bottom-right locator remains below the central message.
-CANCEL_OBSTACLES = ((0., .815, 1., 1.), (.14, .32, .86, .78),
-                    (0., 0., 1., .085), (0., .075, .54, .16))
+CANCEL_OBSTACLES = ((0.0, 0.815, 1.0, 1.0), (0.14, 0.32, 0.86, 0.78), (0.0, 0.0, 1.0, 0.085), (0.0, 0.075, 0.54, 0.16))
 
 _TITLES = {
     dcr.EarthquakeEarlyWarning: '緊急地震速報',
@@ -53,10 +52,12 @@ def _report(reports):
         raise ValueError('Cancellation time must be timezone-aware')
     if first.report_classification_no not in (1, 2, 3, 7):
         raise ValueError('Unknown cancellation classification')
-    if any(type(report) is not type(first)
-           or report.report_time != at
-           or report.report_classification_no != first.report_classification_no
-           for report in reports[1:]):
+    if any(
+        type(report) is not type(first)
+        or report.report_time != at
+        or report.report_classification_no != first.report_classification_no
+        for report in reports[1:]
+    ):
         raise ValueError('Mixed cancellation announcements')
     return first
 
@@ -65,14 +66,12 @@ def validate(fig):
     """Check only this card's labels, without changing common map validation."""
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
-    labels = [label for label in fig.texts
-              if (label.get_gid() or '').startswith('wide-cancel-')]
+    labels = [label for label in fig.texts if (label.get_gid() or '').startswith('wide-cancel-')]
     for index, label in enumerate(labels):
         box = label.get_window_extent(renderer)
         if box.x0 < 0 or box.y0 < 0 or box.x1 > wide.WIDTH or box.y1 > wide.HEIGHT:
             raise ValueError('Cancellation text leaves the image')
-        if any(box.overlaps(other.get_window_extent(renderer))
-               for other in labels[index + 1:]):
+        if any(box.overlaps(other.get_window_extent(renderer)) for other in labels[index + 1 :]):
             raise ValueError('Cancellation text overlaps')
 
 
@@ -92,35 +91,30 @@ def draw_card(fig, reports, *, background='none'):
         raise ValueError('A geographic cancellation card requires a plain map')
 
     if background != 'none':
-        veil = wide._rect(fig, 0, 0, 1, 1, wide.SEA, alpha=.46, zorder=20)
+        veil = wide._rect(fig, 0, 0, 1, 1, wide.SEA, alpha=0.46, zorder=20)
         veil.set_gid('cancel-background-veil')
 
     def text(x, y, value, size, *, kind, **kwargs):
         return wide.text(fig, x, y, value, size, gid='wide-cancel-' + kind, **kwargs)
 
     if first.report_classification_no == 7:
-        text(.04, .94, '【訓練・試験】', 23, kind='training', color=wide.ALERT,
-             bold=True, va='center')
-    text(.96, .94, 'SHIRASU', 14, kind='brand', color=wide.MUTED,
-         ha='right', va='center')
+        text(0.04, 0.94, '【訓練・試験】', 23, kind='training', color=wide.ALERT, bold=True, va='center')
+    text(0.96, 0.94, 'SHIRASU', 14, kind='brand', color=wide.MUTED, ha='right', va='center')
     at = first.report_time.astimezone(base.JST)
-    text(.04, .875, f'取消報 発表日時：{at:%Y/%m/%d %H:%M} JST', 17,
-         kind='time', color=wide.MUTED, va='center')
-    text(.5, .64, '取消', 104, kind='status', bold=True, ha='center', va='center')
+    text(0.04, 0.875, f'取消報 発表日時：{at:%Y/%m/%d %H:%M} JST', 17, kind='time', color=wide.MUTED, va='center')
+    text(0.5, 0.64, '取消', 104, kind='status', bold=True, ha='center', va='center')
     title = _TITLES.get(type(first), '防災気象情報')
     for size in (32, 30, 28):
-        if wide._width(fig, title, size, True) <= wide.WIDTH * .70:
+        if wide._width(fig, title, size, True) <= wide.WIDTH * 0.70:
             break
     else:
         raise ValueError('Cancellation title does not fit')
-    text(.5, .475, title, size, kind='category', bold=True, ha='center', va='center')
-    text(.5, .37, 'この情報は取り消されました', 22, kind='description',
-         ha='center', va='center')
+    text(0.5, 0.475, title, size, kind='category', bold=True, ha='center', va='center')
+    text(0.5, 0.37, 'この情報は取り消されました', 22, kind='description', ha='center', va='center')
     if _BACKGROUNDS[background] is not None:
-        text(.04, .115, _BACKGROUNDS[background], 14, kind='context',
-             color=wide.MUTED, va='center')
-    text(.04, .065, '詳細は投稿本文を参照', 15, kind='footer',
-         color=wide.MUTED, va='center')
-    text(.022, .022, _SOURCE if background == 'none' else _MAP_SOURCE, 10,
-         kind='credit', color=wide.MUTED, va='center')
+        text(0.04, 0.115, _BACKGROUNDS[background], 14, kind='context', color=wide.MUTED, va='center')
+    text(0.04, 0.065, '詳細は投稿本文を参照', 15, kind='footer', color=wide.MUTED, va='center')
+    text(
+        0.022, 0.022, _SOURCE if background == 'none' else _MAP_SOURCE, 10, kind='credit', color=wide.MUTED, va='center'
+    )
     validate(fig)

@@ -15,9 +15,10 @@ STATES = {'pending': '送信待ち', 'sent': '送信済み', 'expired': '期限�
 
 
 def _width(text):
-    return sum(0 if unicodedata.combining(char) else
-               2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
-               for char in text)
+    return sum(
+        0 if unicodedata.combining(char) else 2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
+        for char in text
+    )
 
 
 def _clip(text, width):
@@ -91,32 +92,35 @@ def format_status(snapshot, now):
         ('最終状態更新', _relative(state.get('heartbeat'), now, '未記録')),
         ('最終受信', _relative(state.get('last_received'), now, '未受信')),
         ('最終送信', _relative(state.get('last_published'), now, '未送信')),
-        ('送信待ち', f"{counts.get('pending', 0)}件"),
+        ('送信待ち', f'{counts.get("pending", 0)}件'),
         ('最古の送信待ち', '-' if pending_age is None else _duration(max(0, pending_age))),
         ('再送中の先頭の経過', _duration(max(0, _number(snapshot.get('retrying_head_age_seconds')) or 0))),
-        ('送信済み', f"{counts.get('sent', 0)}件"),
-        ('期限切れ', f"{counts.get('expired', 0)}件"),
-        ('拒否', f"{counts.get('rejected', 0)}件"),
-        ('破損', f"{counts.get('corrupt', 0)}件"),
-        ('保存失敗', f"{state.get('dropped_full', 0)}件"),
-        ('テキストのみで投稿', f"{state.get('text_fallbacks', 0)}件"),
-        ('投稿できず破棄', f"{state.get('discarded_reports', 0)}件"),
+        ('送信済み', f'{counts.get("sent", 0)}件'),
+        ('期限切れ', f'{counts.get("expired", 0)}件'),
+        ('拒否', f'{counts.get("rejected", 0)}件'),
+        ('破損', f'{counts.get("corrupt", 0)}件'),
+        ('保存失敗', f'{state.get("dropped_full", 0)}件'),
+        ('テキストのみで投稿', f'{state.get("text_fallbacks", 0)}件'),
+        ('投稿できず破棄', f'{state.get("discarded_reports", 0)}件'),
         ('受信エラー', state.get('last_receiver_error') or 'なし'),
         ('配送エラー', _delivery_error(snapshot)),
     ]
     if 'images_enabled' in state:
-        rows.extend([
-            ('画像URL', '有効' if state['images_enabled'] else '無効'),
-            ('台風の集約待ち', f"{state.get('typhoon_buffered_reports', 0)}通"),
-            ('画像URL生成エラー', state.get('last_image_error') or 'なし'),
-        ])
+        rows.extend(
+            [
+                ('画像URL', '有効' if state['images_enabled'] else '無効'),
+                ('台風の集約待ち', f'{state.get("typhoon_buffered_reports", 0)}通'),
+                ('画像URL生成エラー', state.get('last_image_error') or 'なし'),
+            ]
+        )
     if 'nankai_buffered_reports' in state:
-        rows.append(('南海トラフの集約待ち', f"{state['nankai_buffered_reports']}通"))
+        rows.append(('南海トラフの集約待ち', f'{state["nankai_buffered_reports"]}通'))
     width = max(_width(label) for label, _ in rows)
-    lines = [label + ' ' * (width - _width(label) + 2) + _clip(value, 100)
-             for label, value in rows]
+    lines = [label + ' ' * (width - _width(label) + 2) + _clip(value, 100) for label, value in rows]
     if not fresh:
-        lines.append(f'状態更新が未記録・{HEARTBEAT_STALE_SECONDS}秒以上前・未来のいずれかです。接続表示は現在の状態を保証しません。')
+        lines.append(
+            f'状態更新が未記録・{HEARTBEAT_STALE_SECONDS}秒以上前・未来のいずれかです。接続表示は現在の状態を保証しません。'
+        )
     return '\n'.join(lines)
 
 
@@ -182,18 +186,17 @@ def format_backup(summary, *, created=False):
         ('状態記録の最終更新(JST)', '未記録' if last_updated is None else _datetime(last_updated)),
         ('投稿アカウント', summary['identity']),
         ('保存アカウント数', str(len(summary['accounts']))),
-        ('送信待ち（全体）', f"{counts['pending']}件"),
-        ('送信済み（全体）', f"{counts['sent']}件"),
-        ('期限切れ（全体）', f"{counts['expired']}件"),
-        ('拒否（全体）', f"{counts['rejected']}件"),
-        ('破損（全体）', f"{counts['corrupt']}件"),
-        ('署名検証', f"{summary['events_verified']}件 正常"),
+        ('送信待ち（全体）', f'{counts["pending"]}件'),
+        ('送信済み（全体）', f'{counts["sent"]}件'),
+        ('期限切れ（全体）', f'{counts["expired"]}件'),
+        ('拒否（全体）', f'{counts["rejected"]}件'),
+        ('破損（全体）', f'{counts["corrupt"]}件'),
+        ('署名検証', f'{summary["events_verified"]}件 正常'),
         ('DB整合性', '正常'),
     ]
     width = max(_width(label) for label, _ in rows)
     lines = ['バックアップを作成しました。' if created else 'バックアップを検証しました。']
-    lines.extend(label + ' ' * (width - _width(label) + 2) + clean_text(value)
-                 for label, value in rows)
+    lines.extend(label + ' ' * (width - _width(label) + 2) + clean_text(value) for label, value in rows)
     lines.append('復元時は、バックアップ取得後の送信履歴を照合してから公開投稿を再開してください。')
     return '\n'.join(lines)
 
@@ -202,8 +205,9 @@ def _escape_body_controls(content):
     # Preserve ordinary whitespace and line breaks, but never execute terminal
     # controls or let bidi/zero-width controls alter the surrounding display.
     return ''.join(
-        char if char == '\n' or char.isprintable() or unicodedata.category(char) == 'Zs'
-        else (f'\\u{ord(char):04x}' if ord(char) <= 0xffff else f'\\U{ord(char):08x}')
+        char
+        if char == '\n' or char.isprintable() or unicodedata.category(char) == 'Zs'
+        else (f'\\u{ord(char):04x}' if ord(char) <= 0xFFFF else f'\\U{ord(char):08x}')
         for char in content
     )
 
@@ -221,8 +225,7 @@ def format_event(detail):
         ('最終失敗理由', record.get('last_error') or 'なし'),
     ]
     width = max(_width(label) for label, _ in rows)
-    lines = [label + ' ' * (width - _width(label) + 2) + clean_text(value)
-             for label, value in rows]
+    lines = [label + ' ' * (width - _width(label) + 2) + clean_text(value) for label, value in rows]
     lines.extend(('', '投稿本文（保存当時）'))
     content = record['content']
     if content is None:
@@ -240,22 +243,29 @@ def format_event(detail):
 def format_history(history):
     """Render metadata only, in the order supplied by the read-only query."""
     records = history['events']
-    summary = f"表示 {len(records)}件 / 対象 {history['total']}件（新しい順）"
+    summary = f'表示 {len(records)}件 / 対象 {history["total"]}件（新しい順）'
     if not records:
         return '配送履歴はありません。\n' + summary
     headings = ['受信日時(JST)', '通報種別', '状態', '失敗回数', 'イベントID', '最終失敗理由']
-    rows = [[_datetime(record['created_at']), record.get('report_label') or record['report_type'],
-             STATES.get(record['state'], record['state']), str(record['attempts']),
-             str(record['event_id'])[:12], record.get('last_error') or '-']
-            for record in records]
+    rows = [
+        [
+            _datetime(record['created_at']),
+            record.get('report_label') or record['report_type'],
+            STATES.get(record['state'], record['state']),
+            str(record['attempts']),
+            str(record['event_id'])[:12],
+            record.get('last_error') or '-',
+        ]
+        for record in records
+    ]
     limits = (19, 28, 8, 8, 12, 48)
-    table = [[_clip(value, limit) for value, limit in zip(row, limits, strict=True)]
-             for row in [headings, *rows]]
+    table = [[_clip(value, limit) for value, limit in zip(row, limits, strict=True)] for row in [headings, *rows]]
     widths = [max(_width(row[column]) for row in table) for column in range(len(headings))]
 
     def line(row):
-        return '  '.join(value + ' ' * (width - _width(value))
-                         for value, width in zip(row, widths, strict=True)).rstrip()
+        return '  '.join(
+            value + ' ' * (width - _width(value)) for value, width in zip(row, widths, strict=True)
+        ).rstrip()
 
     lines = [summary, line(table[0]), '  '.join('-' * width for width in widths)]
     lines.extend(line(row) for row in table[1:])

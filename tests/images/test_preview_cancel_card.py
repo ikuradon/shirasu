@@ -57,8 +57,7 @@ class CancellationCardTests(unittest.TestCase):
                 labels = self.labels(fig)
                 self.assertEqual(labels['wide-cancel-status'].get_text(), '取消')
                 self.assertEqual(labels['wide-cancel-category'].get_text(), expected)
-                self.assertEqual(labels['wide-cancel-time'].get_text(),
-                                 '取消報 発表日時：2026/11/11 12:24 JST')
+                self.assertEqual(labels['wide-cancel-time'].get_text(), '取消報 発表日時：2026/11/11 12:24 JST')
                 self.assertEqual(fig.axes, [])
                 self.assertNotIn('wide-cancel-training', labels)
                 self.assertFalse(any((text.get_gid() or '').startswith('wide-sidebar') for text in fig.texts))
@@ -81,8 +80,7 @@ class CancellationCardTests(unittest.TestCase):
         self.assertEqual(labels['wide-cancel-footer'].get_text(), '詳細は投稿本文を参照')
 
     def test_background_provenance_is_explicit_and_map_is_dimmed_without_a_right_panel(self):
-        for kind, expected in (('area', '背景：取消報に記載された地域'),
-                               ('reference', '背景：元情報と同じ表示範囲')):
+        for kind, expected in (('area', '背景：取消報に記載された地域'), ('reference', '背景：元情報と同じ表示範囲')):
             with self.subTest(background=kind):
                 fig = self.figure()
                 ax = fig.add_axes((0, 0, 1, 1))
@@ -91,7 +89,7 @@ class CancellationCardTests(unittest.TestCase):
                 self.assertEqual(labels['wide-cancel-context'].get_text(), expected)
                 self.assertIn('区域：気象庁（加工）', labels['wide-cancel-credit'].get_text())
                 self.assertIn('地形：Natural Earth', labels['wide-cancel-credit'].get_text())
-                veil, = [artist for artist in fig.artists if artist.get_gid() == 'cancel-background-veil']
+                (veil,) = [artist for artist in fig.artists if artist.get_gid() == 'cancel-background-veil']
                 self.assertEqual((veil.get_x(), veil.get_y(), veil.get_width(), veil.get_height()), (0, 0, 1, 1))
                 self.assertGreater(veil.get_alpha(), 0)
                 self.assertLess(veil.get_alpha(), 1)
@@ -105,10 +103,14 @@ class CancellationCardTests(unittest.TestCase):
         lx, ly, lw, lh = wide.LOCATOR_POSITION
         for text in fig.texts:
             box = text.get_window_extent(renderer).transformed(fig.transFigure.inverted())
-            self.assertFalse(box.x0 < lx + lw and box.x1 > lx and box.y0 < ly + lh and box.y1 > ly,
-                             text.get_text())
-            self.assertTrue(any(left <= box.x0 and bottom <= box.y0 and right >= box.x1 and top >= box.y1
-                                for left, bottom, right, top in card.CANCEL_OBSTACLES), text.get_text())
+            self.assertFalse(box.x0 < lx + lw and box.x1 > lx and box.y0 < ly + lh and box.y1 > ly, text.get_text())
+            self.assertTrue(
+                any(
+                    left <= box.x0 and bottom <= box.y0 and right >= box.x1 and top >= box.y1
+                    for left, bottom, right, top in card.CANCEL_OBSTACLES
+                ),
+                text.get_text(),
+            )
 
     def test_issue_correction_and_dcx_all_clear_cannot_be_drawn_as_cancellation(self):
         for state in (0, 1, 3):
@@ -130,9 +132,16 @@ class CancellationCardTests(unittest.TestCase):
         unknown.report_classification_no = 0
         later = self.report()
         later.report_time = datetime(2026, 11, 12, 3, 24, tzinfo=UTC)
-        cases.extend(((), (naive,), (unknown,), (self.report(), later),
-                      (self.report(), self.report(dcr.Typhoon)),
-                      (self.report(), self.report(training=True))))
+        cases.extend(
+            (
+                (),
+                (naive,),
+                (unknown,),
+                (self.report(), later),
+                (self.report(), self.report(dcr.Typhoon)),
+                (self.report(), self.report(training=True)),
+            )
+        )
         for reports in cases:
             with self.subTest(reports=reports):
                 fig = self.figure()

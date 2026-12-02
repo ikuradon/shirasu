@@ -15,11 +15,18 @@ def main():
     parser.add_argument('--host', default='127.0.0.1', help='listen address for --serve (default: 127.0.0.1)')
     parser.add_argument('--port', type=int, default=8080)
     rendering = parser.add_mutually_exclusive_group()
-    rendering.add_argument('--version', choices=('v1', 'v2', 'v3', 'v4'), default=None,
-                           help='published renderer for offline output (default: v1)')
+    rendering.add_argument(
+        '--version',
+        choices=('v1', 'v2', 'v3', 'v4'),
+        default=None,
+        help='published renderer for offline output (default: v1)',
+    )
     rendering.add_argument('--preview', action='store_true', help='use unpublished offline renderer')
-    parser.add_argument('--cancel-reference', type=Path,
-                        help='independently confirmed original records JSON for a cancellation; --preview only')
+    parser.add_argument(
+        '--cancel-reference',
+        type=Path,
+        help='independently confirmed original records JSON for a cancellation; --preview only',
+    )
     args = parser.parse_args()
     if args.cancel_reference and (not args.preview or not args.records):
         parser.error('--cancel-reference requires --preview and --records; confirm the original independently')
@@ -74,8 +81,9 @@ def main():
                 # Signed URLs contain report payloads; omit access logging.
                 pass
 
-        with make_server(args.host, args.port, app, server_class=ThreadingWSGIServer,
-                         handler_class=QuietHandler) as server:
+        with make_server(
+            args.host, args.port, app, server_class=ThreadingWSGIServer, handler_class=QuietHandler
+        ) as server:
             print(f'Image service listening on http://{args.host}:{server.server_port}', flush=True)
             # Load map data now rather than in the first requests; /healthz
             # answers 503 until it is loaded.
@@ -86,6 +94,7 @@ def main():
             parser.error('--records requires --output')
         if args.preview:
             from importlib.util import find_spec
+
             if find_spec('image_service.render_preview') is None:
                 parser.error('Preview sources are not included in this package')
             from image_service.render_preview import render

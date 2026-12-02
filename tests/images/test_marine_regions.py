@@ -19,8 +19,7 @@ class MarineRegionTests(unittest.TestCase):
         self.assertEqual(len(received.marine_forecast_regions_raw), 8)
         self.assertEqual(result.layer, 'marine')
         self.assertEqual(result.title, '海上警報')
-        self.assertEqual({notice.code for notice in result.notices},
-                         {1020, 1040, 1050, 1150, 3020, 3110, 3140})
+        self.assertEqual({notice.code for notice in result.notices}, {1020, 1040, 1050, 1150, 3020, 3110, 3140})
         self.assertIn('無着色は警報なしを意味しません', result.note)
         self.assertEqual(vars(received), before)
 

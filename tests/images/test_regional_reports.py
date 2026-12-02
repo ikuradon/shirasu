@@ -25,9 +25,9 @@ def report(name, fields=()):
         data, crc = value.to_bytes(32, 'big'), 0
         for bit in range(226):
             carry = ((crc >> 23) & 1) ^ ((data[bit // 8] >> (7 - bit % 8)) & 1)
-            crc = (crc << 1) & 0xffffff
+            crc = (crc << 1) & 0xFFFFFF
             if carry:
-                crc ^= 0x864cfb
+                crc ^= 0x864CFB
         value = (value & ~(((1 << 24) - 1) << 6)) | (crc << 6)
         body = '$QZQSM,55,' + f'{value:064X}'[:-1]
         checksum = 0
@@ -123,8 +123,10 @@ class TsunamiMapTests(unittest.TestCase):
     def test_same_region_alternatives_are_not_collapsed_to_maximum_or_first(self):
         result = tsunami_map([report('tsunami'), report('tsunami', [(96, 4, 4), (90, 6, 40)])])
         notice = next(n for n in result.notices if n.code == 300)
-        self.assertEqual(notice.lines, ('受信値 1：予想高 3m', '到達予想 11/10 00:15 JST',
-                                       '受信値 2：予想高 5m', '到達予想 11/10 00:40 JST'))
+        self.assertEqual(
+            notice.lines,
+            ('受信値 1：予想高 3m', '到達予想 11/10 00:15 JST', '受信値 2：予想高 5m', '到達予想 11/10 00:40 JST'),
+        )
 
     def test_no_tsunami_and_release_are_distinct_from_cancellation(self):
         self.assertEqual(tsunami_map([report('tsunami', [(80, 4, 1)])]).title, '津波なし')

@@ -24,20 +24,41 @@ def is_evacuation_destination(report):
     """
     if type(report) is not dcx.OutsideJapan:
         return False
-    if (getattr(report, 'ignore_a12_to_a16', None) is not False
-            or getattr(report, 'ignore_a17_to_a18', None) is not False):
+    if (
+        getattr(report, 'ignore_a12_to_a16', None) is not False
+        or getattr(report, 'ignore_a17_to_a18', None) is not False
+    ):
         return False
     camf = getattr(report, 'camf', None)
-    widths = (('a1', 2), ('a2', 9), ('a9', 1), ('a10', 3),
-              ('a12', 16), ('a13', 17), ('a14', 5), ('a15', 5), ('a16', 6),
-              ('a17', 2), ('a18', 15), ('c7', 2), ('c8', 3), ('c9', 5), ('c10', 5))
+    widths = (
+        ('a1', 2),
+        ('a2', 9),
+        ('a9', 1),
+        ('a10', 3),
+        ('a12', 16),
+        ('a13', 17),
+        ('a14', 5),
+        ('a15', 5),
+        ('a16', 6),
+        ('a17', 2),
+        ('a18', 15),
+        ('c7', 2),
+        ('c8', 3),
+        ('c9', 5),
+        ('c10', 5),
+    )
     fields = {name: _uint(camf, name, width) for name, width in widths}
     if any(value is None for value in fields.values()):
         return False
-    if (fields['a2'] == 111 or fields['a2'] not in a2_country_region_name
-            or fields['a9'] != 0 or fields['a10'] != 0
-            or fields['a17'] != 2 or fields['c10'] != 0
-            or fields['a15'] > fields['a14']):
+    if (
+        fields['a2'] == 111
+        or fields['a2'] not in a2_country_region_name
+        or fields['a9'] != 0
+        or fields['a10'] != 0
+        or fields['a17'] != 2
+        or fields['c10'] != 0
+        or fields['a15'] > fields['a14']
+    ):
         return False
     # C7-C10 are views into the transmitted A18 bits, not separate settings.
     packed = (fields['c7'] << 13) | (fields['c8'] << 10) | (fields['c9'] << 5) | fields['c10']
@@ -79,16 +100,20 @@ def mtinfo_evacuation(report):
             raise MtInfoEvacuationError(name)
         return value
 
-    values = tuple(uint(field, width) for field, width in (
-        ('ex2', 1), ('ex3', 17), ('ex4', 17), ('ex5', 5), ('ex6', 5), ('ex7', 7)))
+    values = tuple(
+        uint(field, width)
+        for field, width in (('ex2', 1), ('ex3', 17), ('ex4', 17), ('ex5', 5), ('ex6', 5), ('ex7', 7))
+    )
     ignored = getattr(report, 'ignore_ex2_to_ex7', None)
     if not any(values):
         if ignored is not True:
             raise MtInfoEvacuationError('ignore_ex2_to_ex7')
         return None
 
-    fields = {name: uint(name, width) for name, width in (
-        ('a1', 2), ('a2', 9), ('a3', 5), ('a9', 1), ('a10', 3), ('a17', 2), ('vn', 6))}
+    fields = {
+        name: uint(name, width)
+        for name, width in (('a1', 2), ('a2', 9), ('a3', 5), ('a9', 1), ('a10', 3), ('a17', 2), ('vn', 6))
+    }
     for name, required in (('a2', 111), ('a3', 4)):
         if fields[name] != required:
             raise MtInfoEvacuationError(name)
@@ -125,8 +150,12 @@ def mtinfo_evacuation(report):
             if isinstance(value, str):
                 valid = actual == value
             else:
-                valid = (not isinstance(actual, bool) and isinstance(actual, (int, float))
-                         and math.isfinite(actual) and actual == value)
+                valid = (
+                    not isinstance(actual, bool)
+                    and isinstance(actual, (int, float))
+                    and math.isfinite(actual)
+                    and actual == value
+                )
             if not valid:
                 raise MtInfoEvacuationError(field)
     return MtInfoEvacuation(direction, lon - 360 if lon > 180 else lon, lat, a, b, angle)

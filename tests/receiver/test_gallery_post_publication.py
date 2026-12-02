@@ -34,8 +34,13 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.enterContext(patch.object(main, 'logger'))
-        self.enterContext(patch.object(main.Settings, 'load', side_effect=AssertionError(
-            'An offline post comparison must not load service settings')))
+        self.enterContext(
+            patch.object(
+                main.Settings,
+                'load',
+                side_effect=AssertionError('An offline post comparison must not load service settings'),
+            )
+        )
         for name, value in (('completed', False), ('reports', {}), ('announcement', None)):
             self.enterContext(patch.object(dcr.NankaiTroughEarthquake, name, value))
 
@@ -43,7 +48,7 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
         records = tuple(records)
         expected = plan_posts(records, nankai_topics=nankai_topics)
         clock = service_helpers.Clock()
-        clock.now = 0.
+        clock.now = 0.0
         nostr = service_helpers.fake_nostr()
         image_inputs = {}
         publisher = ImagePublisher('https://images.example.test', 'contract', bytes(range(32)))
@@ -55,12 +60,18 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
             image_inputs[url] = tuple(entries)
             return url
 
-        images = SimpleNamespace(url=Mock(side_effect=image_url), mime='image/png',
-                                 supports_nankai_topic=nankai_topics)
+        images = SimpleNamespace(url=Mock(side_effect=image_url), mime='image/png', supports_nankai_topic=nankai_topics)
         with Outbox(':memory:', nostr.identity) as outbox:
             self.assertEqual(outbox.connection.execute('PRAGMA database_list').fetchone()[2], '')
-            service = main.Service(nostr, outbox, asyncio.Event(), clock=clock, images=images,
-                                   typhoon_wait_seconds=180, nankai_wait_seconds=180)
+            service = main.Service(
+                nostr,
+                outbox,
+                asyncio.Event(),
+                clock=clock,
+                images=images,
+                typhoon_wait_seconds=180,
+                nankai_wait_seconds=180,
+            )
 
             async def drain():
                 for _ in range(100):
@@ -69,12 +80,11 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
                 self.fail('Publication did not reach an idle state')
 
             for nmea, milliseconds in records:
-                report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(
-                    milliseconds / 1000, UTC))
+                report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
                 result = service.accept(report)
                 self.assertIn(result, ('queued', 'buffered', 'duplicate', 'ignored'))
                 await drain()
-            clock.now = 180.
+            clock.now = 180.0
             await drain()
             events = tuple(call.args[0] for call in nostr.send.await_args_list)
             self.assertEqual(len(events), len(expected))
@@ -86,15 +96,17 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(post=index, kind=post.kind):
                     self.assertTrue(event.verify())
                     content = event.content()
-                    self.assertEqual([tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 't'],
-                                     hashtag_tags(event))
+                    self.assertEqual(
+                        [tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 't'], hashtag_tags(event)
+                    )
                     urls = [url for url in image_inputs if content.startswith(url + '\n\n')]
                     self.assertLessEqual(len(urls), 1)
                     self.assertEqual(bool(urls), post.image_enabled)
-                    self.assertEqual(bool([tag for tag in event.tags() if tag.to_vec()[0] == 'imeta']),
-                                     post.image_enabled)
+                    self.assertEqual(
+                        bool([tag for tag in event.tags() if tag.to_vec()[0] == 'imeta']), post.image_enabled
+                    )
                     if urls:
-                        url, = urls
+                        (url,) = urls
                         self.assertEqual(content.removeprefix(url + '\n\n'), post.text)
                         self.assertEqual(image_inputs[url], tuple(records[i] for i in post.image_record_indexes))
                         imeta = [tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 'imeta']
@@ -106,12 +118,10 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(set(post.image_record_indexes) <= set(post.record_indexes))
                     self.assertTrue(post.record_indexes)
                     self.assertEqual(len(post.record_indexes), len(set(post.record_indexes)))
-                    self.assertTrue(all(type(i) is int and 0 <= i < len(records)
-                                        for i in post.record_indexes))
+                    self.assertTrue(all(type(i) is int and 0 <= i < len(records) for i in post.record_indexes))
                     _, separator, original = post.text.partition('\n---\n')
                     self.assertEqual(separator, '\n---\n')
-                    self.assertEqual(original.splitlines(),
-                                     ['NMEA: ' + records[i][0] for i in post.record_indexes])
+                    self.assertEqual(original.splitlines(), ['NMEA: ' + records[i][0] for i in post.record_indexes])
         return expected
 
     async def test_ordinary_marine_post_uses_live_grouped_warning_text(self):
@@ -144,13 +154,14 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(records), 6)
         # A timestamp is a decoding anchor, not a delay in this simulation.
         # Even widely separated anchors must not flush the group early.
-        spaced = tuple((nmea, records[0][1] + index * 600_000)
-                       for index, (nmea, _) in enumerate(records))
-        too_wide = tuple((nmea, records[0][1] + index * 8 * 3_600_000)
-                         for index, (nmea, _) in enumerate(records))
+        spaced = tuple((nmea, records[0][1] + index * 600_000) for index, (nmea, _) in enumerate(records))
+        too_wide = tuple((nmea, records[0][1] + index * 8 * 3_600_000) for index, (nmea, _) in enumerate(records))
         for label, inputs, image_enabled in (
-                ('received', records, True), ('reversed', tuple(reversed(records)), True),
-                ('date-anchors-only', spaced, True), ('image-input-span-too-wide', too_wide, False)):
+            ('received', records, True),
+            ('reversed', tuple(reversed(records)), True),
+            ('date-anchors-only', spaced, True),
+            ('image-input-span-too-wide', too_wide, False),
+        ):
             with self.subTest(order=label):
                 posts = await self.assert_matches_service(inputs)
                 self.assertEqual(len(posts), 1)
@@ -161,10 +172,14 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(posts[0].text.count('\nNMEA: '), 6)
 
     async def test_training_cancellation_release_and_dcx_guidance_match_live_posts(self):
-        for slug, marker in (('eew', '訓練'), ('weather-cancel', '取消'),
-                              ('tsunami-release', '警報解除'), ('flood-release', '警報解除'),
-                              ('dcx-mtinfo-leave', '追加楕円の範囲から離れる'),
-                              ('dcx-secondary-evacuation', 'IC-A-03')):
+        for slug, marker in (
+            ('eew', '訓練'),
+            ('weather-cancel', '取消'),
+            ('tsunami-release', '警報解除'),
+            ('flood-release', '警報解除'),
+            ('dcx-mtinfo-leave', '追加楕円の範囲から離れる'),
+            ('dcx-secondary-evacuation', 'IC-A-03'),
+        ):
             with self.subTest(case=slug):
                 posts = await self.assert_matches_service(self.cases[slug].records)
                 self.assertEqual(len(posts), 1)
@@ -173,8 +188,11 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(marker, posts[0].text)
 
     async def test_all_twenty_seven_nankai_pages_keep_full_text_with_optional_one_page_image(self):
-        pages = [report for report in decode_reports('dcr_receiver_20260924')
-                 if isinstance(report, dcr.NankaiTroughEarthquake)]
+        pages = [
+            report
+            for report in decode_reports('dcr_receiver_20260924')
+            if isinstance(report, dcr.NankaiTroughEarthquake)
+        ]
         records = tuple((report.nmea, round(report.timestamp.timestamp() * 1000)) for report in pages)
         self.assertEqual(len(records), 27)
         for nankai_topics in (False, True):

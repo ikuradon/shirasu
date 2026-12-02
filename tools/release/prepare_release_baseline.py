@@ -45,6 +45,7 @@ REVISED_RENDERERS = {
 def _logic(data, *, profile=None):
     """Normalize only declared module moves, preserving names bound by imports."""
     reverse = {new: old for old, new in MODULES.items()}
+
     class Imports(ast.NodeTransformer):
         def visit_Import(self, node):
             return [ast.Import(names=[alias]) for alias in node.names]
@@ -58,19 +59,25 @@ def _logic(data, *, profile=None):
                 for name, alias in zip(full, node.names):
                     old = reverse[name]
                     bound = alias.asname or alias.name
-                    result.append(ast.Import(names=[ast.alias(
-                        name=old, asname=None if bound == old else bound)]))
+                    result.append(ast.Import(names=[ast.alias(name=old, asname=None if bound == old else bound)]))
                 return result
             node.module = reverse.get(node.module, node.module)
             return node
+
     tree = Imports().visit(ast.parse(data))
     if profile:
-        moved = {'image_protocol.py': 'SUPPORTED_VERSIONS',
-                 'image_service/app.py': 'RENDERERS'}[profile]
-        tree.body = [node for node in tree.body
-                     if not (isinstance(node, ast.ImportFrom) and node.module == 'image_versions')
-                     and not (isinstance(node, ast.Assign) and len(node.targets) == 1
-                              and isinstance(node.targets[0], ast.Name) and node.targets[0].id == moved)]
+        moved = {'image_protocol.py': 'SUPPORTED_VERSIONS', 'image_service/app.py': 'RENDERERS'}[profile]
+        tree.body = [
+            node
+            for node in tree.body
+            if not (isinstance(node, ast.ImportFrom) and node.module == 'image_versions')
+            and not (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == moved
+            )
+        ]
     return ast.dump(tree, include_attributes=False)
 
 
@@ -83,18 +90,33 @@ def _same_logic(name, old, new):
 
 
 def _git(*args):
-    return subprocess.run(['git', '--no-optional-locks', '-C', str(ROOT), *args],
-                          check=True, capture_output=True, timeout=30).stdout
+    return subprocess.run(
+        ['git', '--no-optional-locks', '-C', str(ROOT), *args], check=True, capture_output=True, timeout=30
+    ).stdout
 
 
 def _allowed(name):
-    return (isinstance(name, str) and not PurePosixPath(name).is_absolute()
-            and re.fullmatch(r'[A-Za-z0-9_./-]+', name) is not None
-            and all(part not in ('', '.', '..') for part in name.split('/'))
-            and (name in ('image_protocol.py', 'image_versions.py', 'LICENSE',
-                         'licenses/README.md', 'licenses/ACKNOWLEDGEMENTS.txt', 'licenses/pyserial-3.5-LICENSE.txt',
-                         'shirasu/images/protocol.py', 'shirasu/images/versions.py', *PACKAGE_INITS)
-                 or name.startswith('image_service/')))
+    return (
+        isinstance(name, str)
+        and not PurePosixPath(name).is_absolute()
+        and re.fullmatch(r'[A-Za-z0-9_./-]+', name) is not None
+        and all(part not in ('', '.', '..') for part in name.split('/'))
+        and (
+            name
+            in (
+                'image_protocol.py',
+                'image_versions.py',
+                'LICENSE',
+                'licenses/README.md',
+                'licenses/ACKNOWLEDGEMENTS.txt',
+                'licenses/pyserial-3.5-LICENSE.txt',
+                'shirasu/images/protocol.py',
+                'shirasu/images/versions.py',
+                *PACKAGE_INITS,
+            )
+            or name.startswith('image_service/')
+        )
+    )
 
 
 def prepare(destination, *, ref='HEAD'):
@@ -109,13 +131,22 @@ def prepare(destination, *, ref='HEAD'):
     if not _git('ls-tree', commit, '--', tool_path).strip():
         tool_path = 'scripts/prepare_image_service.py'
     tree = ast.parse(_git('show', commit + ':' + tool_path).decode())
-    declarations = [node.value for node in tree.body if isinstance(node, ast.Assign)
-                    and any(isinstance(target, ast.Name) and target.id == 'FILES' for target in node.targets)]
+    declarations = [
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == 'FILES' for target in node.targets)
+    ]
     if len(declarations) != 1:
         raise ValueError('Legacy public file allowlist is missing or ambiguous')
     names = ast.literal_eval(declarations[0])
-    if (not isinstance(names, tuple) or not names or len(names) > 200
-            or not all(_allowed(name) for name in names) or len(set(names)) != len(names)):
+    if (
+        not isinstance(names, tuple)
+        or not names
+        or len(names) > 200
+        or not all(_allowed(name) for name in names)
+        or len(set(names)) != len(names)
+    ):
         raise ValueError('Invalid legacy public file allowlist')
     sources = {name: name for name in names}
     sources['requirements.txt'] = 'image_service/requirements.txt'
@@ -130,8 +161,11 @@ def prepare(destination, *, ref='HEAD'):
         path = destination / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    manifest = {'schema_version': 1, 'commit': commit,
-                'files': {name: hashlib.sha256(data).hexdigest() for name, data in entries.items()}}
+    manifest = {
+        'schema_version': 1,
+        'commit': commit,
+        'files': {name: hashlib.sha256(data).hexdigest() for name, data in entries.items()},
+    }
     (destination / MANIFEST).write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n')
     return destination
 
@@ -141,8 +175,11 @@ def compare_sources(baseline, candidate_images, *, allow_routing_changes=False):
     baseline, candidate_images = Path(baseline), Path(candidate_images)
     manifest = json.loads((baseline / MANIFEST).read_text())
     files = manifest['files']
-    if (manifest.get('schema_version') != 1 or not isinstance(files, dict)
-            or not all(name == 'requirements.txt' or _allowed(name) for name in files)):
+    if (
+        manifest.get('schema_version') != 1
+        or not isinstance(files, dict)
+        or not all(name == 'requirements.txt' or _allowed(name) for name in files)
+    ):
         raise ValueError('Invalid legacy reference manifest')
     actual = {str(path.relative_to(baseline)) for path in baseline.rglob('*') if path.is_file()}
     if actual != set(files) | {MANIFEST} or any(p.is_symlink() for p in baseline.rglob('*')):
@@ -161,7 +198,11 @@ def compare_sources(baseline, candidate_images, *, allow_routing_changes=False):
             unchanged.append(name)
         elif name in PROFILE_FILES and _same_logic(name, (baseline / name).read_bytes(), current.read_bytes()):
             profile_changes.append(name)
-        elif name.endswith('.py') and name not in PROFILE_FILES and _logic((baseline / name).read_bytes()) == _logic(current.read_bytes()):
+        elif (
+            name.endswith('.py')
+            and name not in PROFILE_FILES
+            and _logic((baseline / name).read_bytes()) == _logic(current.read_bytes())
+        ):
             relocated.append(name)
         elif allow_routing_changes and name in PROFILE_FILES | SERVER_FILES:
             routing_changes.append(name)
@@ -169,31 +210,42 @@ def compare_sources(baseline, candidate_images, *, allow_routing_changes=False):
             revised.append(name)
         else:
             raise ValueError('Frozen renderer, asset or dependency changed: ' + name)
-    return {'commit': manifest['commit'], 'unchanged_files': sorted(unchanged),
-            'profile_changes_verified': sorted(profile_changes),
-            'relocated_imports_verified': sorted(relocated),
-            'routing_changes_require_runtime_checks': sorted(routing_changes),
-            'revised_renderers_require_byte_checks': sorted(revised)}
+    return {
+        'commit': manifest['commit'],
+        'unchanged_files': sorted(unchanged),
+        'profile_changes_verified': sorted(profile_changes),
+        'relocated_imports_verified': sorted(relocated),
+        'routing_changes_require_runtime_checks': sorted(routing_changes),
+        'revised_renderers_require_byte_checks': sorted(revised),
+    }
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
     parser.add_argument('--ref', default='HEAD', help='committed reference, never a worktree')
-    parser.add_argument('--candidate-images', type=Path,
-                        help='compare an existing reference with this candidate image package')
-    parser.add_argument('--allow-routing-changes', action='store_true',
-                        help='report protocol/HTTP changes separately; requires legacy HTTP regression checks')
+    parser.add_argument(
+        '--candidate-images', type=Path, help='compare an existing reference with this candidate image package'
+    )
+    parser.add_argument(
+        '--allow-routing-changes',
+        action='store_true',
+        help='report protocol/HTTP changes separately; requires legacy HTTP regression checks',
+    )
     args = parser.parse_args(argv)
     try:
         if args.candidate_images:
-            result = compare_sources(args.destination, args.candidate_images,
-                                     allow_routing_changes=args.allow_routing_changes)
+            result = compare_sources(
+                args.destination, args.candidate_images, allow_routing_changes=args.allow_routing_changes
+            )
         else:
             prepare(args.destination, ref=args.ref)
             result = json.loads((args.destination / MANIFEST).read_text())
-            result = {'baseline': str(args.destination.absolute()), 'commit': result['commit'],
-                      'files': len(result['files'])}
+            result = {
+                'baseline': str(args.destination.absolute()),
+                'commit': result['commit'],
+                'files': len(result['files']),
+            }
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print('Legacy reference failed: ' + str(error), file=sys.stderr)
         return 1

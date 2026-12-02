@@ -23,8 +23,9 @@ def recording_path(name):
 
 def frames(name):
     """Return original NMEA messages in recorded order, without source comments."""
-    return [line for line in recording_path(name).read_text(encoding='utf-8').splitlines()
-            if line.startswith('$QZQSM,')]
+    return [
+        line for line in recording_path(name).read_text(encoding='utf-8').splitlines() if line.startswith('$QZQSM,')
+    ]
 
 
 def reference_time(name):
@@ -40,8 +41,7 @@ def decode_reports(name):
     to assemble the returned pages, not extract_text_information() afterwards.
     """
     with ExitStack() as stack:
-        for attribute, value in (('completed', False), ('reports', {}),
-                                 ('announcement', None)):
+        for attribute, value in (('completed', False), ('reports', {}), ('announcement', None)):
             stack.enter_context(patch.object(NankaiTroughEarthquake, attribute, value))
         received_at = reference_time(name)
         return [azarashi.decode(frame, timestamp=received_at) for frame in frames(name)]

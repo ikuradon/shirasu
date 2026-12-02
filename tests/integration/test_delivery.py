@@ -38,7 +38,7 @@ def ubx_frame(sentence):
     data = bytes.fromhex(sentence.split(',')[2].split('*')[0] + '0')
     # gnssId=QZSS, svId=1 (PRN183), sigId=L1S, eight little-endian words.
     payload = bytes((5, 1, 1, 0, 8, 0, 2, 0))
-    payload += b''.join(data[offset:offset + 4][::-1] for offset in range(0, 32, 4))
+    payload += b''.join(data[offset : offset + 4][::-1] for offset in range(0, 32, 4))
     message = b'\xb5\x62\x02\x13' + struct.pack('<H', len(payload)) + payload
     a = b = 0
     for value in message[2:]:
@@ -98,8 +98,7 @@ class Relay:
         self.port = 0
 
     async def start(self):
-        self.server = await serve(self.handle, '127.0.0.1', self.port,
-                                  ping_interval=None, close_timeout=1)
+        self.server = await serve(self.handle, '127.0.0.1', self.port, ping_interval=None, close_timeout=1)
         self.port = self.server.sockets[0].getsockname()[1]
 
     async def go_offline(self):
@@ -153,15 +152,17 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.relay.start()
         self.addAsyncCleanup(self.relay.close)
         self.addAsyncCleanup(self.stop_daemon)
-        shutil.copytree(ROOT / 'shirasu', self.directory_path / 'shirasu',
-                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        shutil.copytree(
+            ROOT / 'shirasu', self.directory_path / 'shirasu', ignore=shutil.ignore_patterns('__pycache__', '*.pyc')
+        )
         self.keys = Keys.generate()
         secret = self.directory_path / 'shirasu_nsec'
         secret.write_text(self.keys.secret_key().to_bech32() + '\n', encoding='utf-8')
         self.settings = {
             'SHIRASU_NOSTR_SECRET_KEY_FILE': str(secret),
             'SHIRASU_RELAY_URLS': f'ws://127.0.0.1:{self.relay.port}',
-            'SHIRASU_GPSD_HOST': '127.0.0.1', 'SHIRASU_GPSD_PORT': str(self.gpsd.port),
+            'SHIRASU_GPSD_HOST': '127.0.0.1',
+            'SHIRASU_GPSD_PORT': str(self.gpsd.port),
             'SHIRASU_GPSD_READ_TIMEOUT': '60',
         }
 
@@ -196,12 +197,23 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def start_daemon(self):
         # Execute a copy: the daemon cannot read a deployment's config.py by accident.
-        env = {'PATH': os.environ.get('PATH', ''), 'PYTHONUNBUFFERED': '1',
-               'PYTHONDONTWRITEBYTECODE': '1', 'SHIRASU_STATE_PATH': str(self.path), **self.settings}
+        env = {
+            'PATH': os.environ.get('PATH', ''),
+            'PYTHONUNBUFFERED': '1',
+            'PYTHONDONTWRITEBYTECODE': '1',
+            'SHIRASU_STATE_PATH': str(self.path),
+            **self.settings,
+        }
         with self.log_path.open('ab') as output:
             self.process = await asyncio.create_subprocess_exec(
-                sys.executable, '-B', '-m', 'shirasu', cwd=self.directory_path, env=env,
-                stdout=output, stderr=asyncio.subprocess.STDOUT,
+                sys.executable,
+                '-B',
+                '-m',
+                'shirasu',
+                cwd=self.directory_path,
+                env=env,
+                stdout=output,
+                stderr=asyncio.subprocess.STDOUT,
             )
         writer = await asyncio.wait_for(self.gpsd.accepted.get(), timeout=10)
         await asyncio.wait_for(self.relay.accepted.get(), timeout=10)
@@ -243,8 +255,10 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         reconnected = await asyncio.wait_for(self.gpsd.accepted.get(), timeout=10)
         await self.send_report(reconnected, MARINE_NMEA)
         second = await self.next_event()
-        await self.wait_for(lambda: len(self.records()) == 2
-                            and all(row['state'] == 'sent' for row in self.records()), 'second ACK commit')
+        await self.wait_for(
+            lambda: len(self.records()) == 2 and all(row['state'] == 'sent' for row in self.records()),
+            'second ACK commit',
+        )
 
         self.assertNotEqual(first['id'], second['id'])
         await self.assert_duplicate_is_suppressed(reconnected, DCR_NMEA, 2)
@@ -289,10 +303,14 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         # The first send can still wait for an ACK (10 s) and the SDK reports
         # "relay not connected" only after a failed reconnection attempt
         # (every 10 s, plus up to 3 s of jitter): leave room for both.
-        await self.wait_for(lambda: 'reason=relay not connected' in self.log_path.read_text(),
-                            'send failing while the relay is unreachable', timeout=90)
-        await self.wait_for(lambda: 'Relay connection lost' in self.log_path.read_text(), 'lost connection log',
-                            timeout=60)
+        await self.wait_for(
+            lambda: 'reason=relay not connected' in self.log_path.read_text(),
+            'send failing while the relay is unreachable',
+            timeout=90,
+        )
+        await self.wait_for(
+            lambda: 'Relay connection lost' in self.log_path.read_text(), 'lost connection log', timeout=60
+        )
         queued = self.records()[1]
         self.assertEqual(queued['state'], 'pending')
         self.assertGreaterEqual(queued['attempts'], 1)
@@ -303,8 +321,9 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         delivered = await self.next_event(timeout=150)
         self.assertEqual(delivered, json.loads(queued['event_json']))
         await self.wait_for(lambda: self.records()[1]['state'] == 'sent', 'ACK after reconnection', timeout=60)
-        await self.wait_for(lambda: self.log_path.read_text().count('Relay connected') == 2,
-                            'restored connection log', timeout=60)
+        await self.wait_for(
+            lambda: self.log_path.read_text().count('Relay connected') == 2, 'restored connection log', timeout=60
+        )
 
     async def test_sigkill_before_ack_restores_same_event_and_suppresses_reception(self):
         self.relay.mode = 'hold'
@@ -348,14 +367,14 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         original_path = self.path
         self.path = self.directory_path / 'restored.sqlite3'
         shutil.copyfile(archive, self.path)
-        self.assertEqual([row['event_json'] for row in self.records()],
-                         [row['event_json'] for row in records])
+        self.assertEqual([row['event_json'] for row in self.records()], [row['event_json'] for row in records])
 
         self.relay.mode = 'ack'
         writer = await self.start_daemon()
         self.assertEqual(await self.next_event(), pending)
-        await self.wait_for(lambda: all(row['state'] == 'sent' for row in self.records()),
-                            'restored pending ACK commit')
+        await self.wait_for(
+            lambda: all(row['state'] == 'sent' for row in self.records()), 'restored pending ACK commit'
+        )
         await self.assert_duplicate_is_suppressed(writer, DCR_NMEA, 2)
         self.assertEqual(self.relay.events, [sent, pending, pending])
         self.assertTrue(original_path.exists())

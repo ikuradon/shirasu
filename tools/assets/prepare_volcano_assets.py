@@ -24,7 +24,7 @@ TERMS = 'https://www.jma.go.jp/jma/kishou/info/coment.html'
 DATE = '2026-11-10'
 NO_POSITION = {900, 901, 902, 4000}
 
-NOTICE = '''JMA volcano position catalogue / 気象庁火山位置データの加工について
+NOTICE = """JMA volcano position catalogue / 気象庁火山位置データの加工について
 
 出典: 気象庁ホームページ「あなたの街の防災情報」の火山一覧
 https://www.jma.go.jp/bosai/volcano/const/volcano_list.json
@@ -48,7 +48,7 @@ IS-QZSS-DCR-017 / azarashi 0.17.1 と照合。名称は通報の固定コード�
 既存の取得ファイルを使う場合:
   python tools/assets/prepare_volcano_assets.py --source /path/to/volcano_list.json
 出力先は --output で変更できる。公開済み世代のアセットは上書きしないこと。
-'''
+"""
 
 
 def prepare(data, output):
@@ -80,9 +80,14 @@ def prepare(data, output):
     (output / 'VOLCANO_NOTICE.txt').write_bytes(notice)
     manifest = {
         'volcano.json': {
-            'source': SOURCE, 'source_sha256': SOURCE_SHA256, 'retrieved': DATE,
-            'terms': TERMS, 'sha256': hashlib.sha256(asset).hexdigest(), 'bytes': len(asset),
-            'feature_count': 117, 'excluded_codes': sorted(NO_POSITION),
+            'source': SOURCE,
+            'source_sha256': SOURCE_SHA256,
+            'retrieved': DATE,
+            'terms': TERMS,
+            'sha256': hashlib.sha256(asset).hexdigest(),
+            'bytes': len(asset),
+            'feature_count': 117,
+            'excluded_codes': sorted(NO_POSITION),
             'processing': 'Official latlon strings converted to numeric [longitude, latitude]; no shifting or interpolation. Names checked against azarashi 0.17.1 after normalizing parentheses.',
         },
         'VOLCANO_NOTICE.txt': {'sha256': hashlib.sha256(notice).hexdigest(), 'bytes': len(notice)},

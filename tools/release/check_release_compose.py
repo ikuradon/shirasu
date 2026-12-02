@@ -29,7 +29,7 @@ from tools.release.layout import commands, healthchecks, is_legacy
 
 # Run this helper inside the frozen image, whose /app remains first on sys.path.
 # It never connects a transport and never changes the application's entry point.
-PROBE = r'''
+PROBE = r"""
 import asyncio
 from datetime import datetime, timezone
 import hashlib
@@ -114,7 +114,7 @@ elif mode == 'settings':
 else:
  raise ValueError('Unknown probe operation')
 print(json.dumps(result, sort_keys=True))
-'''
+"""
 
 
 def require(condition, message):
@@ -123,11 +123,13 @@ def require(condition, message):
 
 
 def command(arguments, *, environment, cwd, timeout=60, accepted=(0,)):
-    result = subprocess.run(arguments, cwd=cwd, env=environment,
-                            capture_output=True, text=True, timeout=timeout, check=False)
-    require(result.returncode in accepted,
-            f'command failed ({result.returncode}): {arguments[0]} '
-            + result.stderr[-4000:].strip())
+    result = subprocess.run(
+        arguments, cwd=cwd, env=environment, capture_output=True, text=True, timeout=timeout, check=False
+    )
+    require(
+        result.returncode in accepted,
+        f'command failed ({result.returncode}): {arguments[0]} ' + result.stderr[-4000:].strip(),
+    )
     return result
 
 
@@ -144,26 +146,36 @@ def check(bundle, image, output):
     runtime_commands = commands(legacy)
     root = Path(tempfile.mkdtemp(prefix='shirasu-compose-rehearsal-', dir=output.parent))
     project = 'shirasu-release-check-' + uuid.uuid4().hex[:12]
-    environment = {key: value for key, value in os.environ.items()
-                   if not key.startswith(('COMPOSE_', 'SHIRASU_'))}
-    paths = {name: root / name for name in
-             ('compose.yaml', 'compose.host.yaml', 'compose.release.yaml',
-              'compose.isolated.yaml', 'test.env', 'config.py', 'probe.py')}
+    environment = {key: value for key, value in os.environ.items() if not key.startswith(('COMPOSE_', 'SHIRASU_'))}
+    paths = {
+        name: root / name
+        for name in (
+            'compose.yaml',
+            'compose.host.yaml',
+            'compose.release.yaml',
+            'compose.isolated.yaml',
+            'test.env',
+            'config.py',
+            'probe.py',
+        )
+    }
     cleanup_required = False
     completed = False
     try:
         release = prepare(bundle, image, paths['compose.release.yaml'])
         image_id = release['image_id']
-        require(release['bundle_manifest_sha256'] == before['manifest_sha256'],
-                'prepared override refers to another candidate')
+        require(
+            release['bundle_manifest_sha256'] == before['manifest_sha256'],
+            'prepared override refers to another candidate',
+        )
         shutil.copyfile(ROOT / 'compose.yaml', paths['compose.yaml'])
-        paths['compose.host.yaml'].write_text('''services:
+        paths['compose.host.yaml'].write_text("""services:
   shirasu:
     stop_grace_period: 17s
     environment:
       RELEASE_COMPOSE_REHEARSAL_MARKER: synthetic-host-override
-''')
-        paths['compose.isolated.yaml'].write_text('''services:
+""")
+        paths['compose.isolated.yaml'].write_text("""services:
   shirasu:
     network_mode: none
     restart: "no"
@@ -176,15 +188,15 @@ def check(bundle, image, output):
         source: ./probe.py
         target: /rehearsal/probe.py
         read_only: true
-''')
-        paths['config.py'].write_text('''# Public test key; no deployment credentials.
+""")
+        paths['config.py'].write_text("""# Public test key; no deployment credentials.
 SECRET_KEY = "0000000000000000000000000000000000000000000000000000000000000001"
 RELAY_URLS = "ws://127.0.0.1:9"
 GPSD_HOST = "127.0.0.1"
 GPSD_PORT = 9
 GPSD_READ_TIMEOUT = 1
 RETRY_MAX_AGE_SECONDS = 0
-''')
+""")
         paths['probe.py'].write_text(PROBE)
 
         def settings(version, encoding):
@@ -192,31 +204,41 @@ RETRY_MAX_AGE_SECONDS = 0
                 'SHIRASU_IMAGE_BASE_URL=https://images.example.test\n'
                 'SHIRASU_IMAGE_KEY_ID=rehearsal\n'
                 'SHIRASU_IMAGE_SIGNING_KEY=' + bytes(range(32)).hex() + '\n'
-                f'SHIRASU_IMAGE_VERSION={version}\nSHIRASU_IMAGE_ENCODING={encoding}\n')
+                f'SHIRASU_IMAGE_VERSION={version}\nSHIRASU_IMAGE_ENCODING={encoding}\n'
+            )
             paths['test.env'].chmod(0o600)
 
         def compose(*arguments, isolated=True, accepted=(0,), timeout=60):
-            base = ['docker', 'compose', '--project-directory', str(root),
-                    '--project-name', project, '--env-file', str(paths['test.env'])]
+            base = [
+                'docker',
+                'compose',
+                '--project-directory',
+                str(root),
+                '--project-name',
+                project,
+                '--env-file',
+                str(paths['test.env']),
+            ]
             files = ['compose.yaml', 'compose.host.yaml', 'compose.release.yaml']
             if isolated:
                 files.append('compose.isolated.yaml')
             for name in files:
                 base += ['-f', str(paths[name])]
-            return command([*base, *arguments], environment=environment, cwd=root,
-                           accepted=accepted, timeout=timeout)
+            return command([*base, *arguments], environment=environment, cwd=root, accepted=accepted, timeout=timeout)
 
         def probe(operation, *arguments, running=False):
-            prefix = (['exec', '-T', 'shirasu'] if running else
-                      ['run', '--rm', '--no-deps', '--pull', 'never', '-T', 'shirasu'])
+            prefix = (
+                ['exec', '-T', 'shirasu']
+                if running
+                else ['run', '--rm', '--no-deps', '--pull', 'never', '-T', 'shirasu']
+            )
             result = compose(*prefix, 'python', '-B', '/rehearsal/probe.py', operation, *arguments)
             return json.loads(result.stdout)
 
         def inspect():
             container = compose('ps', '--all', '--quiet', 'shirasu').stdout.strip()
             require(bool(container) and '\n' not in container, 'expected exactly one receiver container')
-            result = command(['docker', 'inspect', container],
-                             environment=environment, cwd=root)
+            result = command(['docker', 'inspect', container], environment=environment, cwd=root)
             return json.loads(result.stdout)[0]
 
         settings('v5', 'w1')
@@ -224,42 +246,47 @@ RETRY_MAX_AGE_SECONDS = 0
         require(model['name'] == project, 'Compose project changed')
         for name in ('shirasu', 'metrics', 'backup'):
             service = model['services'][name]
-            require(not service.get('build') and service['image'] == image_id
-                    and service['pull_policy'] == 'never', 'service can use an unverified build: ' + name)
+            require(
+                not service.get('build') and service['image'] == image_id and service['pull_policy'] == 'never',
+                'service can use an unverified build: ' + name,
+            )
         receiver = model['services']['shirasu']
         config_bind = next(v for v in receiver['volumes'] if v['target'] == '/app/config.py')
         volume = next(v for v in receiver['volumes'] if v['target'] == '/data')
         volume_name = model['volumes'][volume['source']]['name']
         require(volume_name.startswith(project + '_'), 'state volume is outside the test project')
-        require(config_bind['source'] == str(paths['config.py']) and config_bind['read_only'],
-                'existing config bind was not retained')
-        require(receiver['network_mode'] == 'host'
-                and receiver['stop_grace_period'] == '17s'
-                and receiver['healthcheck']['test'] == healthchecks(legacy)['shirasu']
-                and receiver['environment']['RELEASE_COMPOSE_REHEARSAL_MARKER'] == 'synthetic-host-override',
-                'host settings were not retained')
+        require(
+            config_bind['source'] == str(paths['config.py']) and config_bind['read_only'],
+            'existing config bind was not retained',
+        )
+        require(
+            receiver['network_mode'] == 'host'
+            and receiver['stop_grace_period'] == '17s'
+            and receiver['healthcheck']['test'] == healthchecks(legacy)['shirasu']
+            and receiver['environment']['RELEASE_COMPOSE_REHEARSAL_MARKER'] == 'synthetic-host-override',
+            'host settings were not retained',
+        )
         require(receiver['restart'] == 'always', 'restart policy was not retained')
         isolated_model = json.loads(compose('config', '--format', 'json').stdout)
-        require(isolated_model['services']['shirasu']['network_mode'] == 'none',
-                'test receiver has network access')
-        require(isolated_model['services']['shirasu']['restart'] == 'no',
-                'test receiver can restart after cleanup')
+        require(isolated_model['services']['shirasu']['network_mode'] == 'none', 'test receiver has network access')
+        require(isolated_model['services']['shirasu']['restart'] == 'no', 'test receiver can restart after cleanup')
 
         # From here cleanup is limited to this fresh, explicitly named project.
         cleanup_required = True
         saved_webp = probe('seed', 'webp')
         require(len(saved_webp) == 1, 'expected one seeded WebP event')
         webp = next(iter(saved_webp.values()))
-        require('/v5/' in webp['url'] and webp['url'].endswith('.w1.webp')
-                and webp['mime'] == 'image/webp', 'seed did not use WebP settings')
+        require(
+            '/v5/' in webp['url'] and webp['url'].endswith('.w1.webp') and webp['mime'] == 'image/webp',
+            'seed did not use WebP settings',
+        )
         stages = []
 
         def running_stage(label, version, encoding, expected, *, restart=False):
             if restart:
                 compose('restart', 'shirasu')
             else:
-                compose('up', '-d', '--no-build', '--pull', 'never', '--no-deps',
-                        '--force-recreate', 'shirasu')
+                compose('up', '-d', '--no-build', '--pull', 'never', '--no-deps', '--force-recreate', 'shirasu')
             deadline = time.monotonic() + 30
             while True:
                 current = inspect()
@@ -270,60 +297,104 @@ RETRY_MAX_AGE_SECONDS = 0
                 require(time.monotonic() < deadline, 'receiver did not save its running state')
                 time.sleep(0.2)
             actual = probe('settings', running=True)
-            require(actual == {'version': version, 'encoding': encoding,
-                               'mime': 'image/webp' if encoding == 'w1' else 'image/png',
-                               'marker': 'synthetic-host-override'}, 'receiver settings differ')
-            require(current['Image'] == image_id and current['HostConfig']['NetworkMode'] == 'none',
-                    'running receiver differs from the fixed, isolated image')
+            require(
+                actual
+                == {
+                    'version': version,
+                    'encoding': encoding,
+                    'mime': 'image/webp' if encoding == 'w1' else 'image/png',
+                    'marker': 'synthetic-host-override',
+                },
+                'receiver settings differ',
+            )
+            require(
+                current['Image'] == image_id and current['HostConfig']['NetworkMode'] == 'none',
+                'running receiver differs from the fixed, isolated image',
+            )
             require(current['Config']['Cmd'] == runtime_commands['shirasu'], 'real receiver entrypoint was replaced')
-            require(current['Config']['Labels']['com.docker.compose.project'] == project,
-                    'receiver belongs to another Compose project')
+            require(
+                current['Config']['Labels']['com.docker.compose.project'] == project,
+                'receiver belongs to another Compose project',
+            )
             mounts = {mount['Destination']: mount for mount in current['Mounts']}
-            require(mounts['/data']['Name'] == volume_name
-                    and mounts['/app/config.py']['Source'] == str(paths['config.py'])
-                    and not mounts['/app/config.py']['RW'], 'receiver lost its original mounts')
+            require(
+                mounts['/data']['Name'] == volume_name
+                and mounts['/app/config.py']['Source'] == str(paths['config.py'])
+                and not mounts['/app/config.py']['RW'],
+                'receiver lost its original mounts',
+            )
             health = compose('exec', '-T', 'shirasu', *runtime_commands['shirasu'], '--health', accepted=(1,))
-            require(health.returncode == 1 and not status['status'].get('relay_connected')
-                    and not status['status'].get('gpsd_connected'), 'isolated health was unexpectedly healthy')
+            require(
+                health.returncode == 1
+                and not status['status'].get('relay_connected')
+                and not status['status'].get('gpsd_connected'),
+                'isolated health was unexpectedly healthy',
+            )
             require(probe('events', running=True) == expected, 'restart changed signed saved events')
             compose('stop', 'shirasu', timeout=40)
             stopped = inspect()
-            require(not stopped['State']['Running'] and stopped['State']['ExitCode'] == 0,
-                    'receiver failed to shut down cleanly')
-            require(probe('status')['status'].get('running') is False,
-                    'receiver did not persist its stopped state')
+            require(
+                not stopped['State']['Running'] and stopped['State']['ExitCode'] == 0,
+                'receiver failed to shut down cleanly',
+            )
+            require(probe('status')['status'].get('running') is False, 'receiver did not persist its stopped state')
             require(probe('events') == expected, 'shutdown changed signed saved events')
-            stages.append({'label': label, 'version': version, 'encoding': encoding,
-                           'container_id': current['Id'], 'image_id': current['Image'],
-                           'state_volume': volume_name, 'started': True, 'exit_code': 0,
-                           'health_exit_code': 1, 'saved_events_unchanged': True,
-                           'event_ids': sorted(expected)})
+            stages.append(
+                {
+                    'label': label,
+                    'version': version,
+                    'encoding': encoding,
+                    'container_id': current['Id'],
+                    'image_id': current['Image'],
+                    'state_volume': volume_name,
+                    'started': True,
+                    'exit_code': 0,
+                    'health_exit_code': 1,
+                    'saved_events_unchanged': True,
+                    'event_ids': sorted(expected),
+                }
+            )
 
         running_stage('webp', 'v5', 'w1', saved_webp)
         settings('v4', 'png')
         saved_both = probe('seed', 'png')
-        require(len(saved_both) == 2 and saved_both.get(webp['event_id']) == webp,
-                'PNG cutback rewrote the saved WebP event')
-        png, = [event for event_id, event in saved_both.items() if event_id not in saved_webp]
-        require('/v4/' in png['url'] and png['url'].endswith('.png') and png['mime'] == 'image/png',
-                'new event after cutback did not use PNG')
+        require(
+            len(saved_both) == 2 and saved_both.get(webp['event_id']) == webp,
+            'PNG cutback rewrote the saved WebP event',
+        )
+        (png,) = [event for event_id, event in saved_both.items() if event_id not in saved_webp]
+        require(
+            '/v4/' in png['url'] and png['url'].endswith('.png') and png['mime'] == 'image/png',
+            'new event after cutback did not use PNG',
+        )
         running_stage('png-cutback', 'v4', 'png', saved_both)
         running_stage('png-restart', 'v4', 'png', saved_both, restart=True)
         require(verify_bundle(bundle) == before, 'rehearsal changed the fixed candidate')
         result = {
-            'schema_version': 1, 'mode': 'release-compose',
+            'schema_version': 1,
+            'mode': 'release-compose',
             'checked_at': datetime.now(UTC).isoformat(),
-            'bundle_manifest_sha256': before['manifest_sha256'], 'image_id': image_id,
-            'project': project, 'stages': stages, 'events': saved_both,
-            'checks': {'fixed_image_all_services': True, 'build_removed': True,
-                       'host_override_retained': True, 'project_and_state_retained': True,
-                       'config_read_only': True, 'real_receiver_entrypoint': True,
-                       'real_settings_and_event_signing': True, 'webp_to_png': True,
-                       'saved_event_json_id_signature_unchanged': True,
-                       'clean_stop_and_restart': True, 'no_network': True,
-                       'candidate_unchanged': True},
+            'bundle_manifest_sha256': before['manifest_sha256'],
+            'image_id': image_id,
+            'project': project,
+            'stages': stages,
+            'events': saved_both,
+            'checks': {
+                'fixed_image_all_services': True,
+                'build_removed': True,
+                'host_override_retained': True,
+                'project_and_state_retained': True,
+                'config_read_only': True,
+                'real_receiver_entrypoint': True,
+                'real_settings_and_event_signing': True,
+                'webp_to_png': True,
+                'saved_event_json_id_signature_unchanged': True,
+                'clean_stop_and_restart': True,
+                'no_network': True,
+                'candidate_unchanged': True,
+            },
             'scope': 'Synthetic config and new state volume only; real receiver with network none. '
-                     'Health failure is expected without GPSD/relay. No live state, deployment or external posts.',
+            'Health failure is expected without GPSD/relay. No live state, deployment or external posts.',
         }
         completed = True
     finally:
@@ -351,8 +422,9 @@ def main(argv=None):
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print('Compose rehearsal failed: ' + str(error), file=sys.stderr)
         return 1
-    print(json.dumps({'mode': result['mode'], 'image_id': result['image_id'],
-                      'output': str(args.output)}, sort_keys=True))
+    print(
+        json.dumps({'mode': result['mode'], 'image_id': result['image_id'], 'output': str(args.output)}, sort_keys=True)
+    )
     return 0
 
 

@@ -17,11 +17,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _decoded(records):
-    with patch.object(dcr.NankaiTroughEarthquake, 'completed', False), \
-            patch.object(dcr.NankaiTroughEarthquake, 'reports', {}), \
-            patch.object(dcr.NankaiTroughEarthquake, 'announcement', None):
-        return tuple(azarashi.decode(sentence, timestamp=datetime.fromtimestamp(
-            milliseconds / 1000, UTC)) for sentence, milliseconds in records)
+    with (
+        patch.object(dcr.NankaiTroughEarthquake, 'completed', False),
+        patch.object(dcr.NankaiTroughEarthquake, 'reports', {}),
+        patch.object(dcr.NankaiTroughEarthquake, 'announcement', None),
+    ):
+        return tuple(
+            azarashi.decode(sentence, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
+            for sentence, milliseconds in records
+        )
 
 
 class TimelineCatalogTests(unittest.TestCase):
@@ -41,14 +45,12 @@ class TimelineCatalogTests(unittest.TestCase):
                 self.assertTrue(all(scenario.receipt_labels))
                 self.assertEqual(scenario.arrival_seconds[0], 0)
                 self.assertEqual(tuple(sorted(scenario.arrival_seconds)), scenario.arrival_seconds)
-                self.assertGreaterEqual(scenario.until_seconds,
-                                        scenario.arrival_seconds[-1] + 180)
+                self.assertGreaterEqual(scenario.until_seconds, scenario.arrival_seconds[-1] + 180)
                 self.assertEqual({report.report_classification_no for report in _decoded(scenario.records)}, {7})
                 for source in scenario.sources:
                     self.assertEqual(source['kind'], 'synthetic')
                     self.assertTrue(source['transformation'])
-                    self.assertEqual(hashlib.sha256((ROOT / source['file']).read_bytes()).hexdigest(),
-                                     source['sha256'])
+                    self.assertEqual(hashlib.sha256((ROOT / source['file']).read_bytes()).hexdigest(), source['sha256'])
 
     def test_late_pages_preserve_all_original_records_and_decoder_timestamps(self):
         scenario = self.scenarios['nankai-late']
@@ -87,8 +89,7 @@ class TimelineCatalogTests(unittest.TestCase):
         self.assertEqual({type(report) for report in reports}, {dcr.Typhoon})
         self.assertEqual({report.information_type_no for report in reports}, {0})
         self.assertEqual(len({(report.report_time, report.typhoon_number_raw) for report in reports}), 1)
-        self.assertEqual([report.elapsed_time_from_reference_time_raw for report in reports],
-                         [0, 12, 24, 48, 72, 96])
+        self.assertEqual([report.elapsed_time_from_reference_time_raw for report in reports], [0, 12, 24, 48, 72, 96])
         self.assertLess(scenario.arrival_seconds[1], 180)
         self.assertGreater(scenario.arrival_seconds[2], 180)
         self.assertLess(scenario.arrival_seconds[-1], scenario.arrival_seconds[2] + 180)

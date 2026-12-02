@@ -23,14 +23,11 @@ from tools.preview.timeline_html import render_html
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PNG = base64.b64decode(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
-    '+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
 
 
 def posts(manifest):
-    return [(case, step, post) for case in manifest['scenarios']
-            for step in case['steps'] for post in step['posts']]
+    return [(case, step, post) for case in manifest['scenarios'] for step in case['steps'] for post in step['posts']]
 
 
 class TimelineCliTests(unittest.TestCase):
@@ -41,9 +38,10 @@ class TimelineCliTests(unittest.TestCase):
         self.output = self.root / 'timeline'
 
     def generate(self, **options):
-        with patch.object(render_timeline, '_preflight'), \
-                patch.object(render_gallery, '_render_with_decision',
-                             return_value=(PNG, 'topic', None)) as render:
+        with (
+            patch.object(render_timeline, '_preflight'),
+            patch.object(render_gallery, '_render_with_decision', return_value=(PNG, 'topic', None)) as render,
+        ):
             result = render_timeline.generate(self.output, **options)
         return result, render
 
@@ -55,15 +53,18 @@ class TimelineCliTests(unittest.TestCase):
         self.assertEqual(len(posts(result)), 6)
         self.assertEqual(render.call_count, 5)
         expected_times = {
-            'nankai-late': [180, 270], 'nankai-correction': [100],
-            'nankai-cancellation': [60], 'typhoon-additional': [180, 420],
+            'nankai-late': [180, 270],
+            'nankai-correction': [100],
+            'nankai-cancellation': [60],
+            'typhoon-additional': [180, 420],
         }
         catalog = {case.slug: case for case in load_scenarios()}
         expected_render_inputs = []
         for case in result['scenarios']:
             original = catalog[case['slug']]
-            self.assertEqual([step['elapsed_seconds'] for step in case['steps']
-                              for _ in step['posts']], expected_times[case['slug']])
+            self.assertEqual(
+                [step['elapsed_seconds'] for step in case['steps'] for _ in step['posts']], expected_times[case['slug']]
+            )
             self.assertEqual(tuple(map(tuple, case['records'])), original.records)
             saved = json.loads((self.output / case['records_path']).read_text())
             self.assertEqual(tuple(map(tuple, saved['records'])), original.records)
@@ -71,8 +72,10 @@ class TimelineCliTests(unittest.TestCase):
             self.assertEqual(saved['until_seconds'], original.until_seconds)
         for case, step, post in posts(result):
             records = catalog[case['slug']].records
-            self.assertEqual(post['text'].partition('\n---\n')[2].splitlines(),
-                             ['NMEA: ' + records[index][0] for index in post['record_indexes']])
+            self.assertEqual(
+                post['text'].partition('\n---\n')[2].splitlines(),
+                ['NMEA: ' + records[index][0] for index in post['record_indexes']],
+            )
             self.assertEqual(post['record_count'], len(post['record_indexes']))
             self.assertEqual(bool(post['images']), post['image_enabled'])
             if post['image_enabled']:
@@ -89,19 +92,25 @@ class TimelineCliTests(unittest.TestCase):
         self.assertEqual([call.args for call in render.call_args_list], expected_render_inputs)
         self.assertEqual(len(list((self.output / 'images').iterdir())), 5)
         self.assertEqual(json.loads((self.output / 'manifest.json').read_text()), result)
-        self.assertEqual((self.output / 'LICENSE.azarashi').read_bytes(),
-                         (ROOT / 'tests/fixtures/qzqsm/LICENSE.azarashi').read_bytes())
+        self.assertEqual(
+            (self.output / 'LICENSE.azarashi').read_bytes(),
+            (ROOT / 'tests/fixtures/qzqsm/LICENSE.azarashi').read_bytes(),
+        )
         content = (self.output / 'index.html').read_text()
-        self.assertEqual(PostContents(content).bodies,
-                         [with_image(post['text'], PostContents.MEDIA)
-                          if post['image_enabled'] else post['text'] for _, _, post in posts(result)])
+        self.assertEqual(
+            PostContents(content).bodies,
+            [
+                with_image(post['text'], PostContents.MEDIA) if post['image_enabled'] else post['text']
+                for _, _, post in posts(result)
+            ],
+        )
         document = Document(content)
-        self.assertEqual([attrs['alt'] for attrs in document.attrs('img')],
-                         [post['images']['preview']['alt'] for _, _, post in posts(result)
-                          if post['image_enabled']])
+        self.assertEqual(
+            [attrs['alt'] for attrs in document.attrs('img')],
+            [post['images']['preview']['alt'] for _, _, post in posts(result) if post['image_enabled']],
+        )
         # NMEA remains in ordinary post text; only whole posts can fold.
-        self.assertEqual({attrs.get('class') for attrs in document.attrs('details')},
-                         {'image-alt', 'source-details'})
+        self.assertEqual({attrs.get('class') for attrs in document.attrs('details')}, {'image-alt', 'source-details'})
         for case in result['scenarios']:
             self.assertIn(case['records_path'], content)
 
@@ -118,10 +127,12 @@ class TimelineCliTests(unittest.TestCase):
 
     def test_failed_render_keeps_text_evidence_and_cli_returns_failure(self):
         stdout, stderr = io.StringIO(), io.StringIO()
-        with patch.object(render_timeline, '_preflight'), \
-                patch.object(render_gallery, '_render_with_decision',
-                             side_effect=RuntimeError('example render failure')), \
-                redirect_stdout(stdout), redirect_stderr(stderr):
+        with (
+            patch.object(render_timeline, '_preflight'),
+            patch.object(render_gallery, '_render_with_decision', side_effect=RuntimeError('example render failure')),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
             status = render_timeline.main(['--output', str(self.output), '--scenario', 'nankai-late'])
         self.assertEqual(status, 1)
         self.assertEqual(json.loads(stdout.getvalue())['errors'], 1)
@@ -133,8 +144,9 @@ class TimelineCliTests(unittest.TestCase):
         self.assertIn('example render failure', completed['images']['preview']['error'])
         content = (self.output / 'index.html').read_text()
         self.assertIn('画像の描画に1件失敗しました', content)
-        self.assertEqual(PostContents(content).bodies,
-                         [notice['text'], with_image(completed['text'], PostContents.MEDIA)])
+        self.assertEqual(
+            PostContents(content).bodies, [notice['text'], with_image(completed['text'], PostContents.MEDIA)]
+        )
 
     def test_existing_destinations_and_invalid_scenarios_fail_before_render_or_write(self):
         file = self.root / 'file'
@@ -145,8 +157,10 @@ class TimelineCliTests(unittest.TestCase):
         symlink.symlink_to(directory, target_is_directory=True)
         dangling = self.root / 'dangling'
         dangling.symlink_to(self.root / 'missing')
-        with patch.object(render_timeline, '_preflight') as preflight, \
-                patch.object(render_gallery, '_render_with_decision') as render:
+        with (
+            patch.object(render_timeline, '_preflight') as preflight,
+            patch.object(render_gallery, '_render_with_decision') as render,
+        ):
             for path in (file, directory, symlink, dangling):
                 with self.subTest(path=path), self.assertRaises(FileExistsError):
                     render_timeline.generate(path)
@@ -180,7 +194,7 @@ class TimelineCliTests(unittest.TestCase):
         self.assertFalse(any('onerror' in attrs for _, attrs in document.elements))
 
     def test_list_runs_without_runtime_config_renderer_or_network(self):
-        command = '''
+        command = """
 import builtins
 import runpy
 import socket
@@ -198,13 +212,19 @@ socket.create_connection = forbidden_network
 socket.socket.connect = forbidden_network
 sys.argv = [sys.argv[1], '--list']
 runpy.run_path(sys.argv[0], run_name='__main__')
-'''
+"""
         result = subprocess.run(
             [sys.executable, '-B', '-c', command, str(ROOT / 'tools/preview/render_timeline.py')],
-            cwd=self.root, capture_output=True, text=True, timeout=30, check=False)
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([line.split('\t')[0] for line in result.stdout.splitlines()],
-                         [case.slug for case in load_scenarios()])
+        self.assertEqual(
+            [line.split('\t')[0] for line in result.stdout.splitlines()], [case.slug for case in load_scenarios()]
+        )
         self.assertEqual(list(self.root.iterdir()), [])
 
 

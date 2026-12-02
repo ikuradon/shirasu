@@ -9,12 +9,15 @@ from tools.release import release_identity as identity
 class ReleaseIdentityTests(unittest.TestCase):
     def test_default_distribution_revision_keeps_v5_renderer(self):
         self.assertEqual(identity.DEFAULT_RELEASE_TAG, 'images-v5-r1')
-        self.assertEqual(identity.validate_release_tag(identity.DEFAULT_RELEASE_TAG, 'v5'),
-                         'images-v5-r1')
+        self.assertEqual(identity.validate_release_tag(identity.DEFAULT_RELEASE_TAG, 'v5'), 'images-v5-r1')
 
     def test_base_and_revision_tags_are_fixed_canonical_names(self):
-        for tag, version in (('images-v1', 'v1'), ('images-v5', 'v5'),
-                             ('images-v5-r1', 'v5'), ('images-v12-r37', 'v12')):
+        for tag, version in (
+            ('images-v1', 'v1'),
+            ('images-v5', 'v5'),
+            ('images-v5-r1', 'v5'),
+            ('images-v12-r37', 'v12'),
+        ):
             with self.subTest(tag=tag):
                 self.assertEqual(identity.validate_release_tag(tag, version), tag)
 
@@ -24,12 +27,31 @@ class ReleaseIdentityTests(unittest.TestCase):
                 identity.validate_release_tag(tag, 'v5')
 
     def test_unsafe_mutable_and_noncanonical_tags_are_rejected(self):
-        tags = (None, 5, True, '', 'latest', 'main', 'v5', 'images-v0',
-                'images-v05', 'images-v5-r0', 'images-v5-r01', 'images-v5-r',
-                'images-v5-R1', 'images-v5-r1-r2', 'images-v5/extra',
-                '../images-v5', 'images-v5;command', 'images-v5\n',
-                ' images-v5', 'images-v5 ', 'images-v５', 'images-v5-r١',
-                'images-v5-r' + '1' * 120)
+        tags = (
+            None,
+            5,
+            True,
+            '',
+            'latest',
+            'main',
+            'v5',
+            'images-v0',
+            'images-v05',
+            'images-v5-r0',
+            'images-v5-r01',
+            'images-v5-r',
+            'images-v5-R1',
+            'images-v5-r1-r2',
+            'images-v5/extra',
+            '../images-v5',
+            'images-v5;command',
+            'images-v5\n',
+            ' images-v5',
+            'images-v5 ',
+            'images-v５',
+            'images-v5-r١',
+            'images-v5-r' + '1' * 120,
+        )
         for tag in tags:
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 identity.validate_release_tag(tag, 'v5')
@@ -58,18 +80,29 @@ class ReleaseIdentityTests(unittest.TestCase):
         self.assertEqual(identity.receipt_tag(dict(receipt, release_tag='images-v5')), 'images-v5')
 
     def test_schema_2_does_not_guess_a_missing_or_mismatched_tag(self):
-        for fields in ({}, {'release_tag': None}, {'release_tag': 'images-v6-r1'},
-                       {'release_tag': '../../other'}, {'release_tag': 'latest'}):
+        for fields in (
+            {},
+            {'release_tag': None},
+            {'release_tag': 'images-v6-r1'},
+            {'release_tag': '../../other'},
+            {'release_tag': 'latest'},
+        ):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 identity.receipt_tag({'schema_version': 2, 'version': 'v5', **fields})
 
     def test_receipt_schema_must_be_an_integer_supported_version(self):
-        for receipt in (None, [], 'v5', {}, {'schema_version': True, 'version': 'v5'},
-                        {'schema_version': False, 'version': 'v5'},
-                        {'schema_version': 1.0, 'version': 'v5'},
-                        {'schema_version': '2', 'version': 'v5'},
-                        {'schema_version': 0, 'version': 'v5'},
-                        {'schema_version': 3, 'version': 'v5'}):
+        for receipt in (
+            None,
+            [],
+            'v5',
+            {},
+            {'schema_version': True, 'version': 'v5'},
+            {'schema_version': False, 'version': 'v5'},
+            {'schema_version': 1.0, 'version': 'v5'},
+            {'schema_version': '2', 'version': 'v5'},
+            {'schema_version': 0, 'version': 'v5'},
+            {'schema_version': 3, 'version': 'v5'},
+        ):
             with self.subTest(receipt=receipt), self.assertRaisesRegex(ValueError, 'Unsupported'):
                 identity.receipt_tag(receipt)
 

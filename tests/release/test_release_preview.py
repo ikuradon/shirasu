@@ -13,8 +13,7 @@ import zlib
 from tools.release.compare_release_preview import compare
 
 
-PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
-                       '+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
 NMEA = '$QZQSM,56,C6ADE5A5990002580100008004619010EC80F511B200000000000012D31A380*0C'
 PAYLOAD = b'caption\0different valid PNG'
 CHUNK = struct.pack('>I', len(PAYLOAD)) + b'tEXt' + PAYLOAD + struct.pack('>I', zlib.crc32(b'tEXt' + PAYLOAD))
@@ -43,35 +42,80 @@ class ReleasePreviewTests(unittest.TestCase):
         (self.gallery / 'images/case.png').write_bytes(OTHER_PNG)
         (self.gallery / 'images/post.png').write_bytes(PNG)
         records = [[NMEA, 1794228531340], [NMEA, 1794228531341]]
-        (self.gallery / 'records/example.json').write_text(json.dumps([
-            {'nmea': nmea, 'received_ms': ms} for nmea, ms in records]))
+        (self.gallery / 'records/example.json').write_text(
+            json.dumps([{'nmea': nmea, 'received_ms': ms} for nmea, ms in records])
+        )
         text = '完成した訓練本文。\n---\n' + '\n'.join('NMEA: ' + nmea for nmea, _ in records)
         alt = '南海トラフの訓練用見出し。'
         post_image = image(path='images/post.png', version='preview', kind='topic', alt=alt)
-        post = {'kind': 'nankai', 'text': text, 'record_indexes': [0, 1], 'record_count': 2,
-                'image_record_indexes': [0], 'image_enabled': True, 'images': {'preview': post_image}}
+        post = {
+            'kind': 'nankai',
+            'text': text,
+            'record_indexes': [0, 1],
+            'record_count': 2,
+            'image_record_indexes': [0],
+            'image_enabled': True,
+            'images': {'preview': post_image},
+        }
         case_image = image(OTHER_PNG, path='images/case.png', version='preview', kind='summary', alt='別の受信束画像')
-        manifest = {'schema_version': 1, 'commit': 'b' * 40, 'working_tree': True, 'cases': [{
-            'slug': 'example', 'title': '訓練例', 'category': 'NankaiTroughEarthquake',
-            'record_count': 2, 'records_path': 'records/example.json',
-            'images': {'preview': case_image}, 'posts': [post]}]}
+        manifest = {
+            'schema_version': 1,
+            'commit': 'b' * 40,
+            'working_tree': True,
+            'cases': [
+                {
+                    'slug': 'example',
+                    'title': '訓練例',
+                    'category': 'NankaiTroughEarthquake',
+                    'record_count': 2,
+                    'records_path': 'records/example.json',
+                    'images': {'preview': case_image},
+                    'posts': [post],
+                }
+            ],
+        }
         (self.gallery / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False))
         url = 'https://images.example.test/v5/rehearsal/payload.signature.png'
         content = url + '\n\n' + text
-        event = {'id': 'a' * 64, 'content': content,
-                 'tags': [['imeta', 'url ' + url, 'm image/png', 'alt ' + alt]]}
-        self.exported = {'schema_version': 1, 'candidate_version': 'v5', 'rollback_version': 'v4',
-                         'bundle_manifest_sha256': 'd' * 64, 'case_count': 1, 'post_count': 1, 'posts': [{
-                             'case': 'example', 'number': 1, 'kind': 'nankai', 'text': text,
-                             'records': records, 'record_indexes': [0, 1], 'image_record_indexes': [0],
-                             'event': event, 'url': url, 'alt': alt}]}
-        metadata = image(path='images-images/example-01.png', bytes=len(PNG),
-                         etag='"' + hashlib.sha256(PNG).hexdigest() + '"')
-        self.report = {'schema_version': 1, 'mode': 'candidate', 'candidate_version': 'v5',
-                       'bundle_manifest_sha256': 'd' * 64, 'case_count': 1, 'post_count': 1,
-                       'attachment_count': 1, 'transition_posts': [], 'posts': [{
-                           'case': 'example', 'number': 1, 'url': url, 'event_id': event['id'],
-                           'alt': alt, 'image': metadata}]}
+        event = {'id': 'a' * 64, 'content': content, 'tags': [['imeta', 'url ' + url, 'm image/png', 'alt ' + alt]]}
+        self.exported = {
+            'schema_version': 1,
+            'candidate_version': 'v5',
+            'rollback_version': 'v4',
+            'bundle_manifest_sha256': 'd' * 64,
+            'case_count': 1,
+            'post_count': 1,
+            'posts': [
+                {
+                    'case': 'example',
+                    'number': 1,
+                    'kind': 'nankai',
+                    'text': text,
+                    'records': records,
+                    'record_indexes': [0, 1],
+                    'image_record_indexes': [0],
+                    'event': event,
+                    'url': url,
+                    'alt': alt,
+                }
+            ],
+        }
+        metadata = image(
+            path='images-images/example-01.png', bytes=len(PNG), etag='"' + hashlib.sha256(PNG).hexdigest() + '"'
+        )
+        self.report = {
+            'schema_version': 1,
+            'mode': 'candidate',
+            'candidate_version': 'v5',
+            'bundle_manifest_sha256': 'd' * 64,
+            'case_count': 1,
+            'post_count': 1,
+            'attachment_count': 1,
+            'transition_posts': [],
+            'posts': [
+                {'case': 'example', 'number': 1, 'url': url, 'event_id': event['id'], 'alt': alt, 'image': metadata}
+            ],
+        }
         self.save()
 
     def save(self, exported=None, report=None):
@@ -88,13 +132,21 @@ class ReleasePreviewTests(unittest.TestCase):
         self.assertEqual((result['matched_cases'], result['matched_posts'], result['matched_pngs']), (1, 1, 1))
         self.assertEqual(result['verified_saved_pngs'], 1)
         self.assertEqual(result['receiver_export_sha256'], hashlib.sha256(self.events.read_bytes()).hexdigest())
-        self.assertEqual(result['gallery_manifest_sha256'], hashlib.sha256((self.gallery / 'manifest.json').read_bytes()).hexdigest())
+        self.assertEqual(
+            result['gallery_manifest_sha256'], hashlib.sha256((self.gallery / 'manifest.json').read_bytes()).hexdigest()
+        )
         self.assertEqual(json.loads(self.output.read_text()), result)
 
     def test_different_input_text_kind_indexes_or_alt_cannot_pass_with_the_same_png(self):
-        mutations = [('kind', 'single'), ('text', '別の本文'), ('record_indexes', [1, 0]),
-                     ('image_record_indexes', [1]), ('image_record_indexes', [False]),
-                     ('records', [[NMEA, 1794228531342], [NMEA, 1794228531341]]), ('alt', '別のALT')]
+        mutations = [
+            ('kind', 'single'),
+            ('text', '別の本文'),
+            ('record_indexes', [1, 0]),
+            ('image_record_indexes', [1]),
+            ('image_record_indexes', [False]),
+            ('records', [[NMEA, 1794228531342], [NMEA, 1794228531341]]),
+            ('alt', '別のALT'),
+        ]
         for field, value in mutations:
             with self.subTest(field=field, value=value):
                 exported, report = deepcopy(self.exported), deepcopy(self.report)
@@ -122,8 +174,7 @@ class ReleasePreviewTests(unittest.TestCase):
         self.save()
         self.assertEqual(self.run_check()['matched_posts'], 1)
         self.output.unlink()
-        for tags in (metadata, t_tags[:2] + metadata,
-                     t_tags + [['t', '地震']] + metadata, metadata + t_tags):
+        for tags in (metadata, t_tags[:2] + metadata, t_tags + [['t', '地震']] + metadata, metadata + t_tags):
             row['event']['tags'] = tags
             self.save()
             with self.subTest(tags=tags), self.assertRaisesRegex(ValueError, 'signed post differs'):
@@ -152,8 +203,12 @@ class ReleasePreviewTests(unittest.TestCase):
     def test_valid_but_different_http_png_is_rejected_even_when_the_report_hash_matches(self):
         self.png.write_bytes(OTHER_PNG)
         report = deepcopy(self.report)
-        report['posts'][0]['image'] = image(OTHER_PNG, path='images-images/example-01.png', bytes=len(OTHER_PNG),
-                                            etag='"' + hashlib.sha256(OTHER_PNG).hexdigest() + '"')
+        report['posts'][0]['image'] = image(
+            OTHER_PNG,
+            path='images-images/example-01.png',
+            bytes=len(OTHER_PNG),
+            etag='"' + hashlib.sha256(OTHER_PNG).hexdigest() + '"',
+        )
         self.save(report=report)
         with self.assertRaisesRegex(ValueError, 'approved post preview'):
             self.run_check()
@@ -190,9 +245,12 @@ class ReleasePreviewTests(unittest.TestCase):
             self.save()
 
     def test_added_missing_and_duplicate_posts_cannot_be_reported_as_a_match(self):
-        for rows in ([], self.report['posts'] * 2,
-                     [dict(self.report['posts'][0], case='other')],
-                     [dict(self.report['posts'][0], number=True)]):
+        for rows in (
+            [],
+            self.report['posts'] * 2,
+            [dict(self.report['posts'][0], case='other')],
+            [dict(self.report['posts'][0], number=True)],
+        ):
             report = dict(self.report, posts=rows, post_count=len(rows))
             self.save(report=report)
             with self.subTest(rows=rows), self.assertRaises(ValueError):

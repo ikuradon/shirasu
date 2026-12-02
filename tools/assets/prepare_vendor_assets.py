@@ -26,9 +26,11 @@ MANIFEST = 'vendor/manifest.json'
 MAX_MANIFEST_BYTES = 128 * 1024
 MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
-DESTINATIONS = frozenset(name for name in (*FILES, *PREVIEW_FILES)
-                         if name.startswith('image_service/assets/')
-                         and name != 'image_service/assets/v1/manifest.json')
+DESTINATIONS = frozenset(
+    name
+    for name in (*FILES, *PREVIEW_FILES)
+    if name.startswith('image_service/assets/') and name != 'image_service/assets/v1/manifest.json'
+)
 
 
 def require(condition, message):
@@ -37,14 +39,16 @@ def require(condition, message):
 
 
 def path_at(root, name):
-    require(isinstance(name, str) and len(name) <= 512
-            and re.fullmatch(r'[A-Za-z0-9_./-]+', name)
-            and not PurePosixPath(name).is_absolute()
-            and all(part not in ('', '.', '..') for part in name.split('/')),
-            'invalid asset path')
+    require(
+        isinstance(name, str)
+        and len(name) <= 512
+        and re.fullmatch(r'[A-Za-z0-9_./-]+', name)
+        and not PurePosixPath(name).is_absolute()
+        and all(part not in ('', '.', '..') for part in name.split('/')),
+        'invalid asset path',
+    )
     path = root / name
-    require(not any(part.is_symlink() for part in (path, *path.parents)),
-            'linked asset paths are not allowed: ' + name)
+    require(not any(part.is_symlink() for part in (path, *path.parents)), 'linked asset paths are not allowed: ' + name)
     return path
 
 
@@ -80,34 +84,41 @@ def load_lock(root):
         data = json.loads(raw, object_pairs_hook=unique, parse_constant=constant)
     except (UnicodeError, json.JSONDecodeError, RecursionError):
         raise ValueError('Vendor assets: invalid manifest JSON') from None
-    require(isinstance(data, dict) and set(data) == {'schema_version', 'files'}
-            and type(data['schema_version']) is int and data['schema_version'] == 1,
-            'unsupported manifest schema')
+    require(
+        isinstance(data, dict)
+        and set(data) == {'schema_version', 'files'}
+        and type(data['schema_version']) is int
+        and data['schema_version'] == 1,
+        'unsupported manifest schema',
+    )
     rows = data['files']
-    require(isinstance(rows, list) and len(rows) == len(DESTINATIONS),
-            'manifest must cover every vendored runtime asset')
+    require(
+        isinstance(rows, list) and len(rows) == len(DESTINATIONS), 'manifest must cover every vendored runtime asset'
+    )
     sources, destinations, total = set(), set(), 0
     for row in rows:
-        require(isinstance(row, dict)
-                and set(row) == {'source', 'destination', 'sha256', 'size_bytes'},
-                'invalid manifest entry')
+        require(
+            isinstance(row, dict) and set(row) == {'source', 'destination', 'sha256', 'size_bytes'},
+            'invalid manifest entry',
+        )
         source, destination = row['source'], row['destination']
         path_at(root, source)
         path_at(root, destination)
-        require(source.startswith(('vendor/jma/', 'vendor/natural-earth/', 'vendor/noto-cjk/')),
-                'asset source must belong to a known provider')
+        require(
+            source.startswith(('vendor/jma/', 'vendor/natural-earth/', 'vendor/noto-cjk/')),
+            'asset source must belong to a known provider',
+        )
         require(destination in DESTINATIONS, 'unexpected runtime destination')
-        require(source not in sources and destination not in destinations,
-                'duplicate asset source or destination')
+        require(source not in sources and destination not in destinations, 'duplicate asset source or destination')
         sources.add(source)
         destinations.add(destination)
-        require(isinstance(row['sha256'], str) and re.fullmatch('[0-9a-f]{64}', row['sha256']),
-                'invalid asset checksum')
+        require(
+            isinstance(row['sha256'], str) and re.fullmatch('[0-9a-f]{64}', row['sha256']), 'invalid asset checksum'
+        )
         size = row['size_bytes']
         require(type(size) is int and 0 <= size <= MAX_FILE_BYTES, 'invalid asset size')
         total += size
-    require(destinations == DESTINATIONS and total <= MAX_TOTAL_BYTES,
-            'incomplete or oversized vendor snapshot')
+    require(destinations == DESTINATIONS and total <= MAX_TOTAL_BYTES, 'incomplete or oversized vendor snapshot')
     return rows, hashlib.sha256(raw).hexdigest()
 
 
@@ -130,8 +141,7 @@ def install(root, row):
                 require(size <= row['size_bytes'], 'vendor source changed while copying')
                 writer.write(chunk)
                 digest.update(chunk)
-        require((digest.hexdigest(), size) == (row['sha256'], row['size_bytes']),
-                'vendor source changed while copying')
+        require((digest.hexdigest(), size) == (row['sha256'], row['size_bytes']), 'vendor source changed while copying')
         os.chmod(temporary, 0o644)
         path_at(root, row['destination'])
         try:
@@ -149,8 +159,10 @@ def install(root, row):
 
 def prepare(root=ROOT, *, check=False):
     root = Path(root).absolute()
-    require(root.is_dir() and not any(path.is_symlink() for path in (root, *root.parents)),
-            'expected an unlinked checkout directory')
+    require(
+        root.is_dir() and not any(path.is_symlink() for path in (root, *root.parents)),
+        'expected an unlinked checkout directory',
+    )
     rows, manifest_hash = load_lock(root)
     missing = []
     # Check all sources and all present destinations before writing any asset.
@@ -165,8 +177,7 @@ def prepare(root=ROOT, *, check=False):
     require(not check or not missing, 'runtime assets are missing; run materialization first')
     created = sum(install(root, row) for row in missing) if not check else 0
     require(load_lock(root)[1] == manifest_hash, 'vendor manifest changed during materialization')
-    return {'files': len(rows), 'created': created, 'unchanged': len(rows) - created,
-            'manifest_sha256': manifest_hash}
+    return {'files': len(rows), 'created': created, 'unchanged': len(rows) - created, 'manifest_sha256': manifest_hash}
 
 
 def main(argv=None):

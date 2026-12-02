@@ -68,12 +68,62 @@ WEATHER_GROUPS = {
 # Explicit GIS code -> DCR code conversion. Both tables' names must also match;
 # no fuzzy name search, geographic proximity or administrative-prefix inference.
 EEW_SOURCE_CODES = (
-    9011, 9012, 9013, 9014, 9020, 9030, 9040, 9050, 9060, 9070,
-    9080, 9090, 9100, 9110, 9120, 9131, 9132, 9133, 9140, 9150,
-    9160, 9170, 9180, 9190, 9200, 9210, 9220, 9230, 9240, 9250,
-    9260, 9270, 9280, 9290, 9300, 9310, 9320, 9330, 9340, 9350,
-    9360, 9370, 9380, 9390, 9400, 9410, 9420, 9430, 9440, 9450,
-    9461, 9462, 9471, 9472, 9473, 9474,
+    9011,
+    9012,
+    9013,
+    9014,
+    9020,
+    9030,
+    9040,
+    9050,
+    9060,
+    9070,
+    9080,
+    9090,
+    9100,
+    9110,
+    9120,
+    9131,
+    9132,
+    9133,
+    9140,
+    9150,
+    9160,
+    9170,
+    9180,
+    9190,
+    9200,
+    9210,
+    9220,
+    9230,
+    9240,
+    9250,
+    9260,
+    9270,
+    9280,
+    9290,
+    9300,
+    9310,
+    9320,
+    9330,
+    9340,
+    9350,
+    9360,
+    9370,
+    9380,
+    9390,
+    9400,
+    9410,
+    9420,
+    9430,
+    9440,
+    9450,
+    9461,
+    9462,
+    9471,
+    9472,
+    9473,
+    9474,
 )
 EEW_CODES = {source: target for target, source in enumerate(EEW_SOURCE_CODES, 1)}
 
@@ -84,7 +134,8 @@ EEW_GROUPS = {
     '57': [1, 2, 3, 4],
     '58': [5, 6, 7, 8, 9, 10],
     '59': [11, 12, 13, 14, 15, 16, 19],
-    '60': [17], '61': [18],
+    '60': [17],
+    '61': [18],
     '62': [20, 21, 22, 23],
     '63': [24, 25],
     '64': [26, 27, 28, 29],
@@ -92,7 +143,8 @@ EEW_GROUPS = {
     '66': [36, 37, 38, 39, 40],
     '67': [41, 42, 43, 44],
     '68': [45, 46, 47, 48, 49, 50, 51],
-    '69': [52], '70': [53, 54, 55, 56],
+    '69': [52],
+    '70': [53, 54, 55, 56],
 }
 
 NOTICE = """JMA v3 regional assets / 気象庁の区域データを加工して作成
@@ -145,9 +197,10 @@ def fetch(cache, name):
 
 def rows(path, selected=None):
     with zipfile.ZipFile(path) as archive:
-        data = {ext: io.BytesIO(archive.read(next(n for n in archive.namelist()
-                                                  if n.endswith('.' + ext))))
-                for ext in ('shp', 'shx', 'dbf')}
+        data = {
+            ext: io.BytesIO(archive.read(next(n for n in archive.namelist() if n.endswith('.' + ext))))
+            for ext in ('shp', 'shx', 'dbf')
+        }
         reader = shapefile.Reader(**data, encoding='utf-8')
         for index, record in enumerate(reader.iterRecords()):
             if not record.code and selected is not None:
@@ -183,29 +236,37 @@ def convert(code, name, original, *, source_code):
     simplified = MultiPolygon(parts(simplified))
     before_repair = simplified
     before_holes = sum(len(part.interiors) for part in simplified.geoms)
-    if (len(before_parts) != len(simplified.geoms) or source_holes != before_holes
-            or simplified.is_empty):
+    if len(before_parts) != len(simplified.geoms) or source_holes != before_holes or simplified.is_empty:
         raise ValueError(f'Simplification lost a component or hole: {code}')
     if not simplified.is_valid:
         simplified = make_valid(simplified, method='structure')
         simplified = MultiPolygon(parts(simplified))
     repair_delta = abs(simplified.area - before_repair.area)
-    if (not simplified.is_valid or simplified.is_empty
-            or repair_delta / before_repair.area >= 1e-6):
+    if not simplified.is_valid or simplified.is_empty or repair_delta / before_repair.area >= 1e-6:
         raise ValueError(f'Unexpected geometry repair: {code}')
     anchor = max(simplified.geoms, key=lambda part: part.area).representative_point()
-    feature = {'type': 'Feature', 'properties': {
-        'code': str(code), 'name': name, 'anchor': [anchor.x, anchor.y],
-    }, 'geometry': mapping(simplified)}
+    feature = {
+        'type': 'Feature',
+        'properties': {
+            'code': str(code),
+            'name': name,
+            'anchor': [anchor.x, anchor.y],
+        },
+        'geometry': mapping(simplified),
+    }
     stats = {
-        'code': code, 'source_code': source_code, 'source_valid': original.is_valid,
-        'source_components': len(before_parts), 'source_holes': source_holes,
+        'code': code,
+        'source_code': source_code,
+        'source_valid': original.is_valid,
+        'source_components': len(before_parts),
+        'source_holes': source_holes,
         'components': len(simplified.geoms),
         'holes': sum(len(part.interiors) for part in simplified.geoms),
         'relative_area_change': abs(simplified.area - original.area) / original.area,
         'simplification_tolerance_degrees': tolerance,
         'repair_area_change_square_degrees': repair_delta,
-        'pre_repair_components': len(before_repair.geoms), 'pre_repair_holes': before_holes,
+        'pre_repair_components': len(before_repair.geoms),
+        'pre_repair_holes': before_holes,
     }
     print(f'Converted {code}: {name}', flush=True)
     return feature, stats
@@ -215,13 +276,15 @@ def save_json(path, value, *, compressed=False):
     raw = (json.dumps(value, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
     data = zlib.compress(raw, 9) if compressed else raw
     path.write_bytes(data)
-    return {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data),
-            **({'uncompressed_bytes': len(raw), 'compression': 'zlib; level=9'} if compressed else {})}
+    return {
+        'sha256': hashlib.sha256(data).hexdigest(),
+        'bytes': len(data),
+        **({'uncompressed_bytes': len(raw), 'compression': 'zlib; level=9'} if compressed else {}),
+    }
 
 
 def source_metadata(*names):
-    return [{'url': SOURCES[name][0], 'sha256': SOURCES[name][1], 'retrieved': DATE}
-            for name in names]
+    return [{'url': SOURCES[name][0], 'sha256': SOURCES[name][1], 'retrieved': DATE} for name in names]
 
 
 def check_codes(features, groups, expected, *, internal=()):
@@ -271,9 +334,12 @@ def build(cache, output):
     check_codes(features, WEATHER_GROUPS, set(weather_forecast_region) - {500000}, internal={130040})
     features.sort(key=lambda feature: int(feature['properties']['code']))
     manifest['weather.geojson.zlib'] = {
-        **save_json(output / 'weather.geojson.zlib', {'type': 'FeatureCollection', 'features': features}, compressed=True),
+        **save_json(
+            output / 'weather.geojson.zlib', {'type': 'FeatureCollection', 'features': features}, compressed=True
+        ),
         'source': source_metadata('weather.zip', 'weather-class10.zip', 'dcr-017.pdf'),
-        'feature_count': len(features), 'internal_geometry_codes': [130040],
+        'feature_count': len(features),
+        'internal_geometry_codes': [130040],
         'tokyo_union_difference_square_degrees': tokyo_difference,
         'validation': statistics,
     }
@@ -298,29 +364,46 @@ def build(cache, output):
     manifest['eew.geojson.zlib'] = {
         **save_json(output / 'eew.geojson.zlib', {'type': 'FeatureCollection', 'features': features}, compressed=True),
         'source': source_metadata('eew.zip', 'dcr-017.pdf'),
-        'feature_count': len(features), 'validation': statistics,
+        'feature_count': len(features),
+        'validation': statistics,
     }
     for name, groups, provenance, description in (
-        ('weather_groups.json', WEATHER_GROUPS, ('dcr-017.pdf', 'weather.zip', 'weather-class10.zip'),
-         'DCR-017 table 4.1.2-41 named aggregates; Tokyo source union verified before simplification.'),
-        ('eew_groups.json', EEW_GROUPS, ('eew-groups.pdf', 'dcr-017.pdf'),
-         'JMA EEW format appendix 4 (printed 地震-54..58), explicit DCR parent/member correspondence.'),
+        (
+            'weather_groups.json',
+            WEATHER_GROUPS,
+            ('dcr-017.pdf', 'weather.zip', 'weather-class10.zip'),
+            'DCR-017 table 4.1.2-41 named aggregates; Tokyo source union verified before simplification.',
+        ),
+        (
+            'eew_groups.json',
+            EEW_GROUPS,
+            ('eew-groups.pdf', 'dcr-017.pdf'),
+            'JMA EEW format appendix 4 (printed 地震-54..58), explicit DCR parent/member correspondence.',
+        ),
     ):
-        manifest[name] = {**save_json(output / name, groups),
-                          'source': source_metadata(*provenance), 'processing': description}
+        manifest[name] = {
+            **save_json(output / name, groups),
+            'source': source_metadata(*provenance),
+            'processing': description,
+        }
     notice = NOTICE.encode()
     (output / 'REGIONAL_NOTICE.txt').write_bytes(notice)
-    manifest['REGIONAL_NOTICE.txt'] = {'sha256': hashlib.sha256(notice).hexdigest(), 'bytes': len(notice),
-                                      'source': [{'url': TERMS, 'retrieved': DATE}]}
+    manifest['REGIONAL_NOTICE.txt'] = {
+        'sha256': hashlib.sha256(notice).hexdigest(),
+        'bytes': len(notice),
+        'source': [{'url': TERMS, 'retrieved': DATE}],
+    }
     for name, metadata in manifest.items():
         metadata['terms'] = TERMS
         if name.endswith('.geojson.zlib'):
-            metadata.update({
-                'coordinate_reference': 'Source JGD2011 longitude/latitude retained.',
-                'processing': 'Shapely 2.1.2 simplify(tolerance, preserve_topology=True); tolerance starts at 0.002 degrees and is halved until relative area change <=1%, with actual tolerance recorded per feature. All source polygon components and holes retained before any residual repair. If needed make_valid(method="structure"); non-polygon result or repair relative area change >=1e-6 rejected. No rounding or removed islands; shared boundaries may differ within simplification tolerance.',
-                'anchor': 'Interior representative point of largest polygon; not an observation/disaster location.',
-                'simplification_tolerance_degrees': 0.002,
-            })
+            metadata.update(
+                {
+                    'coordinate_reference': 'Source JGD2011 longitude/latitude retained.',
+                    'processing': 'Shapely 2.1.2 simplify(tolerance, preserve_topology=True); tolerance starts at 0.002 degrees and is halved until relative area change <=1%, with actual tolerance recorded per feature. All source polygon components and holes retained before any residual repair. If needed make_valid(method="structure"); non-polygon result or repair relative area change >=1e-6 rejected. No rounding or removed islands; shared boundaries may differ within simplification tolerance.',
+                    'anchor': 'Interior representative point of largest polygon; not an observation/disaster location.',
+                    'simplification_tolerance_degrees': 0.002,
+                }
+            )
     (output / 'regional_manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
 
 

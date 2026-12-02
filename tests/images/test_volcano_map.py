@@ -43,9 +43,17 @@ class VolcanoMapTests(unittest.TestCase):
         self.assertEqual(received.report_classification_no, 7)
         self.assertEqual(plan.title, '火山情報')
         self.assertEqual(plan.notices[0].title, '阿蘇山')
-        self.assertEqual(plan.notices[0].lines, (
-            'レベル3(入山規制)', '活動時刻：2026年11月9日23時45分 JST',
-            '対象市町村（受信分）', '熊本県阿蘇市', '熊本県高森町', '熊本県南阿蘇村'))
+        self.assertEqual(
+            plan.notices[0].lines,
+            (
+                'レベル3(入山規制)',
+                '活動時刻：2026年11月9日23時45分 JST',
+                '対象市町村（受信分）',
+                '熊本県阿蘇市',
+                '熊本県高森町',
+                '熊本県南阿蘇村',
+            ),
+        )
         self.assertIn('代表位置', plan.note)
         self.assertIn('避難対象区域を示すものではありません', plan.note)
         self.assertEqual(vars(received), before)
@@ -99,8 +107,7 @@ class VolcanoMapTests(unittest.TestCase):
                 volcano.volcano_plan([self.fixture(*changes)])
 
     def test_mixed_activity_or_cancelled_messages_do_not_become_one_active_map(self):
-        for changes in ([(76, 12, 506)], [(69, 7, 15)], [(63, 6, 44)],
-                        [(50, 3, 4)], [(14, 3, 1)], [(41, 2, 1)]):
+        for changes in ([(76, 12, 506)], [(69, 7, 15)], [(63, 6, 44)], [(50, 3, 4)], [(14, 3, 1)], [(41, 2, 1)]):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 volcano.volcano_plan([self.fixture(), self.fixture(*changes)])
         with self.assertRaises(ValueError):

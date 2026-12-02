@@ -10,8 +10,13 @@ from image_service import preload
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ALL = ('image_service.render', 'image_service.render_v2', 'image_service.render_v3',
-       'image_service.render_v4', 'image_service.render_preview')
+ALL = (
+    'image_service.render',
+    'image_service.render_v2',
+    'image_service.render_v3',
+    'image_service.render_v4',
+    'image_service.render_preview',
+)
 # Cached functions that are not whole-asset loaders: checksum checks (cheap,
 # and /healthz calls them) and per-region polygons derived from a catalogue.
 NOT_LOADERS = {('image_service.preview_scale', '_polygon')}
@@ -20,8 +25,11 @@ NOT_LOADERS = {('image_service.preview_scale', '_polygon')}
 def cached_functions():
     for path in sorted((ROOT / 'image_service').glob('*.py')):
         for node in ast.parse(path.read_text()).body:
-            if isinstance(node, ast.FunctionDef) and node.name != 'verify_assets' and any(
-                    'lru_cache' in ast.unparse(decorator) for decorator in node.decorator_list):
+            if (
+                isinstance(node, ast.FunctionDef)
+                and node.name != 'verify_assets'
+                and any('lru_cache' in ast.unparse(decorator) for decorator in node.decorator_list)
+            ):
                 yield 'image_service.' + path.stem, node.name
 
 
@@ -83,24 +91,44 @@ class PreloadTests(unittest.TestCase):
                 return lock.__exit__(*exc)
 
         fake = type('Module', (), {'_LOCK': Lock(), 'load': staticmethod(lambda *a: calls.append(('load', a)))})
-        with (patch.object(preload, 'import_module', return_value=fake),
-              patch.object(preload, 'loaders', return_value=(('m', 'load', ()), ('m', 'load', ('x',)))),
-              patch.object(preload.gc, 'collect', side_effect=lambda: calls.append('collect')),
-              patch.object(preload.gc, 'freeze', side_effect=lambda: calls.append('freeze')),
-              patch.object(preload, '_malloc_trim', side_effect=lambda pad: calls.append(('trim', pad)))):
+        with (
+            patch.object(preload, 'import_module', return_value=fake),
+            patch.object(preload, 'loaders', return_value=(('m', 'load', ()), ('m', 'load', ('x',)))),
+            patch.object(preload.gc, 'collect', side_effect=lambda: calls.append('collect')),
+            patch.object(preload.gc, 'freeze', side_effect=lambda: calls.append('freeze')),
+            patch.object(preload, '_malloc_trim', side_effect=lambda pad: calls.append(('trim', pad))),
+        ):
             preload.preload(['m'])
-        self.assertEqual(calls, ['acquire', ('load', ()), 'release', 'acquire', ('load', ('x',)), 'release',
-                                 # The loaded data leaves the collector's work between renders.
-                                 'acquire', 'collect', 'freeze', 'release', ('trim', 0)])
+        self.assertEqual(
+            calls,
+            [
+                'acquire',
+                ('load', ()),
+                'release',
+                'acquire',
+                ('load', ('x',)),
+                'release',
+                # The loaded data leaves the collector's work between renders.
+                'acquire',
+                'collect',
+                'freeze',
+                'release',
+                ('trim', 0),
+            ],
+        )
 
     def test_release_memory_collects_cycles_and_trims_the_heap(self):
         calls = []
-        with (patch.object(preload.gc, 'collect', side_effect=lambda: calls.append('collect')),
-              patch.object(preload, '_malloc_trim', side_effect=lambda pad: calls.append(('trim', pad)))):
+        with (
+            patch.object(preload.gc, 'collect', side_effect=lambda: calls.append('collect')),
+            patch.object(preload, '_malloc_trim', side_effect=lambda pad: calls.append(('trim', pad))),
+        ):
             preload.release_memory()
         self.assertEqual(calls, ['collect', ('trim', 0)])
-        with (patch.object(preload.gc, 'collect', side_effect=lambda: calls.append('collect')),
-              patch.object(preload, '_malloc_trim', None)):
+        with (
+            patch.object(preload.gc, 'collect', side_effect=lambda: calls.append('collect')),
+            patch.object(preload, '_malloc_trim', None),
+        ):
             preload.release_memory()
         self.assertEqual(calls, ['collect', ('trim', 0), 'collect'])
         # While the server preloads, a collection would walk all loaded data.
@@ -140,11 +168,17 @@ class PreloadTests(unittest.TestCase):
             release_first.wait(10)
             order.append('loader 1')
 
-        fake = type('Module', (), {'_LOCK': lock, 'first': staticmethod(first),
-                                   'second': staticmethod(lambda: order.append('loader 2'))})
-        with (patch.object(preload, 'import_module', return_value=fake),
-              patch.object(preload, 'loaders', return_value=(('m', 'first', ()), ('m', 'second', ()))),
-              patch.object(preload.gc, 'freeze'), patch.object(preload, '_malloc_trim', None)):
+        fake = type(
+            'Module',
+            (),
+            {'_LOCK': lock, 'first': staticmethod(first), 'second': staticmethod(lambda: order.append('loader 2'))},
+        )
+        with (
+            patch.object(preload, 'import_module', return_value=fake),
+            patch.object(preload, 'loaders', return_value=(('m', 'first', ()), ('m', 'second', ()))),
+            patch.object(preload.gc, 'freeze'),
+            patch.object(preload, '_malloc_trim', None),
+        ):
             loading = threading.Thread(target=preload.preload, args=(['m'],))
             loading.start()
             self.assertTrue(entered.wait(10))
@@ -165,20 +199,26 @@ class PreloadTests(unittest.TestCase):
     def test_server_memory_settings(self):
         calls, cache = [], type('Cache', (), {'max_bytes': 32 * 1024 * 1024})()
         module = type('Module', (), {'_CACHE': cache})
-        with (patch.object(preload, '_mallopt', side_effect=lambda *args: calls.append(args)),
-              patch.object(preload, 'import_module', return_value=module) as imported):
+        with (
+            patch.object(preload, '_mallopt', side_effect=lambda *args: calls.append(args)),
+            patch.object(preload, 'import_module', return_value=module) as imported,
+        ):
             preload.limit_memory()
         self.assertEqual(calls, [(-8, 1)])  # M_ARENA_MAX: one arena
         imported.assert_called_once_with('image_service.preview_geometry_cache')
         self.assertEqual(cache.max_bytes, 8 * 1024 * 1024)
         # Not glibc, or a package without v5: nothing else to set.
-        with (patch.object(preload, '_mallopt', None),
-              patch.object(preload, 'import_module', side_effect=ModuleNotFoundError('v5'))):
+        with (
+            patch.object(preload, '_mallopt', None),
+            patch.object(preload, 'import_module', side_effect=ModuleNotFoundError('v5')),
+        ):
             preload.limit_memory()
 
     def test_a_failed_preload_is_reported_without_request_data(self):
-        with (patch.object(preload, 'preload', side_effect=RuntimeError('Renderer assets do not match')),
-              patch('sys.stderr') as stderr):
+        with (
+            patch.object(preload, 'preload', side_effect=RuntimeError('Renderer assets do not match')),
+            patch('sys.stderr') as stderr,
+        ):
             preload.start(['image_service.render']).join(10)
         written = ''.join(call.args[0] for call in stderr.write.call_args_list)
         self.assertIn('Image map data failed to load: RuntimeError: Renderer assets do not match', written)

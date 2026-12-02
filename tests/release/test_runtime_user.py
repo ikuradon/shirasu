@@ -32,8 +32,7 @@ class RuntimeUserTests(unittest.TestCase):
         self.assertEqual([line for line in runtime if line.startswith('USER')][-1], 'USER ' + RUNTIME_USER)
         self.assertEqual(runtime[-1], 'CMD ["python", "-m", "shirasu"]')
         self.assertFalse(any('test' in line for line in runtime if line.startswith('COPY')))
-        self.assertEqual([line for line in dockerfile['test'] if line.startswith('USER')][-1],
-                         'USER ' + RUNTIME_USER)
+        self.assertEqual([line for line in dockerfile['test'] if line.startswith('USER')][-1], 'USER ' + RUNTIME_USER)
         # The production stage adds nothing to the runtime stage.
         self.assertEqual(dockerfile['production'], [])
         self.assertNotIn('requirements/test.txt', RECEIVER_FILES)
@@ -44,18 +43,23 @@ class RuntimeUserTests(unittest.TestCase):
         self.assertEqual([line for line in lines if line.startswith('USER')], ['USER ' + RUNTIME_USER])
         self.assertIn('MPLCONFIGDIR=/tmp/shirasu-matplotlib-v1', ' '.join(lines))
         self.assertIn('XDG_CACHE_HOME=/tmp/', ' '.join(lines))
-        self.assertIn("os.environ.setdefault('MPLCONFIGDIR', '/tmp/shirasu-matplotlib-v1')",
-                      (ROOT / 'image_service/render.py').read_text())
+        self.assertIn(
+            "os.environ.setdefault('MPLCONFIGDIR', '/tmp/shirasu-matplotlib-v1')",
+            (ROOT / 'image_service/render.py').read_text(),
+        )
 
     def test_every_receiver_service_is_hardened(self):
         compose = (ROOT / 'compose.yaml').read_text()
-        self.assertIn(f'''x-hardening: &hardening
+        self.assertIn(
+            f'''x-hardening: &hardening
   user: "{RUNTIME_USER}"
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   tmpfs: [/tmp]
-''', compose)
+''',
+            compose,
+        )
         for service in migration.SERVICES:
             self.assertIn(f'  {service}:\n    <<: *hardening\n', compose)
 

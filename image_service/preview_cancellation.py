@@ -22,13 +22,13 @@ from image_service.regional_reports import RegionMap, RegionNotice
 def _scope_sequences(scope):
     """Resolve every received code; do not salvage a partial geographic scope."""
     if scope.layer in ('weather', 'eew', 'prefectures', 'tsunami'):
-        plan = RegionMap(scope.layer, '', '', tuple(
-            RegionNotice(code, '', (), wide.MUTED) for code in scope.codes), '')
+        plan = RegionMap(scope.layer, '', '', tuple(RegionNotice(code, '', (), wide.MUTED) for code in scope.codes), '')
         try:
             _, _, _, full, _ = preview_regions._regions(plan)
         except (KeyError, ValueError) as error:
-            raise PreviewFallback('missing_boundary', stage='area',
-                                  detail='取消報に記載された区域の地図', technical=str(error)) from error
+            raise PreviewFallback(
+                'missing_boundary', stage='area', detail='取消報に記載された区域の地図', technical=str(error)
+            ) from error
         return full
     if scope.layer == 'flood':
         catalogue = flood_map._rivers()
@@ -39,9 +39,12 @@ def _scope_sequences(scope):
         catalogue = ash_map._municipalities()
         if any(code not in catalogue for code in scope.codes):
             raise PreviewFallback('missing_boundary', stage='area', detail='取消報の市町村')
-        return tuple(ring for code in scope.codes
-                     for polygon in cached_geometry.geometry(catalogue[code], 'prefectures', 139.)
-                     for ring in polygon)
+        return tuple(
+            ring
+            for code in scope.codes
+            for polygon in cached_geometry.geometry(catalogue[code], 'prefectures', 139.0)
+            for ring in polygon
+        )
     if scope.layer == 'volcano':
         catalogue = volcano_map._positions()
         points = []
@@ -60,13 +63,16 @@ def _reference_reports(reports, records, drawers):
     first = reports[0]
     original = base._decode(records)
     reference = original[0]
-    if (not isinstance(first, dcr.Base) or first.information_type_no != 2
-            or type(reference) is not type(first)
-            or reference.information_type_no not in (0, 1)
-            or reference.report_classification_no != first.report_classification_no
-            or reference.version != first.version
-            or reference.report_time > first.report_time
-            or drawers.get(type(reference)) is None):
+    if (
+        not isinstance(first, dcr.Base)
+        or first.information_type_no != 2
+        or type(reference) is not type(first)
+        or reference.information_type_no not in (0, 1)
+        or reference.report_classification_no != first.report_classification_no
+        or reference.version != first.version
+        or reference.report_time > first.report_time
+        or drawers.get(type(reference)) is None
+    ):
         raise ValueError('Incompatible confirmed cancellation reference')
     validate_reference(original)
     # Check every member of both bundles, not only the first frame. Separate
@@ -115,6 +121,10 @@ def draw(fig, reports, drawers, *, cancel_reference=None):
         mode = 'none'
         card.draw_card(fig, reports, background=mode)
     if mode != 'none':
-        reasons.append(reason('cancel_reference_map' if mode == 'reference' else 'cancel_area_map',
-                              stage='geometry' if mode == 'reference' else 'area'))
+        reasons.append(
+            reason(
+                'cancel_reference_map' if mode == 'reference' else 'cancel_area_map',
+                stage='geometry' if mode == 'reference' else 'area',
+            )
+        )
     return Decision('map' if mode != 'none' else 'summary', unique_reasons(reasons))

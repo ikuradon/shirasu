@@ -49,17 +49,26 @@ class AshPlan(RegionMap):
 
 def _base_time(report):
     raw, value = report.activity_time_raw, report.activity_time
-    if (not isinstance(raw, dict) or set(raw) != {'day', 'hour', 'minute'}
-            or any(type(number) is not int for number in raw.values())
-            or not 1 <= raw['day'] <= 31 or not 0 <= raw['hour'] <= 23
-            or not 0 <= raw['minute'] <= 59
-            or not isinstance(value, datetime) or value.utcoffset() is None):
+    if (
+        not isinstance(raw, dict)
+        or set(raw) != {'day', 'hour', 'minute'}
+        or any(type(number) is not int for number in raw.values())
+        or not 1 <= raw['day'] <= 31
+        or not 0 <= raw['hour'] <= 23
+        or not 0 <= raw['minute'] <= 59
+        or not isinstance(value, datetime)
+        or value.utcoffset() is None
+    ):
         raise ValueError('Unknown or invalid ash forecast base time')
     if not isinstance(report.report_time, datetime) or report.report_time.utcoffset() is None:
         raise ValueError('Missing ash issue time')
     utc = value.astimezone(UTC)
-    if ((utc.day, utc.hour, utc.minute) != (raw['day'], raw['hour'], raw['minute'])
-            or utc.second or utc.microsecond or value > report.report_time):
+    if (
+        (utc.day, utc.hour, utc.minute) != (raw['day'], raw['hour'], raw['minute'])
+        or utc.second
+        or utc.microsecond
+        or value > report.report_time
+    ):
         raise ValueError('Ash activity time is inconsistent or in the future')
     return value
 
@@ -70,28 +79,41 @@ def ash_plan(reports):
     if first.report_classification_no not in (2, 7):
         raise ValueError('Unsupported ash report classification')
     volcano, kind = first.volcano_name_raw, first.ash_fall_warning_type_raw
-    if (type(volcano) is not int or volcano not in volcano_names
-            or volcano in (900, 901, 902, 4000)
-            or type(kind) is not int or kind not in (1, 2)):
+    if (
+        type(volcano) is not int
+        or volcano not in volcano_names
+        or volcano in (900, 901, 902, 4000)
+        or type(kind) is not int
+        or kind not in (1, 2)
+    ):
         raise ValueError('Unknown ash volcano or forecast type')
     base_time = _base_time(first)
     identity = (volcano, kind, base_time)
     municipalities, amounts = {}, {}
     for report in reports:
-        if (type(report.volcano_name_raw) is not int
-                or type(report.ash_fall_warning_type_raw) is not int
-                or (report.volcano_name_raw, report.ash_fall_warning_type_raw,
-                    _base_time(report)) != identity):
+        if (
+            type(report.volcano_name_raw) is not int
+            or type(report.ash_fall_warning_type_raw) is not int
+            or (report.volcano_name_raw, report.ash_fall_warning_type_raw, _base_time(report)) != identity
+        ):
             raise ValueError('Different volcanoes, forecast types or activity times')
         if not 1 <= len(report.local_governments_raw) <= 4:
             raise ValueError('No ash forecast entries or too many entries')
         for municipality, hours, phenomenon in zip(
-                report.local_governments_raw, report.expected_ash_fall_times_raw,
-                report.ash_fall_warning_codes_raw, strict=True):
-            if (type(municipality) is not int or municipality not in local_government
-                    or municipality % 100000 == 99999
-                    or type(hours) is not int or not 1 <= hours <= 6
-                    or type(phenomenon) is not int or phenomenon not in STYLES):
+            report.local_governments_raw,
+            report.expected_ash_fall_times_raw,
+            report.ash_fall_warning_codes_raw,
+            strict=True,
+        ):
+            if (
+                type(municipality) is not int
+                or municipality not in local_government
+                or municipality % 100000 == 99999
+                or type(hours) is not int
+                or not 1 <= hours <= 6
+                or type(phenomenon) is not int
+                or phenomenon not in STYLES
+            ):
                 raise ValueError('Unknown municipality, ash forecast time or phenomenon')
             key = municipality, hours
             if phenomenon in (1, 2, 3):
@@ -102,13 +124,22 @@ def ash_plan(reports):
     notices = []
     for code, entries in sorted(municipalities.items()):
         entries = sorted(entries)
-        lines = tuple(f'基点＋{hours}時間：{ash_fall_warning_code[phenomenon]}'
-                      for hours, phenomenon in entries)
-        notices.append(AshNotice(code, local_government[code], lines, '#ffffff',
-                                 tuple(STYLES[phenomenon] for _, phenomenon in entries)))
-    return AshPlan('ash_fall', f'降灰予報（{ash_fall_warning_type[kind]}）',
-        '基点時刻からの予想時間 / 市町村別', tuple(notices),
+        lines = tuple(f'基点＋{hours}時間：{ash_fall_warning_code[phenomenon]}' for hours, phenomenon in entries)
+        notices.append(
+            AshNotice(
+                code, local_government[code], lines, '#ffffff', tuple(STYLES[phenomenon] for _, phenomenon in entries)
+            )
+        )
+    return AshPlan(
+        'ash_fall',
+        f'降灰予報（{ash_fall_warning_type[kind]}）',
+        '基点時刻からの予想時間 / 市町村別',
+        tuple(notices),
         '輪郭は受信した市町村。市町村全域の降灰分布や噴石の落下範囲、未掲載地域の安全を示すものではありません。',
-        (), (f'火山：{volcano_names[volcano]} / 基点時刻：{_date(base_time)}',),
-        volcano_code=volcano, volcano_name=volcano_names[volcano], base_time=base_time,
-        warning_type=kind)
+        (),
+        (f'火山：{volcano_names[volcano]} / 基点時刻：{_date(base_time)}',),
+        volcano_code=volcano,
+        volcano_name=volcano_names[volcano],
+        base_time=base_time,
+        warning_type=kind,
+    )

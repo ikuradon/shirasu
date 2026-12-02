@@ -20,49 +20,53 @@ CREDIT = '情報：気象庁 / 受信：みちびき'
 
 def draw_card(fig, header):
     """Use strictly validated header fields; never read pages or bulletin text."""
-    if (not isinstance(header, NankaiHeader)
-            or not isinstance(header.issued_at, datetime) or header.issued_at.utcoffset() is None
-            or header.classification not in (1, 2, 3, 7) or header.information not in (0, 1, 2)
-            or header.serial not in (1, 2, 3, 4, 5, 6, 15)):
+    if (
+        not isinstance(header, NankaiHeader)
+        or not isinstance(header.issued_at, datetime)
+        or header.issued_at.utcoffset() is None
+        or header.classification not in (1, 2, 3, 7)
+        or header.information not in (0, 1, 2)
+        or header.serial not in (1, 2, 3, 4, 5, 6, 15)
+    ):
         raise ValueError('Invalid Nankai headline metadata')
     if fig.axes:
         raise ValueError('Nankai headline cards must not retain a map')
 
     wide.panel(fig)
     if header.classification == 7:
-        badge = wide._rect(fig, .04, .875, .30, .09, wide.ALERT)
+        badge = wide._rect(fig, 0.04, 0.875, 0.30, 0.09, wide.ALERT)
         badge.set_gid('nankai-training-badge')
-        wide.text(fig, .055, .92, '【訓練・試験】', 36, wide.SEA, bold=True,
-                  va='center', gid='nankai-training')
+        wide.text(fig, 0.055, 0.92, '【訓練・試験】', 36, wide.SEA, bold=True, va='center', gid='nankai-training')
 
-    wide.text(fig, .045, .775, header.title, 36, bold=True,
-              va='center', gid='nankai-title')
+    wide.text(fig, 0.045, 0.775, header.title, 36, bold=True, va='center', gid='nankai-title')
     keyword = header.keyword
     for size in (104, 100, 96):
-        if wide._width(fig, keyword, size, True) <= wide.WIDTH * .67:
+        if wide._width(fig, keyword, size, True) <= wide.WIDTH * 0.67:
             break
     else:
         raise ValueError('Nankai headline does not fit')
-    wide.text(fig, .045, .51, keyword, size, STATUS_COLORS[keyword], bold=True,
-              va='center', gid='nankai-topic')
-    wide.text(fig, .045, .13, '詳細は投稿本文を参照', 21, wide.MUTED,
-              va='center', gid='nankai-footer')
-    wide.text(fig, .022, .022, CREDIT, 10, wide.MUTED,
-              va='center', gid='nankai-credit')
+    wide.text(fig, 0.045, 0.51, keyword, size, STATUS_COLORS[keyword], bold=True, va='center', gid='nankai-topic')
+    wide.text(fig, 0.045, 0.13, '詳細は投稿本文を参照', 21, wide.MUTED, va='center', gid='nankai-footer')
+    wide.text(fig, 0.022, 0.022, CREDIT, 10, wide.MUTED, va='center', gid='nankai-credit')
 
     at = header.issued_at.astimezone(base.JST)
-    wide.text(fig, wide.PANEL_LEFT, .875, '発表日時', 19, wide.MUTED,
-              va='center', gid='nankai-sidebar-time-label')
-    wide.text(fig, wide.PANEL_LEFT, .805, at.strftime('%Y/%m/%d'), 26, bold=True,
-              va='center', gid='nankai-sidebar-date')
-    wide.text(fig, wide.PANEL_LEFT, .735, at.strftime('%H:%M'), 36, bold=True,
-              va='center', gid='nankai-sidebar-time')
-    wide.text(fig, wide.PANEL_RIGHT, .735, 'JST', 18, wide.MUTED,
-              ha='right', va='center', gid='nankai-sidebar-zone')
-    wide.text(fig, wide.PANEL_LEFT, .56, '情報区分', 19, wide.MUTED,
-              va='center', gid='nankai-sidebar-type-label')
-    wide.text(fig, wide.PANEL_LEFT, .49, {0: '発表', 1: '訂正', 2: '取消'}[header.information],
-              32, bold=True, va='center', gid='nankai-sidebar-type')
+    wide.text(fig, wide.PANEL_LEFT, 0.875, '発表日時', 19, wide.MUTED, va='center', gid='nankai-sidebar-time-label')
+    wide.text(
+        fig, wide.PANEL_LEFT, 0.805, at.strftime('%Y/%m/%d'), 26, bold=True, va='center', gid='nankai-sidebar-date'
+    )
+    wide.text(fig, wide.PANEL_LEFT, 0.735, at.strftime('%H:%M'), 36, bold=True, va='center', gid='nankai-sidebar-time')
+    wide.text(fig, wide.PANEL_RIGHT, 0.735, 'JST', 18, wide.MUTED, ha='right', va='center', gid='nankai-sidebar-zone')
+    wide.text(fig, wide.PANEL_LEFT, 0.56, '情報区分', 19, wide.MUTED, va='center', gid='nankai-sidebar-type-label')
+    wide.text(
+        fig,
+        wide.PANEL_LEFT,
+        0.49,
+        {0: '発表', 1: '訂正', 2: '取消'}[header.information],
+        32,
+        bold=True,
+        va='center',
+        gid='nankai-sidebar-type',
+    )
 
 
 def validate(fig):
@@ -80,5 +84,5 @@ def validate(fig):
                     raise ValueError('Nankai sidebar text leaves the panel')
             elif box.x1 >= wide.PANEL_X * wide.WIDTH:
                 raise ValueError('Nankai headline text enters the panel')
-        if any(box.overlaps(other.get_window_extent(renderer)) for other in labels[index + 1:]):
+        if any(box.overlaps(other.get_window_extent(renderer)) for other in labels[index + 1 :]):
             raise ValueError('Nankai headline text overlaps')

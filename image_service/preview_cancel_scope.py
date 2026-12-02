@@ -30,10 +30,18 @@ class Scope:
 
 
 _CATEGORIES = {
-    dcr.EarthquakeEarlyWarning: 1, dcr.Hypocenter: 2, dcr.SeismicIntensity: 3,
-    dcr.NankaiTroughEarthquake: 4, dcr.Tsunami: 5, dcr.NorthwestPacificTsunami: 6,
-    dcr.Volcano: 8, dcr.AshFall: 9, dcr.Weather: 10, dcr.Flood: 11,
-    dcr.Typhoon: 12, dcr.Marine: 14,
+    dcr.EarthquakeEarlyWarning: 1,
+    dcr.Hypocenter: 2,
+    dcr.SeismicIntensity: 3,
+    dcr.NankaiTroughEarthquake: 4,
+    dcr.Tsunami: 5,
+    dcr.NorthwestPacificTsunami: 6,
+    dcr.Volcano: 8,
+    dcr.AshFall: 9,
+    dcr.Weather: 10,
+    dcr.Flood: 11,
+    dcr.Typhoon: 12,
+    dcr.Marine: 14,
 }
 
 
@@ -44,8 +52,12 @@ def _fail(code, field):
 def _equal(report, name, expected):
     actual = getattr(report, name, None)
     if isinstance(expected, tuple):
-        valid = (isinstance(actual, (tuple, list)) and len(actual) == len(expected)
-                 and all(type(v) is int for v in actual) and tuple(actual) == expected)
+        valid = (
+            isinstance(actual, (tuple, list))
+            and len(actual) == len(expected)
+            and all(type(v) is int for v in actual)
+            and tuple(actual) == expected
+        )
     else:
         valid = type(actual) is int and actual == expected
     if not valid:
@@ -66,8 +78,11 @@ def _wire(report, *, information=(2,)):
     _equal(report, 'disaster_category_no', bits(17, 4))
     if bits(17, 4) != _CATEGORIES[type(report)]:
         _fail('invalid_fields', 'Dc / report class')
-    for name, start, width in (('version', 214, 6), ('report_classification_no', 14, 3),
-                              ('information_type_no', 41, 2)):
+    for name, start, width in (
+        ('version', 214, 6),
+        ('report_classification_no', 14, 3),
+        ('information_type_no', 41, 2),
+    ):
         _equal(report, name, bits(start, width))
     if bits(214, 6) != 1:
         _fail('unsupported_report', 'DCR Vn')
@@ -77,8 +92,11 @@ def _wire(report, *, information=(2,)):
     if not isinstance(at, datetime) or at.utcoffset() is None:
         _fail('invalid_fields', 'At')
     at = at.astimezone(UTC)
-    if ((at.month, at.day, at.hour, at.minute) !=
-            (bits(21, 4), bits(25, 5), bits(30, 5), bits(35, 6)) or at.second or at.microsecond):
+    if (
+        (at.month, at.day, at.hour, at.minute) != (bits(21, 4), bits(25, 5), bits(30, 5), bits(35, 6))
+        or at.second
+        or at.microsecond
+    ):
         _fail('invalid_fields', 'At')
     return bits
 
@@ -204,9 +222,11 @@ def validate_cancellation(reports):
     first = reports[0]
     if any(type(report) is not type(first) for report in reports):
         _fail('invalid_fields', '取消通報の種別が混在')
-    key = lambda report: (getattr(report, 'report_time', None),
-                           getattr(report, 'report_classification_no', None),
-                           getattr(report, 'information_type_no', None))
+    key = lambda report: (
+        getattr(report, 'report_time', None),
+        getattr(report, 'report_classification_no', None),
+        getattr(report, 'information_type_no', None),
+    )
     if any(key(report) != key(first) for report in reports):
         _fail('invalid_fields', '取消通報の発表時刻・区分が混在')
     for report in reports:
@@ -251,9 +271,12 @@ def validate_reference(reports):
     if not 1 <= len(reports) <= 32 or type(reports[0]) not in _CATEGORIES:
         _fail('unsupported_report', '参照元DCR通報が必要')
     first = reports[0]
-    key = lambda report: (type(report), getattr(report, 'report_time', None),
-                           getattr(report, 'report_classification_no', None),
-                           getattr(report, 'information_type_no', None))
+    key = lambda report: (
+        type(report),
+        getattr(report, 'report_time', None),
+        getattr(report, 'report_classification_no', None),
+        getattr(report, 'information_type_no', None),
+    )
     if any(key(report) != key(first) for report in reports):
         _fail('invalid_fields', '参照元の発表時刻・種別・区分が混在')
     for report in reports:

@@ -18,7 +18,7 @@ from shirasu.outbox import Outbox, read_history
 
 ROOT = Path(__file__).resolve().parents[2]
 
-GUARDED_WORKER = '''
+GUARDED_WORKER = """
 from unittest.mock import patch
 import nostr_sdk
 from shirasu import outbox
@@ -34,7 +34,7 @@ with patch.object(nostr_sdk.Keys, 'parse', side_effect=forbidden), \\
      patch('socket.create_connection', side_effect=forbidden), \\
      patch('socket.socket.connect', side_effect=forbidden):
     raise SystemExit(backup_worker.main())
-'''
+"""
 
 
 class BackupWorkerCliTests(unittest.TestCase):
@@ -42,10 +42,10 @@ class BackupWorkerCliTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix='shirasu-backup-worker-cli-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        shutil.copytree(ROOT / 'shirasu', self.root / 'shirasu',
-                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        shutil.copytree(ROOT / 'shirasu', self.root / 'shirasu', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         (self.root / 'config.py').write_text(
-            "raise AssertionError('AUTO_BACKUP_SIDE_EFFECT: config was imported')\n", encoding='utf-8',
+            "raise AssertionError('AUTO_BACKUP_SIDE_EFFECT: config was imported')\n",
+            encoding='utf-8',
         )
         (self.root / 'guarded_worker.py').write_text(GUARDED_WORKER, encoding='utf-8')
         self.path = self.root / 'live' / 'state.sqlite3'
@@ -66,19 +66,25 @@ class BackupWorkerCliTests(unittest.TestCase):
         return event
 
     def environment(self, *, interval=60, keep=3, state_path=None):
-        return {'PATH': os.environ.get('PATH', ''), 'PYTHONUNBUFFERED': '1',
-                'PYTHONDONTWRITEBYTECODE': '1',
-                'SHIRASU_STATE_PATH': str(self.path if state_path is None else state_path),
-                'SHIRASU_BACKUP_DIR': str(self.output),
-                'SHIRASU_BACKUP_INTERVAL_SECONDS': str(interval),
-                'SHIRASU_BACKUP_KEEP_COUNT': str(keep)}
+        return {
+            'PATH': os.environ.get('PATH', ''),
+            'PYTHONUNBUFFERED': '1',
+            'PYTHONDONTWRITEBYTECODE': '1',
+            'SHIRASU_STATE_PATH': str(self.path if state_path is None else state_path),
+            'SHIRASU_BACKUP_DIR': str(self.output),
+            'SHIRASU_BACKUP_INTERVAL_SECONDS': str(interval),
+            'SHIRASU_BACKUP_KEEP_COUNT': str(keep),
+        }
 
     def start(self, **settings):
         log = self.root / f'worker-{len(self.processes)}.log'
         with log.open('ab') as output:
             process = subprocess.Popen(
-                [sys.executable, '-B', 'guarded_worker.py'], cwd=self.root,
-                env=self.environment(**settings), stdout=output, stderr=subprocess.STDOUT,
+                [sys.executable, '-B', 'guarded_worker.py'],
+                cwd=self.root,
+                env=self.environment(**settings),
+                stdout=output,
+                stderr=subprocess.STDOUT,
             )
         self.processes[process] = log
         return process
@@ -122,8 +128,12 @@ class BackupWorkerCliTests(unittest.TestCase):
 
     def health(self, **settings):
         result = subprocess.run(
-            [sys.executable, '-B', 'guarded_worker.py', '--health'], cwd=self.root,
-            env=self.environment(**settings), capture_output=True, text=True, timeout=10,
+            [sys.executable, '-B', 'guarded_worker.py', '--health'],
+            cwd=self.root,
+            env=self.environment(**settings),
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         self.assertEqual((result.stdout, result.stderr), ('', ''))
         self.assertIn(result.returncode, (0, 1))
@@ -155,7 +165,9 @@ class BackupWorkerCliTests(unittest.TestCase):
         self.assertEqual(self.archives(), [archive])
         self.assertFalse((self.output / first_name).exists())
         self.assertEqual(manual.read_bytes(), b'owned by the operator')
-        self.assertEqual(verify_backup(archive)['counts'], {'pending': 2, 'sent': 1, 'expired': 0, 'rejected': 0, 'corrupt': 0})
+        self.assertEqual(
+            verify_backup(archive)['counts'], {'pending': 2, 'sent': 1, 'expired': 0, 'rejected': 0, 'corrupt': 0}
+        )
         saved = {row['key']: row for row in read_history(archive)['events']}
         self.assertEqual(saved['received-after-first-backup']['event_json'], new_event.as_json())
         self.assertEqual(list(self.box.connection.iterdump()), before)
@@ -169,8 +181,9 @@ class BackupWorkerCliTests(unittest.TestCase):
         self.stop(first_process)
         stopped_heartbeat = self.status()['heartbeat']
         second_process = self.start(interval=60)
-        resumed = self.wait_status(second_process, lambda state: state.get('running')
-                                   and state['heartbeat'] > stopped_heartbeat)
+        resumed = self.wait_status(
+            second_process, lambda state: state.get('running') and state['heartbeat'] > stopped_heartbeat
+        )
         self.assertEqual(resumed['last_success'], first['last_success'])
         self.assertEqual(resumed['last_file'], first['last_file'])
         self.assertEqual(self.health(interval=60), 0)

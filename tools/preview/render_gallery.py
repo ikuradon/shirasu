@@ -26,8 +26,7 @@ from tools.preview.gallery_html import render_html
 
 
 VERSIONS = ('v1', 'v2', 'v3', 'v4')
-MODULES = {version: 'image_service.render' + ('' if version == 'v1' else '_' + version)
-           for version in VERSIONS}
+MODULES = {version: 'image_service.render' + ('' if version == 'v1' else '_' + version) for version in VERSIONS}
 MODULES['preview'] = 'image_service.render_preview'
 
 
@@ -36,8 +35,9 @@ def _preflight(published_version, *, preview_only=False):
     flood = ROOT / 'image_service/assets/preview/flood.geojson.zlib'
     if not flood.is_file():
         raise FileNotFoundError(
-            '固定アセットがありません。python3 -B tools/assets/prepare_vendor_assets.py を先に実行してください。')
-    for version in (('preview',) if preview_only else (published_version, 'preview')):
+            '固定アセットがありません。python3 -B tools/assets/prepare_vendor_assets.py を先に実行してください。'
+        )
+    for version in ('preview',) if preview_only else (published_version, 'preview'):
         importlib.import_module(MODULES[version]).verify_assets()
 
 
@@ -68,8 +68,7 @@ def _render_with_decision(records, version, *, cancel_reference=None):
         raise ValueError('描画結果を確認できませんでした')
     decision = getattr(image, 'decision', None) if version == 'preview' else None
     if decision is not None:
-        observed = {'geometry': 'map', 'area': 'map', 'map': 'map',
-                    'summary': 'summary', 'topic': 'topic'}
+        observed = {'geometry': 'map', 'area': 'map', 'map': 'map', 'summary': 'summary', 'topic': 'topic'}
         if observed.get(decision.mode) != kinds[0]:
             raise ValueError('描画結果と表示判断の記録が一致しません')
     return image.png, kinds[0], decision.as_dict() if decision is not None else None
@@ -84,10 +83,14 @@ def _render_image(records, version):
 def _decoded_text(records):
     if any(is_nankai_entry(entry) for entry in records):
         from tools.preview.gallery_posts import plan_posts
+
         return '\n\n'.join(post.text.partition('\n---\n')[0] for post in plan_posts(records))
     import azarashi
-    return '\n\n'.join(str(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(
-        milliseconds / 1000, UTC))) for nmea, milliseconds in records)
+
+    return '\n\n'.join(
+        str(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC)))
+        for nmea, milliseconds in records
+    )
 
 
 def _post_text(records):
@@ -119,11 +122,20 @@ def _write_json(path, value):
 def _source_info():
     """Record optional checkout provenance without requiring Git at runtime."""
     try:
-        commit = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--short', 'HEAD'],
-                                capture_output=True, text=True, check=True, timeout=5).stdout.strip()
-        status = subprocess.run(['git', '--no-optional-locks', '-C', str(ROOT), 'status',
-                                 '--porcelain', '--untracked-files=normal'],
-                                capture_output=True, text=True, check=True, timeout=5).stdout
+        commit = subprocess.run(
+            ['git', '-C', str(ROOT), 'rev-parse', '--short', 'HEAD'],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        ).stdout.strip()
+        status = subprocess.run(
+            ['git', '--no-optional-locks', '-C', str(ROOT), 'status', '--porcelain', '--untracked-files=normal'],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
     if not re.fullmatch(r'[0-9a-f]{7,40}', commit):
@@ -144,8 +156,14 @@ def _save_image(output, name, records, version, *, cancel_reference=None):
         relative = f'images/{name}.png'
         with (output / relative).open('xb') as destination:
             destination.write(png)
-        image = {'path': relative, 'version': version, 'kind': kind,
-                 'sha256': hashlib.sha256(png).hexdigest(), 'width': width, 'height': height}
+        image = {
+            'path': relative,
+            'version': version,
+            'kind': kind,
+            'sha256': hashlib.sha256(png).hexdigest(),
+            'width': width,
+            'height': height,
+        }
         try:
             image['alt'] = image_alt_text(records)
         except Exception:
@@ -163,8 +181,7 @@ def _save_image(output, name, records, version, *, cancel_reference=None):
 def _select_cases(selected_cases):
     cases = load_cases()
     slugs = [case.slug for case in cases]
-    if len(set(slugs)) != len(slugs) or any(
-            not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug) for slug in slugs):
+    if len(set(slugs)) != len(slugs) or any(not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug) for slug in slugs):
         raise ValueError('ギャラリーのサンプルIDが不正です')
     if selected_cases is None:
         return cases
@@ -196,6 +213,7 @@ def generate(output, *, published_version='v4', selected_cases=None, preview_onl
     previous = None
     if baseline is not None:
         from tools.preview.gallery_compare import load_baseline
+
         previous = load_baseline(baseline)
         preview_only = True
     _preflight(published_version, preview_only=preview_only)
@@ -203,6 +221,7 @@ def generate(output, *, published_version='v4', selected_cases=None, preview_onl
     texts = {case.slug: _decoded_text(case.records) for case in cases}
     posts = {case.slug: _post_text(case.records) for case in cases}
     from tools.preview.gallery_posts import plan_posts
+
     planned_posts = {case.slug: plan_posts(case.records, nankai_topics=True) for case in cases}
     preview_indexes = {}
     for case in cases:
@@ -219,46 +238,60 @@ def generate(output, *, published_version='v4', selected_cases=None, preview_onl
     (output / 'records').mkdir()
     with (output / 'LICENSE.azarashi').open('x', encoding='utf-8') as destination:
         destination.write(license_text)
-    manifest = {'schema_version': 1, 'source_license_path': 'LICENSE.azarashi',
-                'error_count': 0, 'cases': [],
-                'post_preview': {'images_enabled': True, 'history': 'empty',
-                                 'input_timing': 'same_virtual_time_in_input_order',
-                                 'collection_wait_seconds': 180,
-                                 'nankai_topic_images': True}}
+    manifest = {
+        'schema_version': 1,
+        'source_license_path': 'LICENSE.azarashi',
+        'error_count': 0,
+        'cases': [],
+        'post_preview': {
+            'images_enabled': True,
+            'history': 'empty',
+            'input_timing': 'same_virtual_time_in_input_order',
+            'collection_wait_seconds': 180,
+            'nankai_topic_images': True,
+        },
+    }
     manifest.update(source_info)
     if preview_only:
         manifest['renderer'] = 'preview'
     else:
         manifest['published_version'] = published_version
-    slots = (('preview', 'preview'),) if preview_only else (
-        ('published', published_version), ('preview', 'preview'))
+    slots = (('preview', 'preview'),) if preview_only else (('published', published_version), ('preview', 'preview'))
     saved_images = {}
     for index, case in enumerate(cases, 1):
         row = asdict(case)
         del row['records']
         row.pop('cancel_reference', None)
         row['tags'] = list(case.tags)
-        row.update(record_count=len(case.records), records_path=f'records/{case.slug}.json',
-                   reference_times=sorted({datetime.fromtimestamp(milliseconds / 1000, UTC)
-                                           .isoformat() for _, milliseconds in case.records}),
-                   report_text=texts[case.slug], images={})
+        row.update(
+            record_count=len(case.records),
+            records_path=f'records/{case.slug}.json',
+            reference_times=sorted(
+                {datetime.fromtimestamp(milliseconds / 1000, UTC).isoformat() for _, milliseconds in case.records}
+            ),
+            report_text=texts[case.slug],
+            images={},
+        )
         row['preview_record_indexes'] = list(preview_indexes[case.slug])
         if posts[case.slug] is not None:
             row['post_text'] = posts[case.slug]
-        _write_json(output / row['records_path'],
-                    [{'nmea': nmea, 'received_ms': milliseconds}
-                     for nmea, milliseconds in case.records])
+        _write_json(
+            output / row['records_path'],
+            [{'nmea': nmea, 'received_ms': milliseconds} for nmea, milliseconds in case.records],
+        )
         if case.cancel_reference:
             row['cancel_reference_path'] = f'records/{case.slug}-reference.json'
             row['cancel_reference_note'] = '合成元が明らかな訓練例の参照。実受信通報の自動照合ではありません。'
-            _write_json(output / row['cancel_reference_path'],
-                        [{'nmea': nmea, 'received_ms': milliseconds}
-                         for nmea, milliseconds in case.cancel_reference])
+            _write_json(
+                output / row['cancel_reference_path'],
+                [{'nmea': nmea, 'received_ms': milliseconds} for nmea, milliseconds in case.cancel_reference],
+            )
         for slot, version in slots:
             print(f'[{index}/{len(cases)}] {case.slug} / {version}', flush=True)
             reference = case.cancel_reference if version == 'preview' else ()
-            entries = (tuple(case.records[i] for i in preview_indexes[case.slug])
-                       if version == 'preview' else case.records)
+            entries = (
+                tuple(case.records[i] for i in preview_indexes[case.slug]) if version == 'preview' else case.records
+            )
             name = case.slug if preview_only else f'{case.slug}-{version}'
             image = _save_image(output, name, entries, version, cancel_reference=reference)
             row['images'][slot] = image
@@ -293,6 +326,7 @@ def generate(output, *, published_version='v4', selected_cases=None, preview_onl
         manifest['cases'].append(row)
     if previous is not None:
         from tools.preview.gallery_compare import attach_comparison
+
         attach_comparison(manifest, previous, output)
     _write_json(output / 'manifest.json', manifest)
     with (output / 'index.html').open('x', encoding='utf-8') as destination:
@@ -304,14 +338,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, help='新しく作成するギャラリーのディレクトリ')
     comparison = parser.add_mutually_exclusive_group()
-    comparison.add_argument('--published-version', choices=VERSIONS, default='v4',
-                            help='比較する公開済み版（既定: v4。稼働中の設定とは独立）')
-    comparison.add_argument('--baseline', type=Path, metavar='DIRECTORY',
-                            help='保存済みギャラリーの作業版と比較する（今回も作業版のみ生成）')
-    parser.add_argument('--preview-only', action='store_true',
-                        help='作業版のみを生成し、公開済み版との比較を省く')
-    parser.add_argument('--case', action='append', dest='cases', metavar='SLUG',
-                        help='生成するサンプルID。繰り返し指定可。省略時は全件')
+    comparison.add_argument(
+        '--published-version',
+        choices=VERSIONS,
+        default='v4',
+        help='比較する公開済み版（既定: v4。稼働中の設定とは独立）',
+    )
+    comparison.add_argument(
+        '--baseline',
+        type=Path,
+        metavar='DIRECTORY',
+        help='保存済みギャラリーの作業版と比較する（今回も作業版のみ生成）',
+    )
+    parser.add_argument('--preview-only', action='store_true', help='作業版のみを生成し、公開済み版との比較を省く')
+    parser.add_argument(
+        '--case', action='append', dest='cases', metavar='SLUG', help='生成するサンプルID。繰り返し指定可。省略時は全件'
+    )
     parser.add_argument('--list', action='store_true', help='描画せずサンプルIDを一覧表示')
     args = parser.parse_args(argv)
     if args.list and (args.output is not None or args.cases is not None or args.preview_only or args.baseline):
@@ -323,14 +365,17 @@ def main(argv=None):
             for case in load_cases():
                 print(f'{case.slug}\t{case.title}\t{case.source_kind}\t{case.classification}\t{case.state}')
             return 0
-        result = generate(args.output, published_version=args.published_version,
-                          selected_cases=None if args.cases is None else tuple(args.cases),
-                          preview_only=args.preview_only, baseline=args.baseline)
+        result = generate(
+            args.output,
+            published_version=args.published_version,
+            selected_cases=None if args.cases is None else tuple(args.cases),
+            preview_only=args.preview_only,
+            baseline=args.baseline,
+        )
     except (OSError, ValueError, ImportError) as error:
         print(f'ギャラリーを作成できません: {error}', file=sys.stderr)
         return 1
-    print(f"{len(result['cases'])}件 / 描画失敗 {result['error_count']}件: "
-          f"{args.output.absolute() / 'index.html'}")
+    print(f'{len(result["cases"])}件 / 描画失敗 {result["error_count"]}件: {args.output.absolute() / "index.html"}')
     return 1 if result['error_count'] else 0
 
 

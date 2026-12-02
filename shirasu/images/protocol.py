@@ -146,9 +146,12 @@ def _encode64(value):
 
 
 def _decode64(value, maximum):
-    if (not isinstance(value, str) or not value
-            or len(value) > (maximum * 8 + 5) // 6
-            or _BASE64URL.fullmatch(value) is None):
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > (maximum * 8 + 5) // 6
+        or _BASE64URL.fullmatch(value) is None
+    ):
         raise ProtocolError('Invalid image URL encoding')
     try:
         decoded = base64.b64decode(value + '=' * (-len(value) % 4), altchars=b'-_', validate=True)
@@ -162,11 +165,13 @@ def _decode64(value, maximum):
 def _signature(key_id, payload, secret, version, encoding='png'):
     if encoding == 'png':
         # Preserve every already-issued PNG signature byte for byte.
-        message = (_DOMAIN + version.encode('ascii') + b'\x00' + key_id.encode('ascii') + b'\x00'
-                   + payload.encode('ascii'))
+        message = (
+            _DOMAIN + version.encode('ascii') + b'\x00' + key_id.encode('ascii') + b'\x00' + payload.encode('ascii')
+        )
     elif encoding == 'w1':
         message = _ENCODING_DOMAIN + b'\x00'.join(
-            value.encode('ascii') for value in (version, key_id, payload, 'w1', 'webp'))
+            value.encode('ascii') for value in (version, key_id, payload, 'w1', 'webp')
+        )
     else:
         raise ProtocolError('Unsupported image encoding profile')
     return hmac.new(secret, message, hashlib.sha256).digest()
@@ -187,8 +192,7 @@ def _reject_number(value):
 
 def _load_json(value):
     try:
-        return json.loads(value, object_pairs_hook=_object,
-                          parse_float=_reject_number, parse_constant=_reject_number)
+        return json.loads(value, object_pairs_hook=_object, parse_float=_reject_number, parse_constant=_reject_number)
     except (ValueError, TypeError, UnicodeDecodeError, RecursionError) as error:
         raise ProtocolError('Invalid image JSON') from error
 
@@ -262,8 +266,12 @@ def parse_path(path, keys):
         raw = decompressor.decompress(compressed, MAX_EXPANDED_BYTES + 1)
     except zlib.error as error:
         raise ProtocolError('Invalid compressed image input') from error
-    if (len(raw) > MAX_EXPANDED_BYTES or not decompressor.eof
-            or decompressor.unconsumed_tail or decompressor.unused_data):
+    if (
+        len(raw) > MAX_EXPANDED_BYTES
+        or not decompressor.eof
+        or decompressor.unconsumed_tail
+        or decompressor.unused_data
+    ):
         raise ProtocolError('Invalid or oversized compressed image input')
     data = _load_json(raw)
     if not isinstance(data, dict) or set(data) != {'t', 'r'}:

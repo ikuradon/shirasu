@@ -18,19 +18,33 @@ class PublicQzqsmPreviewTests(unittest.TestCase):
             with self.subTest(recording=name):
                 stdout, stderr = io.StringIO(), io.StringIO()
                 formatter = Mock(side_effect=main.report_message)
-                with patch.object(dcr.NankaiTroughEarthquake, 'completed', False), \
-                        patch.object(dcr.NankaiTroughEarthquake, 'reports', {}), \
-                        patch.object(dcr.NankaiTroughEarthquake, 'announcement', None), \
-                        recording_path(name).open('rb') as stream:
+                with (
+                    patch.object(dcr.NankaiTroughEarthquake, 'completed', False),
+                    patch.object(dcr.NankaiTroughEarthquake, 'reports', {}),
+                    patch.object(dcr.NankaiTroughEarthquake, 'announcement', None),
+                    recording_path(name).open('rb') as stream,
+                ):
                     counts = preview_stream(
-                        stream, input_format='nmea', received_at=reference_time(name),
-                        message_formatter=formatter, report_filter=main.is_publishable,
-                        stdout=stdout, stderr=stderr, source_name=name)
+                        stream,
+                        input_format='nmea',
+                        received_at=reference_time(name),
+                        message_formatter=formatter,
+                        report_filter=main.is_publishable,
+                        stdout=stdout,
+                        stderr=stderr,
+                        source_name=name,
+                    )
                 expected_types = dict(metadata['expected_types'])
                 ignored = sum(expected_types.pop(kind, 0) for kind in ('NullMsg', 'Unknown'))
-                self.assertEqual(counts, {'decoded': len(frames(name)),
-                                          'shown': sum(expected_types.values()),
-                                          'ignored': ignored, 'errors': 0})
+                self.assertEqual(
+                    counts,
+                    {
+                        'decoded': len(frames(name)),
+                        'shown': sum(expected_types.values()),
+                        'ignored': ignored,
+                        'errors': 0,
+                    },
+                )
                 self.assertEqual(stderr.getvalue(), '')
                 reports = [call.args[0] for call in formatter.call_args_list]
                 self.assertEqual(Counter(type(report).__name__ for report in reports), expected_types)

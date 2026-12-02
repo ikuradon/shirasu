@@ -32,8 +32,10 @@ METRICS = {
     'relay_connected': ('gauge', 'Whether the receiver last recorded a relay connection.'),
     'pending_reports': ('gauge', 'Reports waiting for acknowledged delivery.'),
     'oldest_pending_age_seconds': ('gauge', 'Age of the oldest pending report; zero when empty.'),
-    'retrying_head_age_seconds': ('gauge', 'Age of the first pending report while its delivery is retried; '
-                                  'zero otherwise.'),
+    'retrying_head_age_seconds': (
+        'gauge',
+        'Age of the first pending report while its delivery is retried; zero otherwise.',
+    ),
     'delivery_failed': ('gauge', 'Whether an unresolved delivery error is recorded.'),
     'dropped_reports_total': ('counter', 'Reports that could not be saved because the outbox was full.'),
     'expired_reports': ('gauge', 'Expired reports still retained in the outbox.'),
@@ -47,10 +49,14 @@ METRICS = {
     'backup_healthy': ('gauge', 'Whether the saved backup worker state passes its health check.'),
     'backup_process_running': ('gauge', 'Whether the backup worker last recorded itself as running.'),
     'backup_heartbeat_timestamp_seconds': ('gauge', 'Unix time of the last backup worker heartbeat.'),
-    'backup_last_attempt_timestamp_seconds': ('gauge', 'Unix time of the last backup attempt; '
-                                              'zero if never attempted.'),
-    'backup_last_success_timestamp_seconds': ('gauge', 'Unix time of the last successful backup; '
-                                              'zero if never successful.'),
+    'backup_last_attempt_timestamp_seconds': (
+        'gauge',
+        'Unix time of the last backup attempt; zero if never attempted.',
+    ),
+    'backup_last_success_timestamp_seconds': (
+        'gauge',
+        'Unix time of the last successful backup; zero if never successful.',
+    ),
     'backup_has_success': ('gauge', 'Whether a successful backup has been recorded.'),
     'backup_interval_seconds': ('gauge', 'Interval configured in the running backup worker.'),
     'backup_failed': ('gauge', 'Whether an unresolved backup creation or validation error is recorded.'),
@@ -174,8 +180,7 @@ class Collector:
         for name, value in self.collect().items():
             kind, description = METRICS[name]
             name = 'shirasu_' + name
-            lines.extend((f'# HELP {name} {description}', f'# TYPE {name} {kind}',
-                          f'{name} {value:.17g}'))
+            lines.extend((f'# HELP {name} {description}', f'# TYPE {name} {kind}', f'{name} {value:.17g}'))
         return ('\n'.join(lines) + '\n').encode('utf-8')
 
 
@@ -231,8 +236,9 @@ def main():
     parser.add_argument('--host', default='0.0.0.0')
     parser.add_argument('--port', type=int, default=9016)
     args = parser.parse_args()
-    logging.basicConfig(level=os.environ.get('SHIRASU_LOG_LEVEL', 'INFO'),
-                        format='%(asctime)s %(levelname)s %(name)s %(message)s')
+    logging.basicConfig(
+        level=os.environ.get('SHIRASU_LOG_LEVEL', 'INFO'), format='%(asctime)s %(levelname)s %(name)s %(message)s'
+    )
 
     def stop(signum, frame):
         raise KeyboardInterrupt

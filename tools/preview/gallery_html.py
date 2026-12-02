@@ -10,28 +10,46 @@ from shirasu.images.publication import with_image
 
 
 CATEGORIES = {
-    'Typhoon': '台風', 'Hypocenter': '震源情報', 'Weather': '気象',
-    'EarthquakeEarlyWarning': '緊急地震速報', 'SeismicIntensity': '震度情報',
-    'Tsunami': '津波', 'Volcano': '火山', 'AshFall': '降灰', 'Flood': '洪水',
-    'NorthwestPacificTsunami': '北西太平洋津波', 'Marine': '海上警報',
-    'LAlert': 'DCX / Lアラート', 'JAlert': 'DCX / Jアラート',
-    'MTInfo': 'DCX / 自治体情報', 'OutsideJapan': 'DCX / 日本国外',
+    'Typhoon': '台風',
+    'Hypocenter': '震源情報',
+    'Weather': '気象',
+    'EarthquakeEarlyWarning': '緊急地震速報',
+    'SeismicIntensity': '震度情報',
+    'Tsunami': '津波',
+    'Volcano': '火山',
+    'AshFall': '降灰',
+    'Flood': '洪水',
+    'NorthwestPacificTsunami': '北西太平洋津波',
+    'Marine': '海上警報',
+    'LAlert': 'DCX / Lアラート',
+    'JAlert': 'DCX / Jアラート',
+    'MTInfo': 'DCX / 自治体情報',
+    'OutsideJapan': 'DCX / 日本国外',
     'NankaiTroughEarthquake': '南海トラフ',
 }
 SOURCES = {'receiver': '実受信', 'archive': 'アーカイブ由来', 'synthetic': '合成'}
 CLASSIFICATIONS = {'training': '訓練・試験', 'ordinary': '通常配信'}
 STATES = {'issue': '発表', 'release': '解除', 'cancel': '取消'}
 KINDS = {'map': '地図', 'summary': '要旨', 'topic': 'トピック', 'text': 'テキスト'}
-MODES = {'map': '地図', 'geometry': '地点・範囲', 'area': '対象区域',
-         'summary': '要旨', 'topic': 'トピック'}
-STAGES = {'selection': '表示の選択', 'geometry': '地点・範囲', 'area': '対象区域',
-          'layout': '配置', 'render': '描画'}
-COMPARISON_STATUSES = {'changed': '変更あり', 'unchanged': '変更なし',
-                       'input_changed': '入力が異なる', 'added': '今回追加',
-                       'unavailable': '比較できない'}
-COMPARISON_CHANGES = {'image': '画像', 'mode': '表示方法', 'reasons': '表示理由',
-                      'text': '投稿本文', 'structure': '投稿構成', 'conditions': '投稿プレビューの前提',
-                      'alt': '代替テキスト（ALT）', 'alt_recording': 'ALTの記録状態'}
+MODES = {'map': '地図', 'geometry': '地点・範囲', 'area': '対象区域', 'summary': '要旨', 'topic': 'トピック'}
+STAGES = {'selection': '表示の選択', 'geometry': '地点・範囲', 'area': '対象区域', 'layout': '配置', 'render': '描画'}
+COMPARISON_STATUSES = {
+    'changed': '変更あり',
+    'unchanged': '変更なし',
+    'input_changed': '入力が異なる',
+    'added': '今回追加',
+    'unavailable': '比較できない',
+}
+COMPARISON_CHANGES = {
+    'image': '画像',
+    'mode': '表示方法',
+    'reasons': '表示理由',
+    'text': '投稿本文',
+    'structure': '投稿構成',
+    'conditions': '投稿プレビューの前提',
+    'alt': '代替テキスト（ALT）',
+    'alt_recording': 'ALTの記録状態',
+}
 
 
 def _escape(value):
@@ -40,9 +58,12 @@ def _escape(value):
 
 def _local_path(value):
     """Only link to generated relative assets, never remote or parent paths."""
-    if (not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./-]*', value)
-            or any(part in ('', '.', '..') for part in value.split('/'))
-            or PurePosixPath(value).is_absolute()):
+    if (
+        not isinstance(value, str)
+        or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./-]*', value)
+        or any(part in ('', '.', '..') for part in value.split('/'))
+        or PurePosixPath(value).is_absolute()
+    ):
         raise ValueError('Gallery assets must have safe relative paths')
     return value
 
@@ -52,8 +73,13 @@ def _source_url(value):
         return None
     try:
         parsed = urlsplit(value)
-        if (parsed.scheme == 'https' and parsed.hostname and not parsed.username
-                and not parsed.password and '\\' not in value):
+        if (
+            parsed.scheme == 'https'
+            and parsed.hostname
+            and not parsed.username
+            and not parsed.password
+            and '\\' not in value
+        ):
             return value
     except ValueError:
         pass
@@ -61,8 +87,10 @@ def _source_url(value):
 
 
 def _options(values, labels):
-    return ''.join(f'<option value="{_escape(value)}">{_escape(labels.get(value, value))}</option>'
-                   for value in dict.fromkeys(values))
+    return ''.join(
+        f'<option value="{_escape(value)}">{_escape(labels.get(value, value))}</option>'
+        for value in dict.fromkeys(values)
+    )
 
 
 def _reason_items(image):
@@ -85,8 +113,11 @@ def _post_reason_items(case):
         return [('__no_post__', '投稿対象なし')]
     items = []
     for post in case['posts']:
-        items.extend(_reason_items(post['images'].get('preview', {})) if post['image_enabled']
-                     else [('__text_only__', '本文のみ（画像を添付しない投稿）')])
+        items.extend(
+            _reason_items(post['images'].get('preview', {}))
+            if post['image_enabled']
+            else [('__text_only__', '本文のみ（画像を添付しない投稿）')]
+        )
     return list(dict(items).items())
 
 
@@ -113,18 +144,24 @@ def _recorded_alt(image):
 def _alt_details(image):
     value = _recorded_alt(image)
     if value is None:
-        return ('<details class="image-alt unrecorded"><summary>代替テキスト（ALT）'
-                '<span class="alt-recording">記録なし</span></summary>'
-                '<p>この版にはALTの記録がありません。</p></details>')
-    return ('<details class="image-alt"><summary>代替テキスト（ALT）</summary>'
-            f'<div class="image-alt-text">{_escape(value)}</div></details>')
+        return (
+            '<details class="image-alt unrecorded"><summary>代替テキスト（ALT）'
+            '<span class="alt-recording">記録なし</span></summary>'
+            '<p>この版にはALTの記録がありません。</p></details>'
+        )
+    return (
+        '<details class="image-alt"><summary>代替テキスト（ALT）</summary>'
+        f'<div class="image-alt-text">{_escape(value)}</div></details>'
+    )
 
 
 def _post_attachment(case, value, heading):
     recorded_alt = _recorded_alt(value)
     if value.get('error'):
-        return ('<span class="post-attachment-error"><strong>添付画像を描画できませんでした</strong>'
-                f'<span class="post-attachment-error-detail">{_escape(value["error"])}</span></span>')
+        return (
+            '<span class="post-attachment-error"><strong>添付画像を描画できませんでした</strong>'
+            f'<span class="post-attachment-error-detail">{_escape(value["error"])}</span></span>'
+        )
     if 'path' not in value:
         return '<span class="post-attachment-error">添付画像の記録がありません。</span>'
     path = _local_path(value['path'])
@@ -134,9 +171,11 @@ def _post_attachment(case, value, heading):
     label = _escape(f'{case["title"]} / {heading}の添付画像')
     alt = _escape(recorded_alt) if recorded_alt is not None else label
     link_label = f'{alt}（画像を原寸で開く）' if recorded_alt is not None else f'{label}を原寸で開く'
-    return (f'<a class="post-attachment" href="{path}" target="_blank" rel="noopener" '
-            f'aria-label="{link_label}"><img src="{path}" width="{width}" height="{height}" '
-            f'alt="{alt}" loading="lazy" decoding="async"></a>')
+    return (
+        f'<a class="post-attachment" href="{path}" target="_blank" rel="noopener" '
+        f'aria-label="{link_label}"><img src="{path}" width="{width}" height="{height}" '
+        f'alt="{alt}" loading="lazy" decoding="async"></a>'
+    )
 
 
 def _posts(case, published_version, *, preview_only=False, id_prefix='', embedded=False):
@@ -144,46 +183,59 @@ def _posts(case, published_version, *, preview_only=False, id_prefix='', embedde
     if 'posts' not in case:
         if embedded:
             return '<p class="baseline-unavailable">この作業版には投稿全体の記録がありません。</p>'
-        return ('<p class="post-unavailable">このサンプルには投稿全体の記録がありません。'
-                '画像のみ表示しています。</p>')
+        return '<p class="post-unavailable">このサンプルには投稿全体の記録がありません。画像のみ表示しています。</p>'
     posts = case['posts']
     if not isinstance(posts, list):
         raise ValueError('Gallery posts must be a list')
     reference_note = (
         '<p class="post-note">元情報を指定した背景は「画像のみ」で確認できます。'
         '投稿全体は元情報の指定なしで表示しています。</p>'
-        if case.get('cancel_reference_path') else '')
+        if case.get('cancel_reference_path')
+        else ''
+    )
     wrapper = 'post-sequence' if embedded else 'post-view'
     if not posts:
-        return (f'<div class="{wrapper}">' + reference_note
-                + '<p class="post-empty">この入力からの投稿はありません。</p></div>')
+        return (
+            f'<div class="{wrapper}">'
+            + reference_note
+            + '<p class="post-empty">この入力からの投稿はありません。</p></div>'
+        )
     units = []
     for index, post in enumerate(posts, 1):
         indexes = post.get('record_indexes')
-        if (post.get('kind') not in ('single', 'typhoon', 'nankai')
-                or not isinstance(post.get('text'), str)
-                or not isinstance(indexes, list) or not indexes
-                or any(type(number) is not int or not 0 <= number < case['record_count'] for number in indexes)
-                or len(set(indexes)) != len(indexes)
-                or type(post.get('record_count')) is not int or post['record_count'] != len(indexes)
-                or type(post.get('image_enabled')) is not bool
-                or not isinstance(post.get('images'), dict)):
+        if (
+            post.get('kind') not in ('single', 'typhoon', 'nankai')
+            or not isinstance(post.get('text'), str)
+            or not isinstance(indexes, list)
+            or not indexes
+            or any(type(number) is not int or not 0 <= number < case['record_count'] for number in indexes)
+            or len(set(indexes)) != len(indexes)
+            or type(post.get('record_count')) is not int
+            or post['record_count'] != len(indexes)
+            or type(post.get('image_enabled')) is not bool
+            or not isinstance(post.get('images'), dict)
+        ):
             raise ValueError('Invalid gallery post unit')
         record_labels = '・'.join(str(number + 1) for number in indexes)
         image_indexes = post.get('image_record_indexes', indexes if post['image_enabled'] else [])
         text_slots = post.get('text_only_slots', [])
-        if (not isinstance(image_indexes, list)
-                or any(type(number) is not int or number not in indexes for number in image_indexes)
-                or len(set(image_indexes)) != len(image_indexes)
-                or bool(image_indexes) != post['image_enabled']
-                or not isinstance(text_slots, list)
-                or any(side not in ('published', 'preview') for side in text_slots)
-                or len(set(text_slots)) != len(text_slots)
-                or any(side in post['images'] for side in text_slots)):
+        if (
+            not isinstance(image_indexes, list)
+            or any(type(number) is not int or number not in indexes for number in image_indexes)
+            or len(set(image_indexes)) != len(image_indexes)
+            or bool(image_indexes) != post['image_enabled']
+            or not isinstance(text_slots, list)
+            or any(side not in ('published', 'preview') for side in text_slots)
+            or len(set(text_slots)) != len(text_slots)
+            or any(side in post['images'] for side in text_slots)
+        ):
             raise ValueError('Invalid gallery post image inputs or slots')
         if post['image_enabled']:
-            sides = ['preview'] if preview_only else [side for side in ('published', 'preview')
-                                                      if side in post['images'] or side in text_slots]
+            sides = (
+                ['preview']
+                if preview_only
+                else [side for side in ('published', 'preview') if side in post['images'] or side in text_slots]
+            )
             if not sides:
                 sides = ['preview']
         else:
@@ -199,8 +251,9 @@ def _posts(case, published_version, *, preview_only=False, id_prefix='', embedde
                 heading += '（本文のみ）'
             if embedded and side != 'text':
                 heading = '添付画像' if enabled else '本文のみ'
-            version = (value.get('version', published_version if side == 'published' else 'preview')
-                       if side != 'text' else '')
+            version = (
+                value.get('version', published_version if side == 'published' else 'preview') if side != 'text' else ''
+            )
             attachment = _post_attachment(case, value, heading) if enabled else None
             content = _post_content(post['text'], attachment)
             content_id = _escape(f'{id_prefix}{case["slug"]}-post-{index}-{side}')
@@ -214,16 +267,21 @@ def _posts(case, published_version, *, preview_only=False, id_prefix='', embedde
                 f'<div class="post-body" id="{content_id}">{content}</div></div>'
                 f'<button class="post-toggle" type="button" aria-controls="{content_id}" '
                 'aria-expanded="true" hidden>元に戻す</button></div></div></div>'
-                f'{alt_details}{diagnostic}</section>')
+                f'{alt_details}{diagnostic}</section>'
+            )
         grid = 'post-grid single' if len(sides) == 1 else 'post-grid'
-        image_note = (f' · 画像は入力 {"・".join(str(number + 1) for number in image_indexes)} の見出し'
-                      if post['kind'] == 'nankai' and post['image_enabled'] else '')
+        image_note = (
+            f' · 画像は入力 {"・".join(str(number + 1) for number in image_indexes)} の見出し'
+            if post['kind'] == 'nankai' and post['image_enabled']
+            else ''
+        )
         units.append(
             f'<section class="post-unit" data-post-kind="{post["kind"]}" '
             f'data-record-indexes="{_escape(json.dumps(indexes))}">'
             f'<div class="post-unit-heading"><h3>投稿 {index} / {len(posts)}</h3>'
             f'<p>入力 {record_labels} · {post["record_count"]}電文{image_note}</p></div>'
-            f'<div class="{grid}">{"".join(comparisons)}</div></section>')
+            f'<div class="{grid}">{"".join(comparisons)}</div></section>'
+        )
     return f'<div class="{wrapper}">' + reference_note + ''.join(units) + '</div>'
 
 
@@ -236,12 +294,14 @@ def _decision(image):
     reasons = []
     for item in value.get('reasons', ()):
         stage = item.get('stage', '')
-        detail = (f'<p class="reason-detail">{_escape(item["detail"])}</p>'
-                  if item.get('detail') else '')
-        reasons.append(f'<li><span class="reason-stage">{_escape(STAGES.get(stage, stage))}</span> '
-                       f'{_escape(item.get("message") or item["code"])}{detail}</li>')
-    content = ('<ul>' + ''.join(reasons) + '</ul>' if reasons
-               else '<p class="decision-unchanged">切替なし（対応した表示）</p>')
+        detail = f'<p class="reason-detail">{_escape(item["detail"])}</p>' if item.get('detail') else ''
+        reasons.append(
+            f'<li><span class="reason-stage">{_escape(STAGES.get(stage, stage))}</span> '
+            f'{_escape(item.get("message") or item["code"])}{detail}</li>'
+        )
+    content = (
+        '<ul>' + ''.join(reasons) + '</ul>' if reasons else '<p class="decision-unchanged">切替なし（対応した表示）</p>'
+    )
     return f'<div class="display-decision">{heading}{content}</div>'
 
 
@@ -253,12 +313,15 @@ def _image(case, side, published_version, *, heading=None, column=None):
     column = column or side
     version = value.get('version', published_version if side == 'published' else 'preview')
     kind = KINDS.get(value.get('kind'), '描画')
-    top = (f'<div class="image-heading"><h3>{heading} '
-           f'<span class="version">{_escape(version)}</span></h3>'
-           f'<span class="kind">{_escape(kind)}</span></div>')
+    top = (
+        f'<div class="image-heading"><h3>{heading} '
+        f'<span class="version">{_escape(version)}</span></h3>'
+        f'<span class="kind">{_escape(kind)}</span></div>'
+    )
     if value.get('error'):
-        content = ('<div class="render-error"><strong>描画できませんでした</strong>'
-                   f'<p>{_escape(value["error"])}</p></div>')
+        content = (
+            f'<div class="render-error"><strong>描画できませんでした</strong><p>{_escape(value["error"])}</p></div>'
+        )
         return f'<section class="comparison {column}">{top}{content}{alt_details}</section>'
     path = _local_path(value['path'])
     width, height = value.get('width', 1440), value.get('height', 1200)
@@ -267,13 +330,15 @@ def _image(case, side, published_version, *, heading=None, column=None):
     label = _escape(f'{case["title"]} / {heading} / {kind}')
     alt = _escape(recorded_alt) if recorded_alt is not None else label
     link_label = f'{alt}（画像を原寸で開く）' if recorded_alt is not None else f'{label}を原寸で開く'
-    content = (f'<div class="image-viewport" role="group" aria-label="{label}の表示領域">'
-               f'<a class="image-link" href="{path}" target="_blank" rel="noopener" '
-               f'aria-label="{link_label}">'
-               f'<img src="{path}" width="{width}" height="{height}" '
-               f'alt="{alt}" loading="lazy" decoding="async"></a></div>'
-               f'<div class="image-footer"><span>元画像 {width} × {height}</span>'
-               f'<a href="{path}" target="_blank" rel="noopener">PNGを原寸で開く ↗</a></div>')
+    content = (
+        f'<div class="image-viewport" role="group" aria-label="{label}の表示領域">'
+        f'<a class="image-link" href="{path}" target="_blank" rel="noopener" '
+        f'aria-label="{link_label}">'
+        f'<img src="{path}" width="{width}" height="{height}" '
+        f'alt="{alt}" loading="lazy" decoding="async"></a></div>'
+        f'<div class="image-footer"><span>元画像 {width} × {height}</span>'
+        f'<a href="{path}" target="_blank" rel="noopener">PNGを原寸で開く ↗</a></div>'
+    )
     return f'<section class="comparison {column}">{top}{content}{alt_details}{_decision(value)}</section>'
 
 
@@ -284,10 +349,13 @@ def _comparison_result(case, mode):
     value = comparison.get(mode)
     if value is None:
         return {'status': 'unavailable', 'changes': [], 'note': '比較情報が記録されていません。'}
-    if (not isinstance(value, dict) or value.get('status') not in COMPARISON_STATUSES
-            or not isinstance(value.get('changes'), list)
-            or any(not isinstance(change, str) for change in value['changes'])
-            or not isinstance(value.get('note'), str)):
+    if (
+        not isinstance(value, dict)
+        or value.get('status') not in COMPARISON_STATUSES
+        or not isinstance(value.get('changes'), list)
+        or any(not isinstance(change, str) for change in value['changes'])
+        or not isinstance(value.get('note'), str)
+    ):
         raise ValueError('Invalid gallery comparison result')
     return value
 
@@ -295,12 +363,16 @@ def _comparison_result(case, mode):
 def _comparison_notice(case, mode):
     value = _comparison_result(case, mode)
     status = value['status']
-    changes = ''.join(f'<span class="comparison-change">{_escape(COMPARISON_CHANGES.get(change, change))}</span>'
-                      for change in value['changes'])
+    changes = ''.join(
+        f'<span class="comparison-change">{_escape(COMPARISON_CHANGES.get(change, change))}</span>'
+        for change in value['changes']
+    )
     note = f'<p>{_escape(value["note"])}</p>' if value['note'] else ''
-    return (f'<div class="comparison-notice" data-comparison-mode="{mode}">'
-            f'<div><span class="comparison-status {status}">{COMPARISON_STATUSES[status]}</span>'
-            f'{changes}</div>{note}</div>')
+    return (
+        f'<div class="comparison-notice" data-comparison-mode="{mode}">'
+        f'<div><span class="comparison-status {status}">{COMPARISON_STATUSES[status]}</span>'
+        f'{changes}</div>{note}</div>'
+    )
 
 
 def _baseline_views(case, published_version):
@@ -308,24 +380,41 @@ def _baseline_views(case, published_version):
     if previous is not None and not isinstance(previous, dict):
         raise ValueError('Previous gallery case must be an object or null')
     images, posts = [], []
-    for column, heading, version_case in (('previous', '前回の作業版', previous),
-                                          ('current', '今回の作業版', case)):
+    for column, heading, version_case in (('previous', '前回の作業版', previous), ('current', '今回の作業版', case)):
         if version_case is not None and 'preview' in version_case.get('images', {}):
             images.append(_image(version_case, 'preview', published_version, heading=heading, column=column))
         else:
             message = '前回の対応ケースがありません。' if version_case is None else '作業版の画像が記録されていません。'
-            images.append(f'<section class="comparison {column}"><div class="image-heading"><h3>{heading}</h3>'
-                          f'</div><p class="baseline-unavailable">{message}</p></section>')
-        body = ('<p class="baseline-unavailable">前回の対応ケースがありません。</p>' if version_case is None
-                else _posts(version_case, published_version, preview_only=True,
-                            id_prefix=f'{column}_{case["slug"]}_', embedded=True))
-        posts.append(f'<section class="baseline-column {column}"><h3 class="baseline-column-heading">'
-                     f'{heading}</h3>{body}</section>')
-    image_view = ('<div class="image-only">' + _comparison_notice(case, 'images')
-                  + '<div class="comparison-grid baseline-images">' + ''.join(images) + '</div></div>')
-    post_view = ('<div class="post-view baseline-post-view">' + _comparison_notice(case, 'posts')
-                 + '<p class="post-note">左右それぞれの投稿単位で表示しています。投稿番号は対応関係を示しません。</p>'
-                 + '<div class="baseline-post-grid">' + ''.join(posts) + '</div></div>')
+            images.append(
+                f'<section class="comparison {column}"><div class="image-heading"><h3>{heading}</h3>'
+                f'</div><p class="baseline-unavailable">{message}</p></section>'
+            )
+        body = (
+            '<p class="baseline-unavailable">前回の対応ケースがありません。</p>'
+            if version_case is None
+            else _posts(
+                version_case, published_version, preview_only=True, id_prefix=f'{column}_{case["slug"]}_', embedded=True
+            )
+        )
+        posts.append(
+            f'<section class="baseline-column {column}"><h3 class="baseline-column-heading">'
+            f'{heading}</h3>{body}</section>'
+        )
+    image_view = (
+        '<div class="image-only">'
+        + _comparison_notice(case, 'images')
+        + '<div class="comparison-grid baseline-images">'
+        + ''.join(images)
+        + '</div></div>'
+    )
+    post_view = (
+        '<div class="post-view baseline-post-view">'
+        + _comparison_notice(case, 'posts')
+        + '<p class="post-note">左右それぞれの投稿単位で表示しています。投稿番号は対応関係を示しません。</p>'
+        + '<div class="baseline-post-grid">'
+        + ''.join(posts)
+        + '</div></div>'
+    )
     return image_view + post_view
 
 
@@ -337,20 +426,26 @@ def _previous_source(case):
     reference = ''
     if previous.get('cancel_reference_path'):
         path = _local_path(previous['cancel_reference_path'])
-        reference = (f'<p>{_escape(previous.get("cancel_reference_note", ""))}</p>'
-                     f'<a class="records-link" href="{path}" target="_blank" rel="noopener">'
-                     '前回の確認済み参照入力JSONを開く ↗</a>')
-    text = ''.join(f'<h4>{label}</h4><pre>{_escape(previous[field])}</pre>'
-                   for field, label in (('report_text', '前回の電文のテキスト'), ('post_text', '前回の投稿本文'))
-                   if previous.get(field))
-    return ('<details class="source-details baseline-source-details"><summary>前回の出典・入力データを確認</summary>'
-            '<div class="details-content"><dl>'
-            f'<div><dt>前回のケース</dt><dd>{_escape(previous["title"])}</dd></div>'
-            f'<div><dt>元ファイル</dt><dd>{_escape(previous.get("source_file", ""))}</dd></div>'
-            f'<div><dt>出典のSHA-256</dt><dd><code>{_escape(previous.get("source_sha256", ""))}</code></dd></div>'
-            f'<div><dt>電文数</dt><dd>{_escape(previous["record_count"])}</dd></div></dl>'
-            f'<a class="records-link" href="{paths}" target="_blank" rel="noopener">前回の入力JSONを開く ↗</a>'
-            f'{reference}{text}</div></details>')
+        reference = (
+            f'<p>{_escape(previous.get("cancel_reference_note", ""))}</p>'
+            f'<a class="records-link" href="{path}" target="_blank" rel="noopener">'
+            '前回の確認済み参照入力JSONを開く ↗</a>'
+        )
+    text = ''.join(
+        f'<h4>{label}</h4><pre>{_escape(previous[field])}</pre>'
+        for field, label in (('report_text', '前回の電文のテキスト'), ('post_text', '前回の投稿本文'))
+        if previous.get(field)
+    )
+    return (
+        '<details class="source-details baseline-source-details"><summary>前回の出典・入力データを確認</summary>'
+        '<div class="details-content"><dl>'
+        f'<div><dt>前回のケース</dt><dd>{_escape(previous["title"])}</dd></div>'
+        f'<div><dt>元ファイル</dt><dd>{_escape(previous.get("source_file", ""))}</dd></div>'
+        f'<div><dt>出典のSHA-256</dt><dd><code>{_escape(previous.get("source_sha256", ""))}</code></dd></div>'
+        f'<div><dt>電文数</dt><dd>{_escape(previous["record_count"])}</dd></div></dl>'
+        f'<a class="records-link" href="{paths}" target="_blank" rel="noopener">前回の入力JSONを開く ↗</a>'
+        f'{reference}{text}</div></details>'
+    )
 
 
 def _case(case, index, published_version, *, baseline=False):
@@ -369,8 +464,10 @@ def _case(case, index, published_version, *, baseline=False):
     classification = CLASSIFICATIONS.get(case['classification'], case['classification'])
     state = STATES.get(case['state'], case['state'])
     tags = ''.join(f'<span class="tag">{_escape(tag)}</span>' for tag in case.get('tags', ()))
-    attributes = ' '.join(f'data-{key.replace("_", "-")}="{_escape(case[key])}"'
-                          for key in ('category', 'source_kind', 'classification', 'state'))
+    attributes = ' '.join(
+        f'data-{key.replace("_", "-")}="{_escape(case[key])}"'
+        for key in ('category', 'source_kind', 'classification', 'state')
+    )
     reason_codes = list(dict.fromkeys(code for code, _ in _reason_items(case['images'].get('preview', {}))))
     attributes += f' data-reason-codes="{_escape(json.dumps(reason_codes, ensure_ascii=False))}"'
     post_reason_codes = [code for code, _ in _post_reason_items(case)]
@@ -381,26 +478,37 @@ def _case(case, index, published_version, *, baseline=False):
         attributes += f' data-post-comparison-status="{_comparison_result(case, "posts")["status"]}"'
     source_label = case.get('source_label', case.get('source_file', '出典情報なし'))
     source_url = _source_url(case.get('source_url'))
-    source_link = (f'<a href="{_escape(source_url)}" target="_blank" rel="noopener noreferrer">'
-                   f'{_escape(source_label)} ↗</a>' if source_url else _escape(source_label))
-    rows = [('出典', source_link), ('元ファイル', _escape(case.get('source_file', ''))),
-            ('出典のSHA-256', f'<code>{_escape(case.get("source_sha256", ""))}</code>'),
-            ('電文数', _escape(case['record_count'])),
-            ('復号の基準時刻', '<br>'.join(_escape(value) for value in case.get('reference_times', ())))]
+    source_link = (
+        f'<a href="{_escape(source_url)}" target="_blank" rel="noopener noreferrer">{_escape(source_label)} ↗</a>'
+        if source_url
+        else _escape(source_label)
+    )
+    rows = [
+        ('出典', source_link),
+        ('元ファイル', _escape(case.get('source_file', ''))),
+        ('出典のSHA-256', f'<code>{_escape(case.get("source_sha256", ""))}</code>'),
+        ('電文数', _escape(case['record_count'])),
+        ('復号の基準時刻', '<br>'.join(_escape(value) for value in case.get('reference_times', ()))),
+    ]
     metadata = ''.join(f'<div><dt>{key}</dt><dd>{value}</dd></div>' for key, value in rows if value)
     text = case.get('report_text', '')
     body = f'<h4>電文のテキスト</h4><pre>{_escape(text)}</pre>' if text else ''
     post_text = case.get('post_text')
-    post = ('<details class="source-details post-details"><summary>投稿本文</summary>'
-            f'<div class="details-content"><pre>{_escape(post_text)}</pre></div></details>\n  '
-            if post_text else '')
+    post = (
+        '<details class="source-details post-details"><summary>投稿本文</summary>'
+        f'<div class="details-content"><pre>{_escape(post_text)}</pre></div></details>\n  '
+        if post_text
+        else ''
+    )
     paths = _local_path(case['records_path'])
     reference = ''
     if case.get('cancel_reference_path'):
         reference_path = _local_path(case['cancel_reference_path'])
-        reference = (f'<p class="date-note">{_escape(case.get("cancel_reference_note", ""))}</p>'
-                     f'<a class="records-link" href="{reference_path}" target="_blank" rel="noopener">'
-                     '確認済み参照入力JSONを開く ↗</a>')
+        reference = (
+            f'<p class="date-note">{_escape(case.get("cancel_reference_note", ""))}</p>'
+            f'<a class="records-link" href="{reference_path}" target="_blank" rel="noopener">'
+            '確認済み参照入力JSONを開く ↗</a>'
+        )
     previous_source = _previous_source(case) if baseline else ''
     return f'''<article class="case" id="{slug}" {attributes}>
   <header class="case-heading">
@@ -422,7 +530,7 @@ def _case(case, index, published_version, *, baseline=False):
 </article>'''
 
 
-_CSS = '''
+_CSS = """
 :root{color-scheme:light;--bg:#f3f5f7;--paper:#fff;--ink:#17232f;--muted:#576574;--line:#dce2e8;--blue:#1d608e;--preview:#64538d}
 *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:1rem}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 system-ui,-apple-system,"Noto Sans CJK JP","Yu Gothic",sans-serif}
 a{color:var(--blue);text-underline-offset:3px}button,input,select{font:inherit}button,select{cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #3c87bd;outline-offset:4px}
@@ -436,28 +544,28 @@ main{padding-top:24px;padding-bottom:50px}.toolbar{padding:20px;background:var(-
 @media(max-width:1000px){.header-inner,main,.page-footer{padding-left:24px;padding-right:24px}.filters{grid-template-columns:repeat(4,1fr)}.filters .search{grid-column:1/-1}.case-heading{padding:20px 20px 0}.case-labels{padding-left:20px;padding-right:20px}.description{margin-left:20px;margin-right:20px}.comparison-grid{padding-left:20px;padding-right:20px;gap:14px}.case h2{font-size:21px}}
 @media(max-width:680px){.header-inner,main,.page-footer{padding-left:16px;padding-right:16px}.header-inner{padding-top:24px;padding-bottom:21px}.heading-line{align-items:flex-start}.heading-line h1{font-size:26px}.heading-line a{font-size:11px;padding-top:7px}.intro{font-size:13px}.notice{font-size:11px;align-items:flex-start;gap:7px}.notice::before{margin-top:6px}.toolbar{padding:15px}.filters{grid-template-columns:1fr 1fr;gap:10px}.toolbar-top{align-items:flex-start}.toolbar-top p{font-size:12px}.toolbar-top strong{font-size:16px}.case-heading{padding:17px 16px 0}.case h2{font-size:20px}.case-labels{padding-left:16px;padding-right:16px;gap:5px;font-size:11px}.record-count{margin-left:0}.description{margin:10px 16px 16px;font-size:12px}.comparison-grid{grid-template-columns:1fr;padding:0 16px 17px;gap:19px}.source-details summary{padding:11px 16px}.details-content{padding:16px}.details-content dl>div{grid-template-columns:1fr;gap:1px;margin-bottom:11px}.page-footer{display:block}.page-footer p+p{margin-top:7px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-'''
+"""
 
 
-_CSS += '''
+_CSS += """
 body[data-view-mode="posts"] .case[data-has-posts="true"] .image-only,body[data-view-mode="images"] .post-view,body[data-view-mode="images"] .post-unavailable{display:none}
 .post-view{padding:0 24px 24px}.post-unavailable,.post-empty{margin:0 24px 20px;color:var(--muted);font-size:13px}.post-empty{margin:0;padding:24px;border:1px dashed var(--line);border-radius:8px;text-align:center}.post-unit+.post-unit{border-top:1px solid var(--line);padding-top:22px;margin-top:26px}.post-unit-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:14px}.post-unit-heading h3{font-size:15px;margin:0}.post-unit-heading p{margin:0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.post-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}.post-grid.single{grid-template-columns:minmax(0,1fr)}.post-comparison{min-width:0}.post-comparison h4{margin:0;font-size:13px}.post-viewport{min-width:0}.post-viewport:focus-visible{outline:3px solid #3c87bd;outline-offset:2px}.post-frame{width:100%;padding:16px;border:1px solid #cbd5df;border-radius:10px;background:#fff;overflow:hidden}.post-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.7}.post-attachment{display:inline-grid;max-width:100%;place-items:center;vertical-align:middle;line-height:0}.post-attachment img{display:block;width:auto;height:auto;max-width:calc(100% - 1.5em);max-height:20em;margin:.5em;border:1px solid lightgray;border-radius:5px}.post-attachment-error{display:inline-block;width:100%;vertical-align:top;white-space:normal;margin:0;padding:20px;background:#fff7f8;border-top:1px dashed #d0a7ae;color:#873b49;font-size:13px;overflow-wrap:anywhere}.post-attachment-error-detail{display:block;margin-top:8px}.post-note{font-size:12px;color:var(--muted);margin:0 0 16px}.reason-scope{font-size:12px;color:var(--muted);margin:12px 0 0}
 .post-fold{position:relative}.post-fold[data-folded="true"] .post-clip{max-height:30rem;overflow:hidden}.post-toggle{display:block;width:100%;padding:.5rem;border:0;background:#fff;color:var(--blue)}.post-fold[data-folded="true"] .post-toggle{position:absolute;bottom:0;left:0;padding:2.2rem .5rem .5rem;background:linear-gradient(transparent,#fff 55%)}
 body[data-image-width] .post-viewport{overflow-x:auto;overscroll-behavior-x:contain;padding-bottom:6px}body[data-image-width] .post-frame{width:var(--image-width);margin-inline:auto}
 @media(max-width:1000px){.post-view{padding-left:20px;padding-right:20px}.post-grid{gap:14px}}
 @media(max-width:680px){.post-view{padding:0 16px 18px}.post-grid{grid-template-columns:minmax(0,1fr);gap:20px}.post-unit-heading{align-items:flex-start;flex-direction:column;gap:3px}.post-note{font-size:11px}.post-unavailable{margin-left:16px;margin-right:16px}}
-'''
+"""
 
 
-_CSS += '''
+_CSS += """
 .image-alt{margin-top:10px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.image-alt summary{cursor:pointer}.image-alt-text{white-space:pre-wrap;padding:10px 12px;margin-top:6px;background:#f5f7f9;border:1px solid var(--line);border-radius:5px}.image-alt p{margin:7px 0 0}.alt-recording{font-size:11px;margin-left:8px;color:#74818d}body[data-image-width] .image-alt{max-width:var(--image-width);margin-left:auto;margin-right:auto}
 .baseline-info{padding:12px 14px;background:#f3f6f9;border:1px solid var(--line);border-radius:6px;margin-top:14px;font-size:12px;color:var(--muted)}.baseline-info p{margin:0}.baseline-info p+p{margin-top:5px}.baseline-info a{margin-left:10px}.baseline-unmatched{margin-top:8px}.baseline-unmatched summary{cursor:pointer}.baseline-unmatched ul{margin:7px 0 0;padding-left:20px}.baseline-unmatched code{font-size:11px;margin-left:6px}.comparison-notice{margin:0 24px 18px;padding:12px 14px;background:#f5f7f9;border:1px solid var(--line);border-radius:6px;font-size:13px}.comparison-notice>div{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.comparison-notice p{margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:12px}.comparison-status{font-weight:650;padding:2px 8px;border-radius:4px;border:1px solid #d0dbe4;background:#edf2f6;color:#415568}.comparison-status.changed{background:#fff6e8;color:#80581e;border-color:#e9d5b5}.comparison-status.input_changed{background:#f3eefb;color:#665085;border-color:#ded4ec}.comparison-status.added{background:#edf6f1;color:#276857;border-color:#d0e4d9}.comparison-change{padding:1px 7px;border:1px solid var(--line);border-radius:4px;background:#fff;font-size:11px}.baseline-post-view>.comparison-notice{margin-left:0;margin-right:0}.baseline-post-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}.baseline-column{min-width:0}.baseline-column-heading{font-size:15px;margin:0 0 16px;padding-bottom:9px;border-bottom:2px solid var(--line)}.previous>.baseline-column-heading,.previous .image-heading h3{color:var(--blue)}.current>.baseline-column-heading,.current .image-heading h3{color:var(--preview)}.baseline-unavailable{padding:24px;margin:0;border:1px dashed var(--line);border-radius:6px;color:var(--muted);font-size:13px}.filters .comparison-filter{grid-column:1/-1}.comparison-counts{margin-top:14px;font-size:12px;color:var(--muted)}.comparison-counts p{margin:0 0 6px}.comparison-counts ul{display:flex;gap:6px 18px;flex-wrap:wrap;list-style:none;padding:0;margin:0}.comparison-counts strong{color:var(--ink)}
 @media(max-width:1000px){.comparison-notice{margin-left:20px;margin-right:20px}.baseline-post-grid{gap:14px}}
 @media(max-width:680px){.comparison-notice{margin-left:16px;margin-right:16px}.baseline-post-grid{grid-template-columns:minmax(0,1fr);gap:24px}.baseline-info a{display:block;margin:4px 0 0}}
-'''
+"""
 
 
-_JS = '''
+_JS = """
 (() => {
   const form = document.getElementById('filters');
   const cards = Array.from(document.querySelectorAll('.case'));
@@ -608,7 +716,7 @@ _JS = '''
   updateImageWidth();
   updateViewMode();
 })();
-'''
+"""
 
 
 def render_html(manifest):
@@ -625,52 +733,76 @@ def render_html(manifest):
             previous = case.get('comparison', {}).get('previous')
             if previous is not None and not isinstance(previous, dict):
                 raise ValueError('Previous gallery case must be an object or null')
-    has_post_data = any('posts' in case or (has_baseline and
-                        'posts' in (case.get('comparison', {}).get('previous') or {})) for case in cases)
+    has_post_data = any(
+        'posts' in case or (has_baseline and 'posts' in (case.get('comparison', {}).get('previous') or {}))
+        for case in cases
+    )
     default_mode = 'posts' if has_post_data else 'images'
     published_version = manifest.get('published_version', '公開済み版')
     comparison = any('published' in case['images'] for case in cases)
-    intro = (f'同じ入力データで、公開済み {_escape(published_version)} と作業版を比較できます。'
-             if comparison else '作業版の画像と、受信内容に応じた表示理由を確認できます。')
+    intro = (
+        f'同じ入力データで、公開済み {_escape(published_version)} と作業版を比較できます。'
+        if comparison
+        else '作業版の画像と、受信内容に応じた表示理由を確認できます。'
+    )
     if has_post_data:
-        intro = ('投稿本文と添付画像を、投稿単位で確認できます。'
-                 '「画像のみ」に切り替えると画像と表示理由を確認できます。')
+        intro = '投稿本文と添付画像を、投稿単位で確認できます。「画像のみ」に切り替えると画像と表示理由を確認できます。'
         if comparison:
             intro += f' 公開済み {_escape(published_version)} と作業版も比較できます。'
     if has_baseline:
-        intro = ('前回の作業版と今回の作業版を比較できます。'
-                 '「画像のみ」と「投稿全体」で、比較する内容を切り替えられます。'
-                 if has_post_data else '前回の作業版と今回の作業版の画像を比較できます。')
+        intro = (
+            '前回の作業版と今回の作業版を比較できます。「画像のみ」と「投稿全体」で、比較する内容を切り替えられます。'
+            if has_post_data
+            else '前回の作業版と今回の作業版の画像を比較できます。'
+        )
     baseline_info = ''
     if has_baseline:
         path = _local_path(baseline['manifest_path'])
-        working_tree = (' · 未コミットの変更を含む' if baseline.get('working_tree') is True
-                        else ' · 未コミットの変更なし' if baseline.get('working_tree') is False else '')
-        baseline_info = ('<div class="baseline-info"><p>前回のコード：'
-                         f'<code>{_escape(baseline.get("commit") or "記録なし")}</code>{working_tree}'
-                         f'<a href="{path}" target="_blank" rel="noopener">前回の一覧データ JSON ↗</a></p>'
-                         '<p>同じ入力での変化を「変更あり」として表示します。入力が異なるケースは別に示します。</p>')
+        working_tree = (
+            ' · 未コミットの変更を含む'
+            if baseline.get('working_tree') is True
+            else ' · 未コミットの変更なし'
+            if baseline.get('working_tree') is False
+            else ''
+        )
+        baseline_info = (
+            '<div class="baseline-info"><p>前回のコード：'
+            f'<code>{_escape(baseline.get("commit") or "記録なし")}</code>{working_tree}'
+            f'<a href="{path}" target="_blank" rel="noopener">前回の一覧データ JSON ↗</a></p>'
+            '<p>同じ入力での変化を「変更あり」として表示します。入力が異なるケースは別に示します。</p>'
+        )
         unmatched = baseline.get('unmatched_cases', [])
         if unmatched:
-            entries = ''.join(f'<li>{_escape(case["title"])}<code>{_escape(case["slug"])}</code></li>'
-                              for case in unmatched)
-            baseline_info += ('<details class="baseline-unmatched"><summary>'
-                              f'今回の比較対象にない前回ケース（{len(unmatched)}件）</summary>'
-                              '<p>今回の選択範囲に含まれない前回ケースです。</p>'
-                              f'<ul>{entries}</ul></details>')
+            entries = ''.join(
+                f'<li>{_escape(case["title"])}<code>{_escape(case["slug"])}</code></li>' for case in unmatched
+            )
+            baseline_info += (
+                '<details class="baseline-unmatched"><summary>'
+                f'今回の比較対象にない前回ケース（{len(unmatched)}件）</summary>'
+                '<p>今回の選択範囲に含まれない前回ケースです。</p>'
+                f'<ul>{entries}</ul></details>'
+            )
         baseline_info += '</div>'
     build_info = ''
     if manifest.get('commit'):
-        working_tree = (' · 未コミットの変更を含む' if manifest.get('working_tree') is True
-                        else ' · 未コミットの変更なし' if manifest.get('working_tree') is False else '')
-        build_info = (f'<p class="build-info">{"今回のコード" if has_baseline else "コード"}：'
-                      f'<code>{_escape(manifest["commit"])}</code>'
-                      f'{working_tree}</p>')
+        working_tree = (
+            ' · 未コミットの変更を含む'
+            if manifest.get('working_tree') is True
+            else ' · 未コミットの変更なし'
+            if manifest.get('working_tree') is False
+            else ''
+        )
+        build_info = (
+            f'<p class="build-info">{"今回のコード" if has_baseline else "コード"}：'
+            f'<code>{_escape(manifest["commit"])}</code>'
+            f'{working_tree}</p>'
+        )
     slugs = [case['slug'] for case in cases]
     if len(set(slugs)) != len(slugs):
         raise ValueError('Gallery case IDs must be unique')
-    rows = '\n'.join(_case(case, index, published_version, baseline=has_baseline)
-                     for index, case in enumerate(cases, 1))
+    rows = '\n'.join(
+        _case(case, index, published_version, baseline=has_baseline) for index, case in enumerate(cases, 1)
+    )
     filters = ''.join(
         f'<label>{label}<select id="{element}" name="{element}"><option value="">すべて</option>'
         f'{_options((case[key] for case in cases), labels)}</select></label>'
@@ -678,7 +810,9 @@ def render_html(manifest):
             ('category', 'category', '情報の種類', CATEGORIES),
             ('source_kind', 'source-kind', 'データの由来', SOURCES),
             ('classification', 'classification', '電文の区分', CLASSIFICATIONS),
-            ('state', 'state', '状態', STATES)))
+            ('state', 'state', '状態', STATES),
+        )
+    )
     reason_labels, reason_counts = {}, {}
     for case in cases:
         image_items = dict(_reason_items(case['images'].get('preview', {})))
@@ -687,54 +821,76 @@ def render_html(manifest):
             for code, label in items.items():
                 reason_labels.setdefault(code, label)
                 reason_counts.setdefault(code, 0)
-        for code in (post_items if has_post_data else image_items):
+        for code in post_items if has_post_data else image_items:
             reason_counts[code] += 1
     reason_options = ''.join(
         f'<option value="{_escape(code)}" data-label="{_escape(label)}">'
         f'{_escape(label)}（{reason_counts[code]}件）</option>'
-        for code, label in reason_labels.items())
+        for code, label in reason_labels.items()
+    )
     version_label = '今回の作業版' if has_baseline else '作業版'
-    filters += (f'<label class="reason-filter">表示理由・記録状態（{version_label}）'
-                '<select id="reason" name="reason"><option value="">すべて</option>'
-                f'{reason_options}</select></label>')
+    filters += (
+        f'<label class="reason-filter">表示理由・記録状態（{version_label}）'
+        '<select id="reason" name="reason"><option value="">すべて</option>'
+        f'{reason_options}</select></label>'
+    )
     reason_totals = ''.join(
-        f'<li>{_escape(label)}：<strong data-reason-count="{_escape(code)}">'
-        f'{reason_counts[code]}</strong> 件</li>' for code, label in reason_labels.items())
-    reason_summary = (f'<details class="reason-summary"><summary>{version_label}の理由別件数</summary>'
-                      '<p>理由以外の検索条件を適用した件数です。複数の理由を持つ画像は各理由に数えます。'
-                      '描画エラーは表示の切替と分けて集計します。</p>'
-                      f'<ul>{reason_totals}</ul></details>')
+        f'<li>{_escape(label)}：<strong data-reason-count="{_escape(code)}">{reason_counts[code]}</strong> 件</li>'
+        for code, label in reason_labels.items()
+    )
+    reason_summary = (
+        f'<details class="reason-summary"><summary>{version_label}の理由別件数</summary>'
+        '<p>理由以外の検索条件を適用した件数です。複数の理由を持つ画像は各理由に数えます。'
+        '描画エラーは表示の切替と分けて集計します。</p>'
+        f'<ul>{reason_totals}</ul></details>'
+    )
     comparison_summary = ''
     if has_baseline:
         mode = 'posts' if has_post_data else 'images'
-        comparison_counts = {status: sum(_comparison_result(case, mode)['status'] == status for case in cases)
-                             for status in COMPARISON_STATUSES}
-        options = ''.join(f'<option value="{status}" data-label="{label}">'
-                          f'{label}（{comparison_counts[status]}件）</option>'
-                          for status, label in COMPARISON_STATUSES.items())
-        filters += ('<label class="comparison-filter">前回との比較'
-                    '<select id="comparison-status" name="comparison-status"><option value="">すべて</option>'
-                    f'{options}</select></label>')
-        totals = ''.join(f'<li>{label}：<strong data-comparison-count="{status}">'
-                         f'{comparison_counts[status]}</strong> 件</li>'
-                         for status, label in COMPARISON_STATUSES.items())
-        comparison_summary = ('<div class="comparison-counts"><p id="comparison-scope">前回との比較：'
-                              f'{"投稿全体" if has_post_data else "画像のみ"}。比較状態以外の検索条件を適用した件数です。'
-                              f'</p><ul>{totals}</ul></div>')
-    mode_options = ('<label for="view-mode">表示内容<select id="view-mode">'
-                    f'<option value="images"{" selected" if not has_post_data else ""}>画像のみ</option>'
-                    f'<option value="posts"{" selected" if has_post_data else " disabled"}>投稿全体</option>'
-                    '</select></label>')
-    post_note = ('<p class="post-note">画像有効・履歴なしで、入力が待機時間内に揃った場合の'
-                 'オフライン投稿例です。添付画像はローカルPNGで表示しています。'
-                 '本文と画像はnostterの通常TL相当で表示し、長い投稿は「もっと見る」で全体を開けます。</p>'
-                 if has_post_data else '')
+        comparison_counts = {
+            status: sum(_comparison_result(case, mode)['status'] == status for case in cases)
+            for status in COMPARISON_STATUSES
+        }
+        options = ''.join(
+            f'<option value="{status}" data-label="{label}">{label}（{comparison_counts[status]}件）</option>'
+            for status, label in COMPARISON_STATUSES.items()
+        )
+        filters += (
+            '<label class="comparison-filter">前回との比較'
+            '<select id="comparison-status" name="comparison-status"><option value="">すべて</option>'
+            f'{options}</select></label>'
+        )
+        totals = ''.join(
+            f'<li>{label}：<strong data-comparison-count="{status}">{comparison_counts[status]}</strong> 件</li>'
+            for status, label in COMPARISON_STATUSES.items()
+        )
+        comparison_summary = (
+            '<div class="comparison-counts"><p id="comparison-scope">前回との比較：'
+            f'{"投稿全体" if has_post_data else "画像のみ"}。比較状態以外の検索条件を適用した件数です。'
+            f'</p><ul>{totals}</ul></div>'
+        )
+    mode_options = (
+        '<label for="view-mode">表示内容<select id="view-mode">'
+        f'<option value="images"{" selected" if not has_post_data else ""}>画像のみ</option>'
+        f'<option value="posts"{" selected" if has_post_data else " disabled"}>投稿全体</option>'
+        '</select></label>'
+    )
+    post_note = (
+        '<p class="post-note">画像有効・履歴なしで、入力が待機時間内に揃った場合の'
+        'オフライン投稿例です。添付画像はローカルPNGで表示しています。'
+        '本文と画像はnostterの通常TL相当で表示し、長い投稿は「もっと見る」で全体を開けます。</p>'
+        if has_post_data
+        else ''
+    )
     scope = f'{"投稿全体の添付画像" if has_post_data else "画像のみの表示"}（{version_label}）'
     scope_note = f'<p id="reason-scope" class="reason-scope">集計対象：{scope}</p>'
     categories = len({case['category'] for case in cases})
-    license_link = (f'<br><a href="{_local_path(manifest["source_license_path"])}" '
-                    'target="_blank" rel="noopener">受信ログのライセンス</a>'
-                    if manifest.get('source_license_path') else '')
+    license_link = (
+        f'<br><a href="{_local_path(manifest["source_license_path"])}" '
+        'target="_blank" rel="noopener">受信ログのライセンス</a>'
+        if manifest.get('source_license_path')
+        else ''
+    )
     return f'''<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>画像ギャラリー | Shirasu</title>

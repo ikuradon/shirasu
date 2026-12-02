@@ -19,7 +19,7 @@ RECEIVED_AT = datetime(2026, 11, 8, tzinfo=UTC)
 def ubx_frame(sentence, gnss=5, signal=1):
     data = bytes.fromhex(sentence.split(',')[2].split('*')[0] + '0')
     payload = bytes((gnss, 1, signal, 0, 8, 0, 2, 0))
-    payload += b''.join(data[offset:offset + 4][::-1] for offset in range(0, 32, 4))
+    payload += b''.join(data[offset : offset + 4][::-1] for offset in range(0, 32, 4))
     message = b'\xb5\x62\x02\x13' + struct.pack('<H', len(payload)) + payload
     a = b = 0
     for byte in message[2:]:
@@ -46,10 +46,15 @@ class PreviewTests(unittest.TestCase):
     def run_preview(self, data, input_format='nmea', **kwargs):
         self.stdout, self.stderr = io.StringIO(), io.StringIO()
         self.formatter = Mock(side_effect=lambda report: f'{report}\n---\nNMEA: {report.nmea}')
-        options = dict(input_format=input_format, received_at=RECEIVED_AT,
-                       message_formatter=self.formatter,
-                       report_filter=lambda report: not isinstance(report, (dcx.NullMsg, dcx.Unknown)),
-                       stdout=self.stdout, stderr=self.stderr, source_name='sample')
+        options = dict(
+            input_format=input_format,
+            received_at=RECEIVED_AT,
+            message_formatter=self.formatter,
+            report_filter=lambda report: not isinstance(report, (dcx.NullMsg, dcx.Unknown)),
+            stdout=self.stdout,
+            stderr=self.stderr,
+            source_name='sample',
+        )
         options.update(kwargs)
         stream = io.BytesIO(data) if isinstance(data, bytes) else data
         counts = preview_stream(stream, **options)
@@ -122,8 +127,10 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(type(self.formatter.call_args.args[0]).__name__, 'Marine')
 
     def test_null_and_unknown_are_decoded_but_never_formatted(self):
-        for kind, data in (('nmea', (NULL + '\n' + UNKNOWN + '\n').encode()),
-                           ('ubx', ubx_frame(NULL) + ubx_frame(UNKNOWN))):
+        for kind, data in (
+            ('nmea', (NULL + '\n' + UNKNOWN + '\n').encode()),
+            ('ubx', ubx_frame(NULL) + ubx_frame(UNKNOWN)),
+        ):
             with self.subTest(kind=kind):
                 counts = self.run_preview(data, kind)
                 self.assertEqual(counts, {'decoded': 2, 'shown': 0, 'ignored': 2, 'errors': 0})
@@ -133,8 +140,7 @@ class PreviewTests(unittest.TestCase):
     def test_empty_and_non_report_files_have_no_errors(self):
         for kind, data in (('nmea', b''), ('ubx', b''), ('nmea', b'$GPGGA,test\n'), ('ubx', b'noise')):
             with self.subTest(kind=kind, data=data):
-                self.assertEqual(self.run_preview(data, kind),
-                                 {'decoded': 0, 'shown': 0, 'ignored': 0, 'errors': 0})
+                self.assertEqual(self.run_preview(data, kind), {'decoded': 0, 'shown': 0, 'ignored': 0, 'errors': 0})
 
     def test_diagnostics_do_not_echo_raw_input_or_terminal_controls(self):
         self.run_preview((DCR[:30] + '\x1b[31m\n').encode(), source_name='file\x1b[31m\nname')
@@ -144,8 +150,10 @@ class PreviewTests(unittest.TestCase):
         self.assertNotIn(DCR[:30], diagnostic)
 
     def test_filter_and_formatter_failures_are_not_treated_as_bad_input(self):
-        for override in ({'report_filter': Mock(side_effect=RuntimeError('filter failure'))},
-                         {'message_formatter': Mock(side_effect=OSError('output failure'))}):
+        for override in (
+            {'report_filter': Mock(side_effect=RuntimeError('filter failure'))},
+            {'message_formatter': Mock(side_effect=OSError('output failure'))},
+        ):
             with self.subTest(override=next(iter(override))):
                 with self.assertRaises((RuntimeError, OSError)):
                     self.run_preview(DCR.encode(), **override)

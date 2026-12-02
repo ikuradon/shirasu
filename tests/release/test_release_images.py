@@ -15,9 +15,7 @@ from shirasu.images.protocol import make_path
 from tools.release import check_release_images as check
 
 
-PNG = base64.b64decode(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
-    '+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
 NMEA = '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05'
 ENTRIES = ((NMEA, 1794092400123),)
 TEXT = '公開受信ログの検証用本文。\n---\nNMEA: ' + NMEA
@@ -33,24 +31,55 @@ def post():
     url = check.ORIGIN + make_path(ENTRIES, check.KEY_ID, check.KEY, version='v4')
     alt = '検証用の代替テキスト。'
     content = url + '\n\n' + TEXT
-    event = signed_id({'pubkey': 'a' * 64, 'sig': 'b' * 128, 'created_at': 1, 'kind': 1,
-                       'tags': [['imeta', 'url ' + url, 'm image/png', 'alt ' + alt]], 'content': content})
-    return {'case': 'weather', 'number': 1, 'kind': 'single', 'text': TEXT,
-            'records': [list(row) for row in ENTRIES], 'record_indexes': [0], 'image_record_indexes': [0],
-            'event': event, 'url': url, 'alt': alt}
+    event = signed_id(
+        {
+            'pubkey': 'a' * 64,
+            'sig': 'b' * 128,
+            'created_at': 1,
+            'kind': 1,
+            'tags': [['imeta', 'url ' + url, 'm image/png', 'alt ' + alt]],
+            'content': content,
+        }
+    )
+    return {
+        'case': 'weather',
+        'number': 1,
+        'kind': 'single',
+        'text': TEXT,
+        'records': [list(row) for row in ENTRIES],
+        'record_indexes': [0],
+        'image_record_indexes': [0],
+        'event': event,
+        'url': url,
+        'alt': alt,
+    }
 
 
 def export():
-    return {'schema_version': 1, 'candidate_version': 'v5', 'rollback_version': 'v4',
-            'bundle_manifest_sha256': 'a' * 64, 'case_count': 1, 'post_count': 1,
-            'posts': [post()], 'transition_posts': []}
+    return {
+        'schema_version': 1,
+        'candidate_version': 'v5',
+        'rollback_version': 'v4',
+        'bundle_manifest_sha256': 'a' * 64,
+        'case_count': 1,
+        'post_count': 1,
+        'posts': [post()],
+        'transition_posts': [],
+    }
 
 
 def png_response(data=PNG):
-    return {'status': '200 OK', 'body': data, 'headers': {
-        'content-type': 'image/png', 'content-length': str(len(data)),
-        'x-content-type-options': 'nosniff', 'etag': '"' + hashlib.sha256(data).hexdigest() + '"',
-        'cache-control': 'public, max-age=31536000, immutable'}}
+    return {
+        'status': '200 OK',
+        'body': data,
+        'headers': {
+            'content-type': 'image/png',
+            'content-length': str(len(data)),
+            'x-content-type-options': 'nosniff',
+            'etag': '"' + hashlib.sha256(data).hexdigest() + '"',
+            'cache-control': 'public, max-age=31536000, immutable',
+        },
+    }
 
 
 class ReleaseImageTests(unittest.TestCase):
@@ -66,6 +95,7 @@ class ReleaseImageTests(unittest.TestCase):
 
     def test_same_event_url_body_alt_and_original_input_are_required_together(self):
         from shirasu.images import protocol as image_protocol
+
         row = post()
         path = check._attachment(row, image_protocol, entries=ENTRIES, text=TEXT, version='v4')
         self.assertEqual(check.ORIGIN + path, row['url'])
@@ -92,6 +122,7 @@ class ReleaseImageTests(unittest.TestCase):
 
     def test_text_only_events_cannot_sneak_in_an_image_or_old_alt(self):
         from shirasu.images import protocol as image_protocol
+
         row = post()
         row.update(url=None, alt=None)
         row['event'].update(content=TEXT, tags=[])
@@ -108,6 +139,7 @@ class ReleaseImageTests(unittest.TestCase):
 
     def test_footer_hashtags_match_signed_tags_exactly_for_image_and_text_only_exports(self):
         from shirasu.images import protocol as image_protocol
+
         text = TEXT.replace('\n---\n', '\n\n#QZSS #気象情報\n---\n')
         for image in (True, False):
             row = post()
@@ -115,15 +147,18 @@ class ReleaseImageTests(unittest.TestCase):
             metadata = row['event']['tags'] if image else []
             entries = ENTRIES if image else ()
             row['text'] = text
-            row['event'].update(content=row['url'] + '\n\n' + text if image else text,
-                                tags=t_tags + metadata)
+            row['event'].update(content=row['url'] + '\n\n' + text if image else text, tags=t_tags + metadata)
             if not image:
                 row.update(url=None, alt=None)
             signed_id(row['event'])
             check._attachment(row, image_protocol, entries=entries, text=text)
-            for tags in (metadata, t_tags[:1] + metadata,
-                         t_tags + [['t', '津波']] + metadata,
-                         list(reversed(t_tags)) + metadata, t_tags + t_tags + metadata):
+            for tags in (
+                metadata,
+                t_tags[:1] + metadata,
+                t_tags + [['t', '津波']] + metadata,
+                list(reversed(t_tags)) + metadata,
+                t_tags + t_tags + metadata,
+            ):
                 wrong = deepcopy(row)
                 wrong['event']['tags'] = tags
                 signed_id(wrong['event'])
@@ -132,11 +167,14 @@ class ReleaseImageTests(unittest.TestCase):
 
     def test_old_untagged_exports_do_not_import_new_footer_module_or_accept_added_tags(self):
         from shirasu.images import protocol as image_protocol
+
         original_import = builtins.__import__
+
         def guarded(name, *args, **kwargs):
             if name == 'shirasu.reports.publication':
                 raise AssertionError('An old untagged export must not load the new parser')
             return original_import(name, *args, **kwargs)
+
         row = post()
         with patch('builtins.__import__', side_effect=guarded):
             check._attachment(row, image_protocol, entries=ENTRIES, text=TEXT)
@@ -147,6 +185,7 @@ class ReleaseImageTests(unittest.TestCase):
 
     def test_archived_attachment_position_remains_valid_without_rewriting_signed_content(self):
         from shirasu.images import protocol as image_protocol
+
         row = post()
         row['event']['content'] = TEXT.replace('\n---\n', '\n\n' + row['url'] + '\n---\n')
         signed_id(row['event'])
@@ -158,10 +197,14 @@ class ReleaseImageTests(unittest.TestCase):
 
     def test_current_transition_requires_a_single_url_at_a_known_position(self):
         from shirasu.images import protocol as image_protocol
+
         row = post()
         check._attachment(row, image_protocol, entries=ENTRIES)
-        for content in (TEXT + '\n\n' + row['url'], row['url'] + '\n' + TEXT,
-                        row['event']['content'] + '\n\n' + row['url']):
+        for content in (
+            TEXT + '\n\n' + row['url'],
+            row['url'] + '\n' + TEXT,
+            row['event']['content'] + '\n\n' + row['url'],
+        ):
             changed = deepcopy(row)
             changed['event']['content'] = content
             signed_id(changed['event'])
@@ -176,9 +219,14 @@ class ReleaseImageTests(unittest.TestCase):
         self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest())
         with self.assertRaisesRegex(ValueError, 'another candidate'):
             check._export(path, manifest={'manifest_sha256': 'b' * 64})
-        for field, replacement in (('record_indexes', [False]), ('record_indexes', [1]),
-                                   ('record_indexes', [0, 0]), ('image_record_indexes', [1]),
-                                   ('number', 2), ('text', '本文だけ')):
+        for field, replacement in (
+            ('record_indexes', [False]),
+            ('record_indexes', [1]),
+            ('record_indexes', [0, 0]),
+            ('image_record_indexes', [1]),
+            ('number', 2),
+            ('text', '本文だけ'),
+        ):
             wrong = deepcopy(value)
             wrong['posts'][0][field] = replacement
             with self.subTest(field=field, value=replacement), self.assertRaises(ValueError):
@@ -251,19 +299,27 @@ class ReleaseImageTests(unittest.TestCase):
 
     def test_legacy_comparison_cannot_pass_when_png_or_old_signed_url_changes(self):
         from shirasu.images import protocol as image_protocol
+
         records = []
         image = check._png_response(png_response(), (1, 1))
         for version, case in check.LEGACY_CASES:
-            records.append({'version': version, 'case': case, 'entries': [list(row) for row in ENTRIES],
-                            'url': check.ORIGIN + make_path(ENTRIES, check.KEY_ID, check.KEY, version=version),
-                            **image})
-        baseline = {'schema_version': 1, 'mode': 'legacy', 'receiver_export_sha256': 'e' * 64,
-                    'records': records}
+            records.append(
+                {
+                    'version': version,
+                    'case': case,
+                    'entries': [list(row) for row in ENTRIES],
+                    'url': check.ORIGIN + make_path(ENTRIES, check.KEY_ID, check.KEY, version=version),
+                    **image,
+                }
+            )
+        baseline = {'schema_version': 1, 'mode': 'legacy', 'receiver_export_sha256': 'e' * 64, 'records': records}
         # The response is independently checked; replace only the fixed pixel
         # dimensions here so no actual map renderer is needed by this unit test.
-        with patch.object(check, '_request', return_value=png_response()), \
-                patch.object(check, '_png_response', return_value=image), \
-                patch('builtins.print'):
+        with (
+            patch.object(check, '_request', return_value=png_response()),
+            patch.object(check, '_png_response', return_value=image),
+            patch('builtins.print'),
+        ):
             result = check._compare_legacy(self.save(baseline), 'e' * 64, image_protocol, object())
             self.assertEqual(len(result['records']), 5)
             wrong = deepcopy(baseline)

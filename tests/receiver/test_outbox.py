@@ -242,10 +242,10 @@ class OutboxTests(unittest.TestCase):
             box.set_status_many({'running': False, '': 1}, 11)
         self.assertEqual(box.snapshot(12)['status'], {'running': True, 'heartbeat': 10})
         # A failure while SQLite writes the rows also leaves the earlier rows unchanged.
-        box.connection.execute('''
+        box.connection.execute("""
             CREATE TEMP TRIGGER fail_status BEFORE INSERT ON status WHEN NEW.name = 'heartbeat'
             BEGIN SELECT RAISE(ABORT, 'disk refused the row'); END
-        ''')
+        """)
         with self.assertRaisesRegex(sqlite3.IntegrityError, 'disk refused'):
             box.set_status_many({'running': False, 'heartbeat': 13}, 13)
         self.assertEqual(box.snapshot(14)['status'], {'running': True, 'heartbeat': 10})
@@ -292,11 +292,21 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(pending['total'], 2)
         self.assertEqual(pending['events'][0]['key'], 'new')
         retry = read_history(self.path, state='pending')['events'][1]
-        self.assertEqual(retry, {
-            'key': 'retry', 'event_id': 'retry-event', 'event_json': signed_note('retry-event'),
-            'state': 'pending', 'attempts': 1, 'created_at': 31, 'last_seen': 31,
-            'next_attempt_at': 37, 'sent_at': None, 'last_error': 'relay offline',
-        })
+        self.assertEqual(
+            retry,
+            {
+                'key': 'retry',
+                'event_id': 'retry-event',
+                'event_json': signed_note('retry-event'),
+                'state': 'pending',
+                'attempts': 1,
+                'created_at': 31,
+                'last_seen': 31,
+                'next_attempt_at': 37,
+                'sent_at': None,
+                'last_error': 'relay offline',
+            },
+        )
         sent = read_history(self.path, state='sent')
         self.assertEqual(sent['total'], 1)
         self.assertEqual(sent['events'][0]['sent_at'], 11)
@@ -360,8 +370,11 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(read_history(self.path)['total'], 2)
 
     def test_history_missing_database_and_invalid_filters_create_nothing(self):
-        for options in ({'state': 'unknown'}, {'state': "pending' OR 1=1 --"},
-                        *({'limit': value} for value in (0, -1, 1001, True, 1.5, '20'))):
+        for options in (
+            {'state': 'unknown'},
+            {'state': "pending' OR 1=1 --"},
+            *({'limit': value} for value in (0, -1, 1001, True, 1.5, '20')),
+        ):
             with self.subTest(options=options):
                 with self.assertRaises(ValueError):
                     read_history(self.path, **options)
@@ -417,9 +430,13 @@ class OutboxTests(unittest.TestCase):
         self.enqueue(first, 'first', 10, first_id)
         second = self.open('account-b')
         self.enqueue(second, 'second', 11, second_id)
-        self.assertEqual(read_event(self.path, first_id[:12]), {
-            'identity': 'account-b', 'event': read_history(self.path)['events'][0],
-        })
+        self.assertEqual(
+            read_event(self.path, first_id[:12]),
+            {
+                'identity': 'account-b',
+                'event': read_history(self.path)['events'][0],
+            },
+        )
         self.assertEqual(read_event(self.path, first_id[:12], identity='account-a')['event']['event_id'], first_id)
         for identity in (None, "' OR 1=1 --"):
             with self.subTest(identity=identity):
@@ -449,8 +466,19 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(read_event(self.path, pending_id), pending)
 
     def test_event_lookup_validates_ids_before_opening_storage_and_never_creates_missing_database(self):
-        for value in ('', 'a' * 11, 'a' * 65, 'g' * 12, 'a' * 11 + '%',
-                      'a' * 11 + '_', "' OR 1=1 --", 'a' * 12 + '\n', None, 12, True):
+        for value in (
+            '',
+            'a' * 11,
+            'a' * 65,
+            'g' * 12,
+            'a' * 11 + '%',
+            'a' * 11 + '_',
+            "' OR 1=1 --",
+            'a' * 12 + '\n',
+            None,
+            12,
+            True,
+        ):
             with self.subTest(value=value):
                 with patch('shirasu.outbox.sqlite3.connect') as connect:
                     with self.assertRaisesRegex(ValueError, '12〜64文字の16進数'):

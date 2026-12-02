@@ -35,18 +35,16 @@ class FloodContextTests(unittest.TestCase):
     def test_internal_prefecture_borders_are_faint_unfilled_and_beneath_warning_lines(self):
         _, figure = self.capture(sample('flood'))
         ax = figure.axes[0]
-        outlines = [artist for artist in ax.collections
-                    if artist.get_gid() == 'preview-prefecture-boundaries']
+        outlines = [artist for artist in ax.collections if artist.get_gid() == 'preview-prefecture-boundaries']
         self.assertEqual(len(outlines), 1)
-        outline, = outlines
+        (outline,) = outlines
         self.assertIsInstance(outline, LineCollection)
         self.assertTrue(outline.get_segments())
-        self.assertEqual(len(outline.get_facecolors()), 0,
-                         'Prefectures provide context, not a filled hazard footprint')
+        self.assertEqual(len(outline.get_facecolors()), 0, 'Prefectures provide context, not a filled hazard footprint')
         colors = outline.get_colors()
         self.assertEqual(len(colors), 1, 'Every prefecture must have the same neutral style')
-        self.assertTrue(0 < colors[0, 3] < .75, 'Boundaries must remain subdued')
-        self.assertLess(max(colors[0, :3]) - min(colors[0, :3]), .2)
+        self.assertTrue(0 < colors[0, 3] < 0.75, 'Boundaries must remain subdued')
+        self.assertLess(max(colors[0, :3]) - min(colors[0, :3]), 0.2)
         for line in self.reaches(figure).values():
             self.assertLess(outline.get_zorder(), line.get_zorder())
             self.assertLess(max(outline.get_linewidths()), line.get_linewidth())
@@ -60,8 +58,9 @@ class FloodContextTests(unittest.TestCase):
             data = (assets / filename).read_bytes()
             self.assertEqual(hashlib.sha256(data).hexdigest(), manifest[filename]['sha256'])
             self.assertEqual(len(data), manifest[filename]['bytes'])
-        self.assertEqual(manifest[name]['source_sha256'],
-                         '5f36a66e2a2bbdc2eb04d4c7be0dc9d710903040d4b721716a0b1368d80da235')
+        self.assertEqual(
+            manifest[name]['source_sha256'], '5f36a66e2a2bbdc2eb04d4c7be0dc9d710903040d4b721716a0b1368d80da235'
+        )
         collection = json.loads(zlib.decompress((assets / name).read_bytes()))
         self.assertEqual(collection['type'], 'FeatureCollection')
         features = collection['features']
@@ -77,8 +76,7 @@ class FloodContextTests(unittest.TestCase):
         for feature in features:
             geometry = feature['geometry']
             self.assertIn(geometry['type'], ('LineString', 'MultiLineString'))
-            lines = ([geometry['coordinates']] if geometry['type'] == 'LineString'
-                     else geometry['coordinates'])
+            lines = [geometry['coordinates']] if geometry['type'] == 'LineString' else geometry['coordinates']
             for line in lines:
                 vertices.update((round(lon, 8), round(float(base._my(lat)), 8)) for lon, lat in line)
         for line in outline.get_segments():
@@ -100,7 +98,7 @@ class FloodContextTests(unittest.TestCase):
         main = figure.axes[0]
         locators = [ax for ax in figure.axes if ax.get_gid() == 'preview-locator']
         self.assertEqual(len(locators), 1)
-        locator, = locators
+        (locator,) = locators
         # The main axes continue underneath the information overlay. The inset
         # belongs to the lower right of the *visible map*, left of that overlay.
         main_box, locator_box = main.get_position(), locator.get_position()
@@ -110,11 +108,10 @@ class FloodContextTests(unittest.TestCase):
         self.assertLess(locator_box.y1, (main_box.y0 + main_box.y1) / 2)
         frames = [patch for patch in locator.patches if patch.get_gid() == 'preview-main-extent']
         self.assertEqual(len(frames), 1)
-        frame, = frames
+        (frame,) = frames
         left, right = main.get_xlim()
         bottom, top = main.get_ylim()
-        right = main.transData.inverted().transform(
-            figure.transFigure.transform((wide.PANEL_X, 0)))[0]
+        right = main.transData.inverted().transform(figure.transFigure.transform((wide.PANEL_X, 0)))[0]
         np.testing.assert_allclose(frame.get_bbox().extents, (left, bottom, right, top), rtol=0, atol=1e-10)
         west, east = locator.get_xlim()
         south, north = locator.get_ylim()
@@ -147,9 +144,8 @@ class FloodContextTests(unittest.TestCase):
         _, figure = self.capture(records)
         main = figure.axes[0]
         renderer = figure.canvas.get_renderer()
-        locator, = [ax for ax in figure.axes if ax.get_gid() == 'preview-locator']
-        caption_boxes = [text.get_window_extent(renderer) for text in figure.texts
-                         if text.get_gid() == 'wide-locator']
+        (locator,) = [ax for ax in figure.axes if ax.get_gid() == 'preview-locator']
+        caption_boxes = [text.get_window_extent(renderer) for text in figure.texts if text.get_gid() == 'wide-locator']
         self.assertTrue(caption_boxes)
         obstacle = Bbox.union([locator.get_window_extent(renderer), *caption_boxes])
         # The shared map body excludes the header/footer and reserves a column
@@ -158,41 +154,54 @@ class FloodContextTests(unittest.TestCase):
         lines = self.reaches(figure)
         expected = {}
         for notice in plan.notices:
-            expected.update({f'flood-reach-{notice.code}-{index}': points
-                             for index, points in enumerate(flood_map._parts(flood_map._rivers()[notice.code]))})
+            expected.update(
+                {
+                    f'flood-reach-{notice.code}-{index}': points
+                    for index, points in enumerate(flood_map._parts(flood_map._rivers()[notice.code]))
+                }
+            )
         self.assertEqual(set(lines), set(expected))
         for identity, line in lines.items():
             np.testing.assert_allclose(line.get_xydata(), expected[identity], rtol=0, atol=0)
             path = line.get_transform().transform_path(line.get_path())
-            self.assertFalse(path.intersects_bbox(obstacle, filled=False),
-                             'A locator must not cover a received river segment')
+            self.assertFalse(
+                path.intersects_bbox(obstacle, filled=False), 'A locator must not cover a received river segment'
+            )
             positions = figure.transFigure.inverted().transform(main.transData.transform(line.get_xydata()))
-            self.assertTrue(np.all((safe_map.x0 - 1e-9 <= positions[:, 0])
-                                   & (positions[:, 0] <= safe_map.x1 + 1e-9)))
-            self.assertTrue(np.all((safe_map.y0 - 1e-9 <= positions[:, 1])
-                                   & (positions[:, 1] <= safe_map.y1 + 1e-9)))
-        labels = [text for text in figure.texts if (text.get_gid() or '').startswith(
-            ('wide-number-flood-anchor-', 'flood-map-name-'))]
+            self.assertTrue(np.all((safe_map.x0 - 1e-9 <= positions[:, 0]) & (positions[:, 0] <= safe_map.x1 + 1e-9)))
+            self.assertTrue(np.all((safe_map.y0 - 1e-9 <= positions[:, 1]) & (positions[:, 1] <= safe_map.y1 + 1e-9)))
+        labels = [
+            text
+            for text in figure.texts
+            if (text.get_gid() or '').startswith(('wide-number-flood-anchor-', 'flood-map-name-'))
+        ]
         self.assertEqual(len(labels), len(plan.notices))
-        boxes = {text.get_gid().rsplit('-', 1)[-1]:
-                 text.get_bbox_patch().get_window_extent(renderer) for text in labels}
+        boxes = {
+            text.get_gid().rsplit('-', 1)[-1]: text.get_bbox_patch().get_window_extent(renderer) for text in labels
+        }
         for index, box in enumerate(boxes.values()):
             self.assertFalse(box.overlaps(obstacle), 'A forecast label must stay outside the locator')
-            for other in list(boxes.values())[index + 1:]:
+            for other in list(boxes.values())[index + 1 :]:
                 self.assertFalse(box.overlaps(other), 'Forecast references must remain distinguishable')
-        leaders = [line for line in main.lines if (line.get_gid() or '').startswith(
-            ('wide-number-leader-flood-anchor-', 'flood-name-leader-'))]
+        leaders = [
+            line
+            for line in main.lines
+            if (line.get_gid() or '').startswith(('wide-number-leader-flood-anchor-', 'flood-name-leader-'))
+        ]
         if len(plan.notices) == 1:
             self.assertEqual(len(leaders), 1, 'The named river reference must exercise a real leader')
         for line in leaders:
             path = line.get_transform().transform_path(line.get_path())
-            self.assertFalse(path.intersects_bbox(obstacle, filled=False),
-                             'A forecast leader must stay outside the locator')
+            self.assertFalse(
+                path.intersects_bbox(obstacle, filled=False), 'A forecast leader must stay outside the locator'
+            )
             own_code = line.get_gid().rsplit('-', 1)[-1]
             for code, box in boxes.items():
                 if code != own_code:
-                    self.assertFalse(path.intersects_bbox(box, filled=False),
-                                     'A leader must not run through another forecast reference')
+                    self.assertFalse(
+                        path.intersects_bbox(box, filled=False),
+                        'A leader must not run through another forecast reference',
+                    )
 
 
 if __name__ == '__main__':

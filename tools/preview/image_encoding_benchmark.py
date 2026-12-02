@@ -20,17 +20,47 @@ MAX_REPEATS = 20
 _SPECS = (
     ('png-original', 'PNG（現行）', 'PNG', 'image/png', 'png', {}),
     ('png-optimized', 'PNG（可逆・最適化）', 'PNG', 'image/png', 'png', {'optimize': True}),
-    ('webp-lossless-m0', 'WebP（可逆・method 0）', 'WEBP', 'image/webp', 'webp',
-     {'lossless': True, 'quality': 100, 'method': 0, 'exact': True}),
-    ('webp-lossless', 'WebP（可逆・method 4）', 'WEBP', 'image/webp', 'webp',
-     {'lossless': True, 'quality': 100, 'method': 4, 'exact': True}),
-    ('webp-q90', 'WebP（非可逆・quality 90）', 'WEBP', 'image/webp', 'webp',
-     {'lossless': False, 'quality': 90, 'method': 4}),
-    ('jpeg-q90', 'JPEG（quality 90・4:4:4）', 'JPEG', 'image/jpeg', 'jpg',
-     {'quality': 90, 'subsampling': 0, 'optimize': True}),
+    (
+        'webp-lossless-m0',
+        'WebP（可逆・method 0）',
+        'WEBP',
+        'image/webp',
+        'webp',
+        {'lossless': True, 'quality': 100, 'method': 0, 'exact': True},
+    ),
+    (
+        'webp-lossless',
+        'WebP（可逆・method 4）',
+        'WEBP',
+        'image/webp',
+        'webp',
+        {'lossless': True, 'quality': 100, 'method': 4, 'exact': True},
+    ),
+    (
+        'webp-q90',
+        'WebP（非可逆・quality 90）',
+        'WEBP',
+        'image/webp',
+        'webp',
+        {'lossless': False, 'quality': 90, 'method': 4},
+    ),
+    (
+        'jpeg-q90',
+        'JPEG（quality 90・4:4:4）',
+        'JPEG',
+        'image/jpeg',
+        'jpg',
+        {'quality': 90, 'subsampling': 0, 'optimize': True},
+    ),
 )
-_AVIF = ('avif-q90', 'AVIF（quality 90・speed 8）', 'AVIF', 'image/avif', 'avif',
-         {'quality': 90, 'speed': 8, 'subsampling': '4:4:4', 'max_threads': 1})
+_AVIF = (
+    'avif-q90',
+    'AVIF（quality 90・speed 8）',
+    'AVIF',
+    'image/avif',
+    'avif',
+    {'quality': 90, 'speed': 8, 'subsampling': '4:4:4', 'max_threads': 1},
+)
 
 
 def _timings(samples):
@@ -48,9 +78,13 @@ def _quality(source_rgba, source_rgb, candidate):
     histogram = difference.histogram()
     square_sum = sum((index % 256) ** 2 * count for index, count in enumerate(histogram))
     mse = square_sum / (source_rgba.width * source_rgba.height * 3)
-    return {'pixel_exact': exact, 'rgb_mse': mse,
-            'psnr_rgb_db': None if mse == 0 else 10 * math.log10(255 ** 2 / mse),
-            'psnr_rgb_exact': mse == 0, 'comparison_background': 'white'}
+    return {
+        'pixel_exact': exact,
+        'rgb_mse': mse,
+        'psnr_rgb_db': None if mse == 0 else 10 * math.log10(255**2 / mse),
+        'psnr_rgb_exact': mse == 0,
+        'comparison_background': 'white',
+    }
 
 
 def _decode_samples(data, repeats):
@@ -111,15 +145,24 @@ def evaluate(png, output_dir, *, repeats=3):
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     for name, label, format_name, mime, extension, parameters in specs:
-        row = {'id': name, 'label': label, 'mime': mime, 'parameters': dict(parameters),
-               'width': source.width, 'height': source.height, 'path': None,
-               'source_decode_ms': source_decode_ms, 'alpha_flattened': False,
-               'warnings': [], 'timing_scope': {
-                   'source_decode_ms': 'PNG open/load and conversion to RGBA, once per input',
-                   'prepare_ms': 'mode conversion from decoded RGBA, once per format',
-                   'encode_ms': 'save prepared pixels to memory; excludes source decode and preparation',
-                   'decode_ms': 'open/load target bytes from memory; excludes RGBA comparison conversion',
-               }}
+        row = {
+            'id': name,
+            'label': label,
+            'mime': mime,
+            'parameters': dict(parameters),
+            'width': source.width,
+            'height': source.height,
+            'path': None,
+            'source_decode_ms': source_decode_ms,
+            'alpha_flattened': False,
+            'warnings': [],
+            'timing_scope': {
+                'source_decode_ms': 'PNG open/load and conversion to RGBA, once per input',
+                'prepare_ms': 'mode conversion from decoded RGBA, once per format',
+                'encode_ms': 'save prepared pixels to memory; excludes source decode and preparation',
+                'decode_ms': 'open/load target bytes from memory; excludes RGBA comparison conversion',
+            },
+        }
         prepared = None
         candidate = None
         try:
@@ -152,11 +195,12 @@ def evaluate(png, output_dir, *, repeats=3):
             if candidate.size != source.size:
                 raise ValueError('Encoded image dimensions changed')
             row.update(_quality(source, source_rgb, candidate))
-            if (name in ('png-original', 'png-optimized', 'webp-lossless-m0', 'webp-lossless')
-                    and not row['pixel_exact']):
+            if (
+                name in ('png-original', 'png-optimized', 'webp-lossless-m0', 'webp-lossless')
+                and not row['pixel_exact']
+            ):
                 raise ValueError('Lossless encoding changed decoded RGBA pixels')
-            row.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
-                       ratio_to_png=len(data) / len(png))
+            row.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), ratio_to_png=len(data) / len(png))
         except Exception as error:
             row['error'] = f'{type(error).__name__}: {str(error)[:300]}'
             rows.append(row)

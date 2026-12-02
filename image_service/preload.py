@@ -17,10 +17,12 @@ import time
 
 # Cached loaders behind each renderer module, as (module, function, arguments).
 # A generation falls back to the earlier ones, so it preloads their data too.
-_FALLBACK = {'image_service.render_v2': 'image_service.render',
-             'image_service.render_v3': 'image_service.render_v2',
-             'image_service.render_v4': 'image_service.render_v3',
-             'image_service.render_preview': 'image_service.render_v4'}
+_FALLBACK = {
+    'image_service.render_v2': 'image_service.render',
+    'image_service.render_v3': 'image_service.render_v2',
+    'image_service.render_v4': 'image_service.render_v3',
+    'image_service.render_preview': 'image_service.render_v4',
+}
 _LOADERS = {
     'image_service.render': (('image_service.render', '_land', ()),),
     'image_service.render_v2': (
@@ -29,8 +31,11 @@ _LOADERS = {
     ),
     'image_service.render_v3': (
         ('image_service.map_base_v3', '_land', ()),
-        *(('image_service.map_v3', function, (name,)) for name in ('weather', 'eew')
-          for function in ('_layer', '_groups')),
+        *(
+            ('image_service.map_v3', function, (name,))
+            for name in ('weather', 'eew')
+            for function in ('_layer', '_groups')
+        ),
         ('image_service.volcano_map', '_positions', ()),
     ),
     'image_service.render_v4': (),
