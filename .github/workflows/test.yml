@@ -31,6 +31,9 @@ jobs:
             -r requirements/lint.txt -r requirements/receiver.txt
       - name: Lint
         run: .venv-lint/bin/ruff check --output-format github .
+      - name: Check formatting
+        # The frozen renderers are excluded in pyproject.toml ([tool.ruff.format]).
+        run: .venv-lint/bin/ruff format --check --diff .
       - name: Type check the receiver
         run: .venv-lint/bin/mypy
   coverage:
