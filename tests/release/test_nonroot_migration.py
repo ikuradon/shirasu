@@ -12,6 +12,7 @@ from tools.ops import nonroot_migration as migration
 
 OLD = 'sha256:' + '1' * 64
 NEW = 'sha256:' + '2' * 64
+SECRET = 'nsec1' + 'q' * 58
 
 
 def model(project='deploy', volume='deploy_shirasu-state', backups='/srv/deploy/backups/auto',
@@ -31,6 +32,21 @@ def model(project='deploy', volume='deploy_shirasu-state', backups='/srv/deploy/
     return {'name': project, 'services': services, 'volumes': {'shirasu-state': {'name': volume}}}
 
 
+def container(service, *, status='running', image=OLD, volume='deploy_shirasu-state',
+              backups='/srv/deploy/backups/auto', oneoff=False):
+    mounts = [{'Destination': '/data', 'Type': 'volume', 'Name': volume}]
+    if service != 'shirasu':
+        mounts.append({'Destination': '/backups', 'Type': 'bind', 'Source': backups})
+    labels = {'com.docker.compose.service': service}
+    if oneoff:
+        labels['com.docker.compose.oneoff'] = 'True'
+    return {'Config': {'Labels': labels}, 'State': {'Status': status}, 'Image': image, 'Mounts': mounts}
+
+
+INFO = {'project': 'deploy', 'volume': 'deploy_shirasu-state', 'backups': '/srv/deploy/backups/auto',
+        'config': '/srv/deploy/config.py'}
+
+
 class LayoutTests(unittest.TestCase):
     def test_same_deployment_passes(self):
         migration.compare(migration.layout(model()), migration.layout(model(image=NEW, hardened=True)), 'x')
@@ -42,19 +58,71 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(changed=changed), self.assertRaises(migration.Stop):
                 migration.compare(before, migration.layout(model(**changed)), 'x')
 
-    def test_missing_state_volume_or_service_stops(self):
+    def test_every_service_must_use_the_same_state_volume(self):
         broken = model()
-        broken['services']['shirasu']['volumes'].pop()
-        with self.assertRaises(migration.Stop):
+        broken['services']['metrics']['volumes'][0]['source'] = 'other'
+        broken['volumes']['other'] = {'name': 'deploy_other'}
+        with self.assertRaisesRegex(migration.Stop, '同じでない'):
             migration.layout(broken)
         broken = model()
         del broken['services']['backup']
         with self.assertRaises(migration.Stop):
             migration.layout(broken)
 
-    def test_hardening_is_reported_per_service(self):
-        self.assertEqual(set(migration.layout(model(hardened=True))['hardened'].values()), {True})
-        self.assertEqual(set(migration.layout(model())['hardened'].values()), {False})
+
+class ContainerTests(unittest.TestCase):
+    def verify(self, found, *, stopped=False):
+        with patch.object(migration, 'containers', return_value=found):
+            return migration.verify_containers(INFO, {OLD, NEW}, stopped=stopped)
+
+    def test_real_mounts_images_and_states_are_checked(self):
+        self.assertEqual(self.verify([container(name) for name in migration.SERVICES]),
+                         {name: ['running'] for name in migration.SERVICES})
+        for broken in (container('metrics', volume='other'), container('backup', backups='/elsewhere'),
+                       container('shirasu', image='sha256:' + '3' * 64)):
+            with self.subTest(broken=broken), self.assertRaises(migration.Stop):
+                self.verify([broken])
+
+    def test_stopped_means_not_running_paused_or_restarting(self):
+        self.verify([container(name, status='exited') for name in migration.SERVICES], stopped=True)
+        for status in ('running', 'paused', 'restarting'):
+            with self.subTest(status=status), self.assertRaises(migration.Stop):
+                self.verify([container('backup', status=status)], stopped=True)
+        with self.assertRaises(migration.Stop):
+            self.verify([container('shirasu', status='running', oneoff=True)], stopped=True)
+
+    def test_other_containers_on_the_volume_stop(self):
+        ids = ['a' * 64]
+        users = ['a' * 64, 'b' * 64]
+        with patch.object(migration, 'run', side_effect=['\n'.join(ids), '\n'.join(users)]), \
+                self.assertRaisesRegex(migration.Stop, 'project の外'):
+            migration.containers('deploy', 'deploy_shirasu-state')
+
+
+class OutputTests(unittest.TestCase):
+    def test_failures_never_print_command_output(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(migration, 'LOG', Path(directory) / 'tool.log'):
+            with self.assertRaises(migration.Stop) as raised:
+                migration.run(['sh', '-c', f'echo "SHIRASU_NOSTR_SECRET_KEY={SECRET}" >&2; exit 3'], '設定の読み込み')
+            self.assertNotIn(SECRET, str(raised.exception))
+            self.assertIn('設定の読み込み', str(raised.exception))
+            log = Path(directory) / 'tool.log'
+            self.assertIn(SECRET, log.read_text())
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+
+    def test_unexpected_errors_print_only_their_type(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'compose.yaml').write_text('services: {}\n')
+            cwd = os.getcwd()
+            os.chdir(directory)
+            self.addCleanup(os.chdir, cwd)
+            with patch.object(migration, 'fresh_info', side_effect=ValueError(SECRET)), \
+                    patch('sys.stderr') as stderr, patch('sys.stdout'):
+                self.assertEqual(migration.main(['own', '--fresh']), 1)
+            written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+            self.assertNotIn(SECRET, written)
+            self.assertIn('ValueError', written)
 
 
 class DeploymentTests(unittest.TestCase):
@@ -67,7 +135,17 @@ class DeploymentTests(unittest.TestCase):
         (self.deploy / 'compose.yaml').write_text('services: {}\n')
         self.state = self.root / 'state'
         self.state.mkdir(mode=0o700)
-        (self.state / 'before.json').write_text(json.dumps(model()))
+        self.snapshot = self.state / 'snapshot'
+        (self.snapshot / 'compose').mkdir(parents=True, mode=0o700)
+        self.snapshot.chmod(0o700)
+        layout = migration.layout(model())
+        record = {'schema_version': 1, 'old_commit': 'c' * 40, 'compose_files': ['00-compose.yaml'],
+                  **{key: layout[key] for key in migration.KEPT}}
+        for path, text in ((self.snapshot / 'before.json', json.dumps(record)),
+                           (self.snapshot / 'env.before', 'COMPOSE_FILE=x\n'),
+                           (self.snapshot / 'config.py.before', ''),
+                           (self.snapshot / 'compose/00-compose.yaml', 'services: {}\n')):
+            migration.write_private(path, text)
         old, new = self.deploy / 'old.yaml', self.root / 'new.yaml'
         for path in (old, new):
             path.write_text('x-shirasu-release:\n  bundle-manifest-sha256: "x"\n')
@@ -79,19 +157,30 @@ class DeploymentTests(unittest.TestCase):
     def deployment(self):
         return migration.Deployment(self.deploy, self.state)
 
-    def test_state_must_be_private_outside_backups_and_hold_the_snapshot(self):
+    def test_snapshot_must_be_private_complete_and_allowlisted(self):
+        self.assertEqual(self.deployment().record()['project'], 'deploy')
+        for change in (lambda: (self.snapshot / 'env.before').chmod(0o644),
+                       lambda: (self.snapshot / 'extra').write_text(''),
+                       lambda: (self.snapshot / 'compose/00-compose.yaml').unlink(),
+                       lambda: self.snapshot.chmod(0o755)):
+            with self.subTest(change=change):
+                change()
+                with self.assertRaises(migration.Stop):
+                    self.deployment().record()
+                self.setUp()
+
+    def test_state_must_be_private_outside_backups_without_leftovers(self):
         self.state.chmod(0o755)
-        with self.assertRaisesRegex(migration.Stop, '700'):
+        with self.assertRaisesRegex(migration.Stop, '権限'):
             self.deployment()
         self.state.chmod(0o700)
+        (self.state / '.snapshot-tmp-x').mkdir()
+        with self.assertRaisesRegex(migration.Stop, '途中'):
+            self.deployment()
         inside = self.deploy / 'backups/state'
         inside.mkdir(parents=True, mode=0o700)
-        (inside / 'before.json').write_text('{}')
         with self.assertRaisesRegex(migration.Stop, 'backups/'):
             migration.Deployment(self.deploy, inside)
-        (self.state / 'before.json').unlink()
-        with self.assertRaises(migration.Stop):
-            self.deployment()
 
     def test_only_the_fixed_release_file_is_replaced_and_mode_kept(self):
         deployment = self.deployment()
@@ -103,6 +192,19 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(env.stat().st_mode & 0o777, 0o600)
         self.assertFalse(migration.write_env_compose_file(deployment, ':'.join(files)))
 
+    def test_interrupted_replacement_is_recovered_on_the_next_run(self):
+        config = self.deploy / 'config.py'
+        config.write_text('old\n')
+        (self.deploy / '.config.py.nonroot-tmp').write_text('half written')
+        migration.replace_file(config, b'restored\n', 0o640)
+        self.assertEqual(config.read_text(), 'restored\n')
+        self.assertEqual(config.stat().st_mode & 0o777, 0o640)
+        self.assertFalse((self.deploy / '.config.py.nonroot-tmp').exists())
+        link = self.deploy / 'link.py'
+        link.symlink_to(config)
+        with self.assertRaises(migration.Stop):
+            migration.replace_file(link, b'x', 0o600)
+
     def test_compose_file_must_end_with_a_release_override(self):
         (self.deploy / '.env').write_text('COMPOSE_FILE=compose.yaml\n')
         with self.assertRaisesRegex(migration.Stop, 'compose.release.yaml'):
@@ -111,26 +213,32 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises(migration.Stop):
             self.deployment().compose_files()
 
-    def test_snapshot_must_pin_the_old_image(self):
-        (self.state / 'before.json').write_text(json.dumps(model(image='shirasu:latest')))
-        with self.assertRaisesRegex(migration.Stop, 'image ID'):
-            migration.check(self.deployment(), quiet=True)
+    def test_destructive_steps_require_the_recorded_backup(self):
+        deployment = self.deployment()
+        with self.assertRaisesRegex(migration.Stop, 'バックアップがない'):
+            migration.backup_record(deployment, INFO)
+        db = self.state / 'db'
+        db.mkdir(mode=0o700)
+        (db / 'b.sqlite3').write_text('x')
+        record = {'volume': 'other', 'file': str(db / 'b.sqlite3'), 'events_verified': 3, 'sha256': 'f' * 64}
+        migration.write_private(self.state / 'backup.json', json.dumps(record))
+        with self.assertRaisesRegex(migration.Stop, '別の volume'):
+            migration.backup_record(deployment, INFO)
+        (self.state / 'backup.json').unlink()
+        migration.write_private(self.state / 'backup.json', json.dumps(record | {'volume': INFO['volume']}))
+        with patch.object(migration, 'file_digest', return_value='0' * 64), \
+                self.assertRaisesRegex(migration.Stop, '記録と違う'):
+            migration.backup_record(deployment, INFO)
+        with patch.object(migration, 'file_digest', return_value='f' * 64):
+            self.assertEqual(migration.backup_record(deployment, INFO)['events_verified'], 3)
 
     def test_check_stops_when_the_current_settings_moved(self):
         deployment = self.deployment()
         with patch.object(deployment, 'model', return_value=model(project='elsewhere')), \
-                patch.object(deployment, 'running_images', return_value={}), \
                 self.assertRaisesRegex(migration.Stop, 'project'):
             migration.check(deployment, quiet=True)
 
-    def test_check_stops_when_another_image_runs(self):
-        deployment = self.deployment()
-        with patch.object(deployment, 'model', return_value=model()), \
-                patch.object(deployment, 'running_images', return_value={'shirasu': NEW}), \
-                self.assertRaisesRegex(migration.Stop, 'イメージ'):
-            migration.check(deployment, quiet=True)
-
-    def test_main_prints_stop_and_requires_one_mode(self):
+    def test_main_requires_one_mode(self):
         cwd = os.getcwd()
         os.chdir(self.deploy)
         self.addCleanup(os.chdir, cwd)
@@ -138,8 +246,9 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(migration.main(['own']), 1)
             self.assertEqual(migration.main(['start', '--state', str(self.state)]), 1)
             self.assertEqual(migration.main(['stop', '--fresh']), 1)
+            self.assertEqual(migration.main(['own', '--state', str(self.state), '--old-commit', 'abc1234']), 1)
         written = ''.join(call.args[0] for call in stderr.write.call_args_list)
-        self.assertEqual(written.count('中止: '), 3)
+        self.assertEqual(written.count('中止: '), 4)
 
     def test_status_events_counts_all_states(self):
         self.assertEqual(migration.status_events(json.dumps({'counts': {'sent': 3, 'pending': 1}})), 4)

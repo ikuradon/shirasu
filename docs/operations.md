@@ -55,6 +55,8 @@ Dockerの`unhealthy`だけでは再起動されません。通信断はアプリ
 `python3 -m tools.ops.nonroot_migration <手順> --state <控えのディレクトリ>`）。各手順は前提を確かめてから動き、
 最後に`ok`と出ます。前提が合わないか途中で失敗すると`中止: …`と出て、その先は何もしません。同じ手順はやり直せます。
 
+- 画面にはDockerやアプリのエラー出力を出しません（設定の値を含み得るため）。決まった文言だけを出し、
+  詳細は控えのディレクトリの`tool.log`（600）に残します。
 - 所有者の変更だけは受信機のイメージをroot（`--user 0:0`）で一度動かしますが、`--cap-drop ALL`のうえで
   `CHOWN`・`FOWNER`・`DAC_OVERRIDE`だけを足し、ネットワークなし・読み取り専用・`no-new-privileges`です。
   `sudo`は要りません（`docker`を使える運用者が実行します）。
@@ -66,28 +68,42 @@ Dockerの`unhealthy`だけでは再起動されません。通信断はアプリ
 
 | 手順 | すること |
 | --- | --- |
-| `check` | 控え（旧版）・今の設定・新しい設定（`--release`）で、project名・状態volumeの実体・bind元が同じこと、動いているイメージが控えのものであること、新しいイメージが10001で動くことを確かめる。何も変えない |
-| `backup` | 旧版（控えの設定）で、動いたままの状態DBをバックアップして検証する。置き場所は控えのディレクトリ（`backups/`の外） |
-| `stop` | 旧版（控えの設定）で3サービスを止め、止まったことを確かめる |
-| `own` | 止まっていることを確かめ、上の所有者・権限にそろえる |
-| `start` | `.env`の`COMPOSE_FILE`の最後（固定イメージ）を新しい版に替え、`--force-recreate --wait`（上限300秒）で起動する。3つともhealthy・UID/GIDが10001・`--status`のイベント数が移行前のバックアップ以上・メトリクスで`shirasu_state_readable 1`と`shirasu_backup_state_readable 1`を成功の条件にする |
+| `snapshot` | 旧版を後で同じに起動するための控えを作る（下記）。控えがあれば作り直さず、中身を確かめて使う |
+| `check` | 控え・今の設定・新しい設定（`--release`）で、project名・状態volumeの実体・bind元が同じこと、実際のコンテナ（3サービスとも）の`/data`・`/backups`・`config.py`のmountとイメージ、状態volumeをproject外のコンテナが使っていないこと、新しいイメージが10001で動くことを確かめる。何も変えない |
+| `backup` | 旧版（控えの設定）で、動いたままの状態DBをバックアップして検証し、volume名・イベント数・SHA-256を記録する。置き場所は控えのディレクトリ |
+| `stop` | 旧版（控えの設定）で3サービスを止め、実際のコンテナが止まった（pausedでもない）ことを確かめる |
+| `own` | 記録したバックアップ（同じvolume・ファイルのハッシュが一致）があること、chownの直前にもう一度、実際のコンテナが止まっていてmountが想定どおりであることを確かめ、上の所有者・権限にそろえる |
+| `start` | 同じバックアップの記録を前提に、`.env`の`COMPOSE_FILE`の最後（固定イメージ）を新しい版に替え、`--force-recreate --wait`（上限300秒）で起動する。3つともhealthy・UID/GIDが10001・`--status`のイベント数が記録したバックアップ以上・メトリクスで`shirasu_state_readable 1`と`shirasu_backup_state_readable 1`を成功の条件にする |
 | `secrets` | `secrets/`の2つのファイルだけをグループ10001・640にする（動いたままでよい） |
-| `rollback` | 止める → `.env`と`config.py`を控えに戻す → 控えの設定（旧いベース・ホストのoverride・旧い固定イメージ・同じvolume）で`--force-recreate --wait`で起動し、上と同じ条件（ユーザーはroot）で確かめる |
+| `rollback` | 旧イメージがあること・控えの旧版がrootの設定であること・戻す先を確かめてから、止める → `.env`と`config.py`をそれぞれ原子的に控えへ戻す → 控えから組み立てた旧版（旧いベース・ホストのoverride・旧い固定イメージ・同じvolume）を`--force-recreate --wait`で起動し、上と同じ条件（ユーザーはroot）で確かめる。途中で止まってもやり直せる |
+
+控え（`--state`のディレクトリ。700）の中身:
+
+- `snapshot/`: 旧版の`COMPOSE_FILE`のファイル（リポジトリのファイルは旧版のcommitから、展開しないまま）、
+  `env.before`（`.env`）・`config.py.before`、`before.json`（project名・状態volumeの実体・bind元・ユーザー・固定イメージだけ。
+  設定の値は入れない）。一時ディレクトリに作ってから名前を替えて公開し、使うたびに全部が自分の所有・600（ディレクトリは700）で、
+  余分なファイルやシンボリックリンクがないことを確かめます。途中で作られたもの（`.snapshot-tmp-…`）があれば止まります。
+- `backup.json`と`db/`: 移行前のバックアップとその記録。`tool.log`: エラーの詳細。
+
+`env.before`・`config.py.before`・`tool.log`は鍵を含み得ます。控えのディレクトリはクラウド同期やホストの外部バックアップの
+対象から外し（対象にするなら秘密鍵と同じ扱いにする）、要らなくなったら`shred -u`で消してからディレクトリを消します。
+`shred`は同期先やバックアップに残ったコピーまでは消しません。
 
 新しく設置するときは、`docker compose build`のあと`python3 -m tools.ops.nonroot_migration own --fresh`
-（`secrets/`のファイルを作ったら`secrets --fresh`）を実行してから起動します。
+（`secrets/`のファイルを作ったら`secrets --fresh`）を実行してから起動します。`own --fresh`は状態volumeにデータがあれば止まります。
 
 ### 非rootへの移行
 
 rootで動いていた版から、この変更を含む版へ移る手順です。既存のvolumeと`backups/auto/`はroot所有なので、
 **新しい版を起動する前に**所有者を変えます。[設定の移行](#configpyから環境変数への移行)（`config.py`→`.env`と`secrets/`）も
-まだなら、同じ作業の中で続けて行えます（手順5）。CIはこの手順を、images-v5-r7（root）が配送済みのイベントとWALを
-残した状態から、移行・設定の移行・rootへの切り戻し・再移行まで通しで確かめています（`tools/release/check_nonroot_migration.py`）。
+まだなら、同じ作業の中で続けて行えます（手順5）。CIはこの節と設定の移行の節のコマンドのブロックをそのまま、
+images-v5-r7（root）が配送済みのイベントとWALを残した状態から、移行・設定の移行・rootへの切り戻し・
+再移行・2回目の設定の移行まで通しで実行しています（`tools/release/check_nonroot_migration.py`）。
 
 | 手順 | 内容 | 受信 |
 | --- | --- | --- |
-| 1 | 旧版のcheckoutで控え（設定の全体・`.env`・`config.py`）を作る | 動いたまま |
-| 2 | 同じディレクトリを新しい版へ更新し、リリースの復元と`compose.release.yaml`の生成、`check`・`backup` | 動いたまま |
+| 1 | 今のディレクトリを新しい版のcommitへ更新し、リリースの復元と`compose.release.yaml`の生成（`.env`はまだ替えない） | 動いたまま |
+| 2 | `snapshot`・`check`・`backup` | 動いたまま |
 | 3 | `stop`・`own` | 停止 |
 | 4 | `start` | 再開 |
 | 5 | [設定の移行](#configpyから環境変数への移行)の手順2〜9（済んでいれば不要） | 手順7・8の再作成の間だけ止まる |
@@ -97,52 +113,44 @@ rootで動いていた版から、この変更を含む版へ移る手順です�
 backupは起動直後に1回バックアップを作る）で、合わせて3〜5分です。手順5は受信サービスを2回再作成します（各10〜30秒）。
 画像サービスは状態を持たないので、所有者の移行は要りません（新しいイメージで再作成するだけです）。
 
-- 控えのディレクトリは`backups/`の外（root所有でも書けるように）に作ります。`.env`と同じく鍵を含むので、700のまま
-  手元に置き、要らなくなったら`shred -u`で消します。途中で失敗してやり直すときは、作った控えをそのまま使います
-  （手順1は控えがあれば作り直しません）。
-- 手順1と2は**同じディレクトリ**で行います（ディレクトリの名前がComposeのproject名で、状態volumeの名前になります）。
-  別のcheckoutを使うと`check`が止めます。
-- 手順2のあと手順4までは、`docker compose up`・`run`で旧版を起動しないでください（新しい`compose.yaml`は旧いイメージも
-  10001で動かすので、所有者を変える前はDBに書けません）。旧版を動かすのは道具が控えの設定で行います。
+- 手順1〜4は**同じディレクトリ**で行います（ディレクトリの名前がComposeのproject名で、状態volumeの名前になります）。
+  別のcheckoutを使うと`snapshot`・`check`が止めます。
+- 手順1のあと手順4までは、`docker compose up`・`run`で旧版を起動しないでください（新しい`compose.yaml`は旧いイメージも
+  10001で動かすので、所有者を変える前はDBに書けません）。旧版を動かすのは道具が控えから組み立てた設定で行います。
+- 途中で失敗したら、表示と`tool.log`で原因を直し、同じ手順からやり直します（控えとバックアップの記録はそのまま使われます）。
 
-1. 旧版のcheckoutのまま、控えを作る。
+1. 今のディレクトリで新しい版のcommitへ更新し、[配布・デプロイ](deployment.md#受信機へ取得)の手順で復元と
+   `compose.release.yaml`の生成まで行う。`.env`の`COMPOSE_FILE`はまだ旧版のままにします。
+
+2. 控えを作り、照合とバックアップをする。`<旧版のcommit>`は今動いている版のReleaseの`source_commit`です。
 
    ```sh
-   ( set -euo pipefail; umask 077
-     d="$HOME/shirasu-nonroot"
-     mkdir -p "$d"; chmod 700 "$d"
-     if [ -e "$d/before.json" ]; then echo "控えを再利用する: $d"; echo ok; exit 0; fi
-     docker compose config --quiet
-     docker compose config --format json > "$d/before.json.tmp"
-     cp .env "$d/env.before"
-     cp config.py "$d/config.py.before"
-     mv "$d/before.json.tmp" "$d/before.json"
+   ( set -euo pipefail
+     python3 -m tools.ops.nonroot_migration snapshot --state "$HOME/shirasu-nonroot" --old-commit <旧版のcommit>
+     python3 -m tools.ops.nonroot_migration check --state "$HOME/shirasu-nonroot" \
+       --release /absolute/path/to/new/compose.release.yaml
+     python3 -m tools.ops.nonroot_migration backup --state "$HOME/shirasu-nonroot"
      echo ok )
    ```
 
-2. 同じディレクトリで新しい版のcommitへ更新し、[配布・デプロイ](deployment.md#受信機へ取得)の手順で復元と
-   `compose.release.yaml`の生成まで行う（`.env`はまだ替えない）。次に照合とバックアップをする。
-
-   ```sh
-   python3 -m tools.ops.nonroot_migration check --state "$HOME/shirasu-nonroot" \
-     --release /absolute/path/to/new/compose.release.yaml
-   python3 -m tools.ops.nonroot_migration backup --state "$HOME/shirasu-nonroot"
-   ```
-
-   `check`が表示するproject名・volume・bind元・イメージが今の本番のものであることを目でも確かめます。
+   `check`が表示するproject名・volume・bind元・イメージ・コンテナが今の本番のものであることを目でも確かめます。
 
 3. 止めて、所有者を変える。
 
    ```sh
-   python3 -m tools.ops.nonroot_migration stop --state "$HOME/shirasu-nonroot"
-   python3 -m tools.ops.nonroot_migration own --state "$HOME/shirasu-nonroot"
+   ( set -euo pipefail
+     python3 -m tools.ops.nonroot_migration stop --state "$HOME/shirasu-nonroot"
+     python3 -m tools.ops.nonroot_migration own --state "$HOME/shirasu-nonroot"
+     echo ok )
    ```
 
 4. 新しい版で起動して確かめる。
 
    ```sh
-   python3 -m tools.ops.nonroot_migration start --state "$HOME/shirasu-nonroot" \
-     --release /absolute/path/to/new/compose.release.yaml
+   ( set -euo pipefail
+     python3 -m tools.ops.nonroot_migration start --state "$HOME/shirasu-nonroot" \
+       --release /absolute/path/to/new/compose.release.yaml
+     echo ok )
    ```
 
    Alloy（Prometheus）の取得が続いていることも確かめます。ポート（metricsの`127.0.0.1:9016`）・gpsd（hostネットワーク）・
@@ -153,13 +161,17 @@ backupは起動直後に1回バックアップを作る）で、合わせて3〜
 切り戻し（旧版のcheckout・旧い固定イメージ・同じvolumeで、rootで全サービスを再起動する）:
 
 ```sh
-python3 -m tools.ops.nonroot_migration rollback --state "$HOME/shirasu-nonroot"
+( set -euo pipefail
+  python3 -m tools.ops.nonroot_migration rollback --state "$HOME/shirasu-nonroot"
+  echo ok )
 ```
 
-止める・`.env`と`config.py`を控えに戻す・控えの設定で起動する、を順に行い、それぞれ確かめます（設定の移行を
+止める・`.env`と`config.py`を控えに戻す・控えから組み立てた旧版で起動する、を順に行い、それぞれ確かめます（設定の移行を
 済ませていても、移行前の`.env`と`config.py`に戻ります）。rootは10001の所有するファイルも読み書きできるので、
 所有者は戻しません。終わったら、checkoutも旧版のcommitへ戻します（以後の操作は旧版の手順で行う）。
-もう一度移すときは手順2から行います（旧版が作ったroot所有のファイルも`own`が変えます）。
+`secrets/`のファイルと`backups/config-migration/`は残ります（旧版は使いません）。もう一度移すときは手順1から行います。
+手順2の`snapshot`は控えをそのまま使い、旧版が作ったroot所有のファイルも`own`が変えます。そのあとの設定の移行では、
+残っている控え・鍵のファイルが今のものと一致すればそのまま使い、違えば止まります（[設定の移行](#configpyから環境変数への移行)）。
 
 ## 設定
 
@@ -231,7 +243,8 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
 - 各ブロックは`( set -euo pipefail; …; echo ok )`の形です。**最後に`ok`と出たときだけ次のブロックへ進みます。**
   `中止:`と出るか、`ok`が出ずに終わったら先へ進まず、原因を直すか「切り戻し」を行います。
 - ブロックは端末にそのまま貼り付けて実行します（`&&`や`||`につなぐと`set -e`が効きません）。
-- 控えや鍵のファイルが既にあるときは、上書きせずに`中止:`で止まります（やり直すときは、残ったファイルを確かめてから消します）。
+- 控えや鍵のファイルが既にあるときは上書きしません。中身が今のものと一致すればそのまま使い（やり直しや、
+  [非rootへの移行](#非rootへの移行)の切り戻しのあとの2回目）、違えば`中止:`で止まります（残ったファイルを確かめてから退避します）。
 - 控えは`backups/config-migration/`（Git・Dockerのビルドの対象外、権限700）に置きます。
 
 1. この変更を含む版へ更新し、`config.py`のままで動いていることと、ログに非推奨の警告が出ていることを確認する。
@@ -247,26 +260,35 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
      stop() { echo "中止: $*" >&2; exit 1; }
      dir=backups/config-migration
      mkdir -p "$dir"; chmod 700 "$dir"
-     for name in config.py .env settings-before.txt; do
-       if [ -e "$dir/$name" ]; then stop "$dir/$name が既にある"; fi
+     for name in config.py .env; do
+       if [ -e "$dir/$name" ]; then
+         cmp -s "$name" "$dir/$name" || stop "$dir/$name が今の $name と違う"
+       else
+         cp -p "$name" "$dir/"
+       fi
+       cmp -s "$name" "$dir/$name" || stop '控えが元と違う'
      done
-     cp -p config.py .env "$dir/"
-     if ! cmp -s config.py "$dir/config.py" || ! cmp -s .env "$dir/.env"; then stop '控えが元と違う'; fi
-     set -C
-     docker compose exec -T shirasu python -m shirasu --check-settings > "$dir/settings-before.txt"
+     rm -f "$dir/settings-before.txt.new"
+     docker compose exec -T shirasu python -m shirasu --check-settings > "$dir/settings-before.txt.new"
+     if [ -e "$dir/settings-before.txt" ]; then
+       cmp -s "$dir/settings-before.txt.new" "$dir/settings-before.txt" || stop '保存済みの実効設定と違う'
+       rm "$dir/settings-before.txt.new"
+     else
+       mv "$dir/settings-before.txt.new" "$dir/settings-before.txt"
+     fi
      echo ok )
    ```
 
 3. 受信機が今使っている2つの鍵を、secretのファイルへ直接書き出す（画面に出さない）。画像を使っていなければ
-   署名鍵のファイルは空になります。ファイルは新規に作り（`set -C`。既にあれば止まる）、書き出しに失敗するか
-   Nostr鍵が空なら、一時ファイルを消して止まります。
+   署名鍵のファイルは空になります。一時ファイルに書き出し、ファイルがまだなければその名前にします。既にあれば、
+   中身が一致するときだけそのまま使い、違えば止まります。書き出しに失敗するかNostr鍵が空なら、一時ファイルを消して止まります。
 
    ```sh
    ( set -euo pipefail; umask 077; set -C
      stop() { echo "中止: $*" >&2; exit 1; }
      mkdir -p secrets
      for name in shirasu_nsec shirasu_image_signing_key; do
-       if [ -e "secrets/$name" ] || [ -e "secrets/$name.tmp" ]; then stop "secrets/$name(.tmp) が既にある"; fi
+       if [ -e "secrets/$name.tmp" ]; then stop "secrets/$name.tmp が既にある"; fi
      done
      trap 'rm -f secrets/shirasu_nsec.tmp secrets/shirasu_image_signing_key.tmp' EXIT
      docker compose run --rm --no-deps -T shirasu python -c 'from shirasu import service
@@ -277,9 +299,15 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
    s = service.Settings.load()
    print(s.images.secret.hex() if s.images else "")' > secrets/shirasu_image_signing_key.tmp
      if [ ! -s secrets/shirasu_nsec.tmp ]; then stop 'Nostr鍵が空'; fi
-     mv -n secrets/shirasu_nsec.tmp secrets/shirasu_nsec
-     mv -n secrets/shirasu_image_signing_key.tmp secrets/shirasu_image_signing_key
-     ls -l secrets/   # 2つとも -rw------- であること。cat しない
+     for name in shirasu_nsec shirasu_image_signing_key; do
+       if [ -e "secrets/$name" ]; then
+         cmp -s "secrets/$name.tmp" "secrets/$name" || stop "secrets/$name が今の鍵と違う"
+         rm "secrets/$name.tmp"
+       else
+         mv -n "secrets/$name.tmp" "secrets/$name"
+       fi
+     done
+     ls -l secrets/   # 新しく作ったものは -rw-------、2回目は -rw-r----- … 10001。cat しない
      echo ok )
    ```
 
@@ -298,14 +326,20 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
    ( set -euo pipefail; umask 077; set -C
      stop() { echo "中止: $*" >&2; exit 1; }
      dir=backups/config-migration
-     if [ -e "$dir/env-additions" ]; then stop "$dir/env-additions が既にある"; fi
+     rm -f "$dir/env-additions.new"
      docker compose run --rm --no-deps -T shirasu python -c 'from shirasu import service
    s = service.Settings.load()
    for name, value in (("RELAY_URLS", s.relay_urls), ("GPSD_HOST", s.gpsd_host), ("GPSD_PORT", s.gpsd_port),
                        ("GPSD_READ_TIMEOUT", s.read_timeout), ("RETRY_MAX_AGE_SECONDS", s.retry_max_age),
                        ("DEDUP_SECONDS", s.dedup_seconds), ("MAX_PENDING", s.max_pending)):
-       print(f"SHIRASU_{name}={value}")' > "$dir/env-additions"
-     if [ "$(wc -l < "$dir/env-additions")" -ne 7 ]; then stop '書き出しが7行でない'; fi
+       print(f"SHIRASU_{name}={value}")' > "$dir/env-additions.new"
+     if [ "$(wc -l < "$dir/env-additions.new")" -ne 7 ]; then stop '書き出しが7行でない'; fi
+     if [ -e "$dir/env-additions" ]; then
+       cmp -s "$dir/env-additions.new" "$dir/env-additions" || stop '保存済みの env-additions と違う'
+       rm "$dir/env-additions.new"
+     else
+       mv "$dir/env-additions.new" "$dir/env-additions"
+     fi
      cat "$dir/env-additions"
      echo ok )
    ```
@@ -349,7 +383,7 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
    ```sh
    ( set -euo pipefail
      dir=backups/config-migration
-     docker compose up -d --no-build --pull never shirasu
+     docker compose up -d --no-build --pull never --force-recreate --wait --wait-timeout 300 shirasu
      docker compose exec -T shirasu python -m shirasu --check-settings | diff -u "$dir/settings-before.txt" -
      docker compose exec -T shirasu python -m shirasu --status --format text
      echo ok )
@@ -362,7 +396,7 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
      stop() { echo "中止: $*" >&2; exit 1; }
      dir=backups/config-migration
      : > config.py
-     docker compose up -d --no-build --pull never --force-recreate shirasu
+     docker compose up -d --no-build --pull never --force-recreate --wait --wait-timeout 300 shirasu
      docker compose exec -T shirasu python -m shirasu --check-settings | diff -u "$dir/settings-before.txt" -
      docker compose exec -T shirasu python -m shirasu --status --format text
      logs=$(docker compose logs --tail 50 shirasu)
@@ -475,9 +509,14 @@ DB整合性・スキーマ・保存済みイベントの署名とIDを検証し�
 1. `docker compose stop shirasu metrics backup`で全サービスを停止する。
 2. 元DBが読める場合は停止後の最新版をバックアップし、復元元を`--verify-backup`で検証する。
 3. 空の新規Docker volumeへ単体SQLiteを`shirasu.sqlite3`として配置する。元volumeとバックアップを残し、`-wal`・`-shm`はコピーしない。
+   受信機は10001で動くので、配置も10001で行います（新しいvolumeはイメージの`/data`と同じく10001の所有で作られます）。
+
+   ```sh
+   docker run --rm --network none --user 10001:10001 -v <復元先のvolume名>:/data \
+     -v "$PWD/backups/manual:/in:ro" --entrypoint cp <受信機のimage ID> /in/<ファイル名> /data/shirasu.sqlite3
+   ```
 4. 既存の`compose.override.yaml`へ下記のvolume割当を統合する。既存のネットワーク等は維持する。
-5. `docker compose config --quiet`で構文を確認し、`python3 -m tools.ops.nonroot_migration own --fresh`で
-   新しいvolumeの中身を10001の所有にしてから起動し、状態・履歴を確認する。
+5. `docker compose config --quiet`で構文を確認して起動し、状態・履歴を確認する。
 
 ```yaml
 volumes:
