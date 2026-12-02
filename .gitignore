@@ -1,7 +1,10 @@
 # Local credentials and deployment settings
 .env
 .env.*
+!.env.example
 config.py
+secrets/*
+!secrets/README.md
 compose.override.yaml
 .vercel/
 .aws/

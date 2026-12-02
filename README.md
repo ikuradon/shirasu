@@ -14,18 +14,23 @@ Linux、Docker Compose、QZQSMを受信できる受信機とgpsdが必要です�
 gpsdはホストの`127.0.0.1:2947`で待ち受ける構成を想定しています。
 
 ```sh
-cp -n config/config.py.example config.py
+cp -n .env.example .env && chmod 600 .env
+umask 077; mkdir -p secrets
+read -rs nsec && printf '%s\n' "$nsec" > secrets/shirasu_nsec; unset nsec
+: > secrets/shirasu_image_signing_key
+: > config.py   # 移行期間中は空のconfig.pyが必要
 ```
 
-`config.py`の`SECRET_KEY`にNostr秘密鍵、`RELAY_URLS`に投稿先リレーを設定します。
-既存の設定がある場合は上書きせず使用してください。
+`.env`の`SHIRASU_RELAY_URLS`に投稿先リレーを設定し、`COMPOSE_FILE=compose.yaml:compose.secrets.yaml`の行を有効にします。
+Nostr秘密鍵は`secrets/shirasu_nsec`に置きます（`read -rs`は入力を画面に出しません）。
+既存の`config.py`がある場合はそのまま使えます（非推奨。[移行手順](docs/operations.md#configpyから環境変数への移行)）。
 
 ```sh
 docker compose up -d --build
 docker compose logs --tail 50 -f shirasu
 ```
 
-受信・監視・バックアップの3サービスが起動します。`config.py`は読み取り専用で渡され、
+受信・監視・バックアップの3サービスが起動します。秘密鍵は`/run/secrets/`へ読み取り専用で渡され、
 投稿履歴はDocker volume、自動バックアップは`backups/auto/`へ保存されます。
 
 画像の添付は既定で無効です。設定方法と、検証済みイメージを使う運用は

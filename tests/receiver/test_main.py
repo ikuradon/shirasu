@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -1019,18 +1020,18 @@ class OperationalTests(unittest.TestCase):
             'SHIRASU_IMAGE_SIGNING_KEY': IMAGE_KEY.hex(),
             'SHIRASU_TYPHOON_WAIT_SECONDS': '120',
         }
-        with patch.dict(main.os.environ, environment, clear=True):
+        with patch.dict(os.environ, environment, clear=True):
             settings = main.Settings.load(config)
         self.assertEqual(settings.images.base_url, environment['SHIRASU_IMAGE_BASE_URL'])
         self.assertEqual(settings.typhoon_wait_seconds, 120)
         self.assertNotIn(config.SECRET_KEY, repr(settings))
         self.assertNotIn(IMAGE_KEY.hex(), repr(settings))
         self.assertNotIn(repr(IMAGE_KEY), repr(settings))
-        with patch.dict(main.os.environ, {'SHIRASU_NANKAI_WAIT_SECONDS': '60'}, clear=True):
+        with patch.dict(os.environ, {'SHIRASU_NANKAI_WAIT_SECONDS': '60'}, clear=True):
             config.RETRY_MAX_AGE_SECONDS = 120
             settings = main.Settings.load(config)
             self.assertIsNone(settings.images)
-        with patch.dict(main.os.environ, environment, clear=True):
+        with patch.dict(os.environ, environment, clear=True):
             with self.assertRaisesRegex(ValueError, 'shorter than the retry lifetime'):
                 main.Settings.load(config)
 
@@ -1038,7 +1039,7 @@ class OperationalTests(unittest.TestCase):
         config = SimpleNamespace(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
                                  GPSD_HOST='gpsd.example.test', GPSD_PORT=2947)
         for value in ('0', '-1', '301', 'nan', 'inf', 'invalid'):
-            with self.subTest(value=value), patch.dict(main.os.environ, {'SHIRASU_TYPHOON_WAIT_SECONDS': value}, clear=True):
+            with self.subTest(value=value), patch.dict(os.environ, {'SHIRASU_TYPHOON_WAIT_SECONDS': value}, clear=True):
                 with self.assertRaises(ValueError):
                     main.Settings.load(config)
 
@@ -1046,19 +1047,19 @@ class OperationalTests(unittest.TestCase):
         config = SimpleNamespace(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
                                  GPSD_HOST='gpsd.example.test', GPSD_PORT=2947,
                                  RETRY_MAX_AGE_SECONDS=120)
-        with patch.dict(main.os.environ, {'SHIRASU_NANKAI_WAIT_SECONDS': '60'}, clear=True):
+        with patch.dict(os.environ, {'SHIRASU_NANKAI_WAIT_SECONDS': '60'}, clear=True):
             settings = main.Settings.load(config)
             self.assertEqual(settings.nankai_wait_seconds, 60)
             self.assertIsNone(settings.images)
         for value in ('0', '-1', '120', '301', 'nan', 'inf', 'invalid'):
-            with self.subTest(value=value), patch.dict(main.os.environ, {'SHIRASU_NANKAI_WAIT_SECONDS': value}, clear=True):
+            with self.subTest(value=value), patch.dict(os.environ, {'SHIRASU_NANKAI_WAIT_SECONDS': value}, clear=True):
                 with self.assertRaises(ValueError):
                     main.Settings.load(config)
 
     def test_settings_load_defaults_and_allow_a_safe_retention_boundary(self):
         config = SimpleNamespace(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
                                  GPSD_HOST='gpsd.example.test', GPSD_PORT=2947)
-        with patch.dict(main.os.environ, {'SHIRASU_STATE_PATH': '/tmp/test-state.sqlite3'}):
+        with patch.dict(os.environ, {'SHIRASU_STATE_PATH': '/tmp/test-state.sqlite3'}):
             settings = main.Settings.load(config)
             self.assertEqual(settings.state_path, '/tmp/test-state.sqlite3')
             self.assertEqual(settings.retry_max_age, 3600)

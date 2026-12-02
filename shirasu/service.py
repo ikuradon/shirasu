@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 import fcntl
 import logging
 import math
-import os
 from pathlib import Path
 import signal
 import sqlite3
@@ -31,6 +30,7 @@ from nostr_sdk import (
     Tag,
 )
 
+from shirasu import configuration
 from shirasu.common import DEFAULT_COLLECTION_WAIT_SECONDS, DEFAULT_STATE_PATH, state_path
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.nankai import nankai_topic_entries
@@ -53,6 +53,9 @@ from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 logger = logging.getLogger('shirasu')
 
 
+_FIND_CONFIG = object()
+
+
 @dataclass
 class Settings:
     secret_key: str = field(repr=False)
@@ -69,25 +72,36 @@ class Settings:
     nankai_wait_seconds: float = DEFAULT_COLLECTION_WAIT_SECONDS
 
     @classmethod
-    def load(cls, config):
+    def load(cls, legacy=_FIND_CONFIG, environ=None, secrets_dir=None):
+        """Read the settings; see shirasu.configuration for the sources and their order.
+
+        ``legacy`` is the old config.py module; by default ./config.py is read if it exists.
+        """
+        if legacy is _FIND_CONFIG:
+            legacy = configuration.legacy_config()
+        values = configuration.resolve(environ, legacy, secrets_dir)
+        get = values.get
         # The field defaults above apply to every setting that is not given.
         settings = cls(
-            config.SECRET_KEY, config.RELAY_URLS, config.GPSD_HOST, config.GPSD_PORT,
-            state_path=state_path(),
-            retry_max_age=float(getattr(config, 'RETRY_MAX_AGE_SECONDS', cls.retry_max_age)),
-            dedup_seconds=float(getattr(config, 'DEDUP_SECONDS', cls.dedup_seconds)),
-            max_pending=int(getattr(config, 'MAX_PENDING', cls.max_pending)),
-            read_timeout=float(getattr(config, 'GPSD_READ_TIMEOUT', cls.read_timeout)),
-            images=ImagePublisher.from_environment(os.environ),
-            typhoon_wait_seconds=float(os.environ.get('SHIRASU_TYPHOON_WAIT_SECONDS', cls.typhoon_wait_seconds)),
-            nankai_wait_seconds=float(os.environ.get('SHIRASU_NANKAI_WAIT_SECONDS', cls.nankai_wait_seconds)),
+            configuration.required(values, 'SHIRASU_NOSTR_SECRET_KEY'),
+            configuration.required(values, 'SHIRASU_RELAY_URLS'),
+            configuration.required(values, 'SHIRASU_GPSD_HOST'),
+            int(configuration.required(values, 'SHIRASU_GPSD_PORT')),
+            state_path=state_path(values),
+            retry_max_age=float(get('SHIRASU_RETRY_MAX_AGE_SECONDS', cls.retry_max_age)),
+            dedup_seconds=float(get('SHIRASU_DEDUP_SECONDS', cls.dedup_seconds)),
+            max_pending=int(get('SHIRASU_MAX_PENDING', cls.max_pending)),
+            read_timeout=float(get('SHIRASU_GPSD_READ_TIMEOUT', cls.read_timeout)),
+            images=ImagePublisher.from_environment(values),
+            typhoon_wait_seconds=float(get('SHIRASU_TYPHOON_WAIT_SECONDS', cls.typhoon_wait_seconds)),
+            nankai_wait_seconds=float(get('SHIRASU_NANKAI_WAIT_SECONDS', cls.nankai_wait_seconds)),
         )
         if (not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
                 or settings.retry_max_age < 0 or settings.dedup_seconds <= 0
                 or settings.max_pending <= 0 or settings.read_timeout <= 0):
             raise ValueError('Invalid retry, retention, capacity, or read-timeout setting')
         if settings.dedup_seconds < settings.retry_max_age + 60:
-            raise ValueError('DEDUP_SECONDS must exceed RETRY_MAX_AGE_SECONDS by at least 60 seconds')
+            raise ValueError('SHIRASU_DEDUP_SECONDS must exceed SHIRASU_RETRY_MAX_AGE_SECONDS by at least 60 seconds')
         if (not math.isfinite(settings.typhoon_wait_seconds)
                 or not 1 <= settings.typhoon_wait_seconds <= 300
                 or (settings.images and settings.retry_max_age
@@ -99,7 +113,7 @@ class Settings:
                     and settings.nankai_wait_seconds >= settings.retry_max_age)):
             raise ValueError('Nankai wait must be 1..300 seconds and shorter than the retry lifetime')
         if not settings.retry_max_age:
-            logger.warning('RETRY_MAX_AGE_SECONDS is 0: the retry time limit is disabled; an undelivered '
+            logger.warning('SHIRASU_RETRY_MAX_AGE_SECONDS is 0: the retry time limit is disabled; an undelivered '
                            'report is still given up after %s failed attempts', MAX_ATTEMPTS)
         return settings
 
