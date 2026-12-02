@@ -21,7 +21,7 @@ _A = 6378.137  # WGS84 semi-major axis, kilometres
 _F = 1 / 298.257223563
 _B = _A * (1 - _F)
 _E2 = _F * (2 - _F)
-_INVERSE_SQUARE_AXES = np.array((1 / _A ** 2, 1 / _A ** 2, 1 / _B ** 2))
+_INVERSE_SQUARE_AXES = np.array((1 / _A**2, 1 / _A**2, 1 / _B**2))
 _STEPS = 512
 
 
@@ -58,9 +58,9 @@ def _simple_ring(points):
 
 def _ellipse_parameters(ellipse, reference):
     try:
-        lon, lat, major, minor, azimuth = map(float, (
-            ellipse.lon, ellipse.lat, ellipse.semi_major_km,
-            ellipse.semi_minor_km, ellipse.azimuth))
+        lon, lat, major, minor, azimuth = map(
+            float, (ellipse.lon, ellipse.lat, ellipse.semi_major_km, ellipse.semi_minor_km, ellipse.azimuth)
+        )
         target = lon if reference is None else float(reference)
     except (AttributeError, TypeError, ValueError, OverflowError) as error:
         raise ValueError('Invalid DCX ellipse parameters') from error
@@ -104,9 +104,13 @@ def secondary_ellipse_ring(secondary, reference=None):
     except (AttributeError, TypeError, ValueError, OverflowError) as error:
         raise ValueError('Invalid DCX secondary ellipse parameters') from error
     lon, lat, major, minor, azimuth, target = _ellipse_parameters(main, reference)
-    if (not all(math.isfinite(value) for value in (shift, scale, rotation))
-            or shift not in (0, 1, 2, 3) or scale not in tuple(i / 4 for i in range(1, 9))
-            or not 0 <= rotation < 360 or not (rotation / 11.25).is_integer()):
+    if (
+        not all(math.isfinite(value) for value in (shift, scale, rotation))
+        or shift not in (0, 1, 2, 3)
+        or scale not in tuple(i / 4 for i in range(1, 9))
+        or not 0 <= rotation < 360
+        or not (rotation / 11.25).is_integer()
+    ):
         raise ValueError('Invalid DCX secondary ellipse transform')
     angle = np.radians(azimuth + rotation)
     phase = np.linspace(0, 2 * np.pi, _STEPS + 1)
@@ -122,9 +126,9 @@ def _project_ring(lon, lat, e, n, target):
     latitude, longitude = np.radians((lat, lon))
     sin_lat, cos_lat = np.sin(latitude), np.cos(latitude)
     sin_lon, cos_lon = np.sin(longitude), np.cos(longitude)
-    normal = _A / np.sqrt(1 - _E2 * sin_lat ** 2)
+    normal = _A / np.sqrt(1 - _E2 * sin_lat**2)
     centre = normal * np.array((cos_lat * cos_lon, cos_lat * sin_lon, (1 - _E2) * sin_lat))
-    east = np.array((-sin_lon, cos_lon, 0.))
+    east = np.array((-sin_lon, cos_lon, 0.0))
     north = np.array((-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat))
     up = np.array((cos_lat * cos_lon, cos_lat * sin_lon, sin_lat))
 
@@ -134,12 +138,12 @@ def _project_ring(lon, lat, e, n, target):
     # with WGS84. Choose the nearer surface, not the far side of the Earth.
     a = np.dot(up * _INVERSE_SQUARE_AXES, up)
     b = 2 * (tangent * _INVERSE_SQUARE_AXES) @ up
-    c = np.sum(tangent ** 2 * _INVERSE_SQUARE_AXES, axis=1) - 1
-    discriminant = b ** 2 - 4 * a * c
+    c = np.sum(tangent**2 * _INVERSE_SQUARE_AXES, axis=1) - 1
+    discriminant = b**2 - 4 * a * c
     if np.any(discriminant <= 0) or not np.all(np.isfinite(discriminant)):
         raise ValueError('DCX ellipse has no unique near WGS84 surface')
     # Stable quadratic root: avoid cancellation for small ellipses.
-    q = -.5 * (b + np.copysign(np.sqrt(discriminant), b))
+    q = -0.5 * (b + np.copysign(np.sqrt(discriminant), b))
     root_one, root_two = q / a, c / q
     height = np.where(np.abs(root_one) < np.abs(root_two), root_one, root_two)
     surface = tangent + height[:, None] * up

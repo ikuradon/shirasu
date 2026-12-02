@@ -21,9 +21,14 @@ from PIL import Image
 
 
 VARIANTS = ('png', 'png-webp', 'direct-webp')
-WEBP_PARAMETERS = MappingProxyType({
-    'lossless': True, 'quality': 100, 'method': 4, 'exact': True,
-})
+WEBP_PARAMETERS = MappingProxyType(
+    {
+        'lossless': True,
+        'quality': 100,
+        'method': 4,
+        'exact': True,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -79,8 +84,7 @@ def render(records, *, variant='png', cancel_reference=None):
         raise ValueError('Unknown offline encoding variant')
     from image_service import render_preview as preview
 
-    stages = {'savefig_ms': 0.0, 'transcode_decode_ms': 0.0,
-              'transcode_prepare_ms': 0.0, 'transcode_encode_ms': 0.0}
+    stages = {'savefig_ms': 0.0, 'transcode_decode_ms': 0.0, 'transcode_prepare_ms': 0.0, 'transcode_encode_ms': 0.0}
     # preview.render uses this RLock itself. Holding it before the temporary
     # module patch prevents another render from observing our experiment.
     with preview.base._LOCK:
@@ -93,8 +97,7 @@ def render(records, *, variant='png', cancel_reference=None):
                 if variant == 'direct-webp':
                     if kwargs.get('format') != 'png':
                         raise ValueError('The preview no longer finishes as PNG')
-                    kwargs = dict(kwargs, format='webp', metadata=None,
-                                  pil_kwargs=dict(WEBP_PARAMETERS))
+                    kwargs = dict(kwargs, format='webp', metadata=None, pil_kwargs=dict(WEBP_PARAMETERS))
                 started = perf_counter()
                 try:
                     return savefig(*args, **kwargs)
@@ -110,5 +113,6 @@ def render(records, *, variant='png', cancel_reference=None):
         if variant == 'png-webp':
             data, transcode_stages = transcode_png(data)
             stages.update(transcode_stages)
-        return EncodedPreview(data, 'image/png' if variant == 'png' else 'image/webp',
-                              image.category, image.decision, stages)
+        return EncodedPreview(
+            data, 'image/png' if variant == 'png' else 'image/webp', image.category, image.decision, stages
+        )

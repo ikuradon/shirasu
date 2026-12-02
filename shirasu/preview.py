@@ -100,8 +100,7 @@ def _reports(stream, input_format, received_at):
         return
     while True:
         try:
-            yield azarashi.decode_stream(stream, msg_type='nmea', unique=False,
-                                        ignore_dcx=False, timestamp=received_at)
+            yield azarashi.decode_stream(stream, msg_type='nmea', unique=False, ignore_dcx=False, timestamp=received_at)
         except azarashi.AzarashiNoMoreData:
             return
         except azarashi.AzarashiTimeoutError as error:
@@ -112,8 +111,7 @@ def _reports(stream, input_format, received_at):
             yield error.message
 
 
-def preview_stream(stream, *, input_format, received_at, message_formatter,
-                   report_filter, stdout, stderr, source_name):
+def preview_stream(stream, *, input_format, received_at, message_formatter, report_filter, stdout, stderr, source_name):
     """Write each eligible report once per occurrence; return decoding counts.
 
     decoded counts reports, ignored counts reports excluded by report_filter,

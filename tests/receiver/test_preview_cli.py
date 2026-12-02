@@ -29,7 +29,7 @@ RECEIVED_AT = datetime(2026, 11, 8, tzinfo=UTC)
 def ubx_frame(sentence):
     data = bytes.fromhex(sentence.split(',')[2].split('*')[0] + '0')
     payload = bytes((5, 1, 1, 0, 8, 0, 2, 0))
-    payload += b''.join(data[offset:offset + 4][::-1] for offset in range(0, 32, 4))
+    payload += b''.join(data[offset : offset + 4][::-1] for offset in range(0, 32, 4))
     message = b'\xb5\x62\x02\x13' + struct.pack('<H', len(payload)) + payload
     a = b = 0
     for value in message[2:]:
@@ -38,7 +38,7 @@ def ubx_frame(sentence):
     return message + bytes((a, b))
 
 
-GUARDED_CLI = '''
+GUARDED_CLI = """
 import sqlite3
 from unittest.mock import patch
 from shirasu import service as main, cli
@@ -58,7 +58,7 @@ with patch.object(main, 'Nostr', side_effect=forbidden), \\
      patch('socket.create_connection', side_effect=forbidden), \\
      patch('socket.socket.connect', side_effect=forbidden):
     raise SystemExit(cli.main())
-'''
+"""
 
 
 class PreviewCliTests(unittest.TestCase):
@@ -66,8 +66,7 @@ class PreviewCliTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix='shirasu-preview-cli-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        shutil.copytree(ROOT / 'shirasu', self.root / 'shirasu',
-                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        shutil.copytree(ROOT / 'shirasu', self.root / 'shirasu', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         (self.root / 'config.py').write_text(
             "raise AssertionError('PREVIEW_SIDE_EFFECT: config was imported')\n",
             encoding='utf-8',
@@ -94,9 +93,15 @@ class PreviewCliTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, '-B', 'guarded_cli.py', *map(str, arguments)],
             cwd=self.root,
-            env={'PATH': os.environ.get('PATH', ''), 'PYTHONUNBUFFERED': '1',
-                 'PYTHONDONTWRITEBYTECODE': '1', 'SHIRASU_STATE_PATH': str(state_path)},
-            input=data, capture_output=True, timeout=10,
+            env={
+                'PATH': os.environ.get('PATH', ''),
+                'PYTHONUNBUFFERED': '1',
+                'PYTHONDONTWRITEBYTECODE': '1',
+                'SHIRASU_STATE_PATH': str(state_path),
+            },
+            input=data,
+            capture_output=True,
+            timeout=10,
         )
         result.stdout = result.stdout.decode('utf-8')
         result.stderr = result.stderr.decode('utf-8')
@@ -124,8 +129,7 @@ class PreviewCliTests(unittest.TestCase):
     def test_c10_evacuation_instruction_uses_the_live_formatter_without_side_effects(self):
         sentence = evacuation_report().nmea
         source = self.source('synthetic-evacuation-test.nmea', sentence + '\n')
-        result = self.run_cli('--preview', source, '--received-at', RECEIVED_AT.isoformat(),
-                              absent_state=True)
+        result = self.run_cli('--preview', source, '--received-at', RECEIVED_AT.isoformat(), absent_state=True)
         self.assert_success(result, shown=1)
         expected = self.expected(sentence)
         self.assertIn(expected, result.stdout)
@@ -136,8 +140,7 @@ class PreviewCliTests(unittest.TestCase):
     def test_mtinfo_additional_instruction_uses_the_live_formatter_without_side_effects(self):
         sentence = mtinfo_report((162, 1, 1)).nmea
         source = self.source('synthetic-mtinfo-test.nmea', sentence + '\n')
-        result = self.run_cli('--preview', source, '--received-at', RECEIVED_AT.isoformat(),
-                              absent_state=True)
+        result = self.run_cli('--preview', source, '--received-at', RECEIVED_AT.isoformat(), absent_state=True)
         self.assert_success(result, shown=1)
         expected = self.expected(sentence)
         self.assertIn(expected, result.stdout)
@@ -147,13 +150,11 @@ class PreviewCliTests(unittest.TestCase):
 
     def test_stdin_renders_each_report_including_duplicates_without_creating_state(self):
         data = ('\n'.join((DCR_NMEA, MARINE_NMEA, DCR_NMEA)) + '\n').encode()
-        result = self.run_cli('--preview', '-', '--received-at', '2026-11-08T00:00:00Z',
-                              data=data, absent_state=True)
+        result = self.run_cli('--preview', '-', '--received-at', '2026-11-08T00:00:00Z', data=data, absent_state=True)
         self.assert_success(result, shown=3)
         self.assertEqual(result.stdout.count(self.expected(DCR_NMEA)), 2)
         self.assertEqual(result.stdout.count(self.expected(MARINE_NMEA)), 1)
-        self.assertLess(result.stdout.index(self.expected(DCR_NMEA)),
-                        result.stdout.index(self.expected(MARINE_NMEA)))
+        self.assertLess(result.stdout.index(self.expected(DCR_NMEA)), result.stdout.index(self.expected(MARINE_NMEA)))
 
     def test_multiple_files_and_explicit_timezone_keep_input_order(self):
         first = self.source('first.nmea', DCR_NMEA + '\n')
@@ -162,16 +163,22 @@ class PreviewCliTests(unittest.TestCase):
         self.assert_success(result, shown=2)
         self.assertIn(self.expected(DCR_NMEA), result.stdout)
         self.assertIn(self.expected(MARINE_NMEA), result.stdout)
-        self.assertLess(result.stdout.index(self.expected(DCR_NMEA)),
-                        result.stdout.index(self.expected(MARINE_NMEA)))
+        self.assertLess(result.stdout.index(self.expected(DCR_NMEA)), result.stdout.index(self.expected(MARINE_NMEA)))
 
     def test_binary_ubx_accepts_files_and_stdin(self):
         data = ubx_frame(DCR_NMEA) + ubx_frame(MARINE_NMEA)
         source = self.source('reports.ubx', data)
         for name, standard_input in ((str(source), None), ('-', data)):
             with self.subTest(source=name):
-                result = self.run_cli('--preview', name, '--input-format', 'ubx',
-                                      '--received-at', RECEIVED_AT.isoformat(), data=standard_input)
+                result = self.run_cli(
+                    '--preview',
+                    name,
+                    '--input-format',
+                    'ubx',
+                    '--received-at',
+                    RECEIVED_AT.isoformat(),
+                    data=standard_input,
+                )
                 self.assert_success(result, shown=2)
                 for sentence in (DCR_NMEA, MARINE_NMEA):
                     report = azarashi.decode(ubx_frame(sentence), msg_type='ublox', timestamp=RECEIVED_AT)
@@ -215,24 +222,31 @@ class PreviewCliTests(unittest.TestCase):
 
     def test_truncated_ubx_reports_failure_after_rendering_complete_frame(self):
         data = ubx_frame(DCR_NMEA) + ubx_frame(MARINE_NMEA)[:-3]
-        result = self.run_cli('--preview', '-', '--input-format', 'ubx',
-                              '--received-at', RECEIVED_AT.isoformat(), data=data)
+        result = self.run_cli(
+            '--preview', '-', '--input-format', 'ubx', '--received-at', RECEIVED_AT.isoformat(), data=data
+        )
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn(report_message(azarashi.decode(ubx_frame(DCR_NMEA), msg_type='ublox',
-                                                     timestamp=RECEIVED_AT)), result.stdout)
+        self.assertIn(
+            report_message(azarashi.decode(ubx_frame(DCR_NMEA), msg_type='ublox', timestamp=RECEIVED_AT)), result.stdout
+        )
         self.assertIn('表示 1件', result.stderr)
 
     def test_invalid_options_fail_before_opening_files_or_starting_the_daemon(self):
         for arguments in (
-            ('--preview',), ('--preview', '-', '-'),
-            ('--input-format', 'nmea'), ('--received-at', RECEIVED_AT.isoformat()),
+            ('--preview',),
+            ('--preview', '-', '-'),
+            ('--input-format', 'nmea'),
+            ('--received-at', RECEIVED_AT.isoformat()),
             ('--preview', 'unused', '--input-format', 'gpsd'),
             ('--preview', 'unused', '--received-at', '2026-11-08T00:00:00'),
             ('--preview', 'unused', '--received-at', 'not-a-time'),
             ('--preview', 'unused', '--received-at', '0001-01-01T00:00:00+23:59'),
-            ('--preview', 'unused', '--status'), ('--preview', 'unused', '--health'),
-            ('--preview', 'unused', '--history'), ('--preview', 'unused', '--format', 'json'),
-            ('--preview', 'unused', '--state', 'pending'), ('--preview', 'unused', '--limit', '1'),
+            ('--preview', 'unused', '--status'),
+            ('--preview', 'unused', '--health'),
+            ('--preview', 'unused', '--history'),
+            ('--preview', 'unused', '--format', 'json'),
+            ('--preview', 'unused', '--state', 'pending'),
+            ('--preview', 'unused', '--limit', '1'),
         ):
             with self.subTest(arguments=arguments):
                 result = self.run_cli(*arguments)

@@ -27,29 +27,30 @@ class FloodReportTests(unittest.TestCase):
         self.assertEqual(value.report_classification_no, 7)
         self.assertEqual(plan.layer, 'flood')
         self.assertEqual(plan.title, '指定河川洪水予報')
-        self.assertEqual([(n.code, n.warning_level, n.lines) for n in plan.notices], [
-            (830304000100, 2, ('氾濫警戒情報',)),
-            (830304007100, 3, ('氾濫危険情報',)),
-            (830305000100, 4, ('氾濫発生情報',)),
-        ])
+        self.assertEqual(
+            [(n.code, n.warning_level, n.lines) for n in plan.notices],
+            [
+                (830304000100, 2, ('氾濫警戒情報',)),
+                (830304007100, 3, ('氾濫危険情報',)),
+                (830305000100, 4, ('氾濫発生情報',)),
+            ],
+        )
         self.assertEqual(plan.notices[0].title, '荒川(埼玉県・東京都)')
         self.assertIn('洪水予報の対象区間', plan.note)
         self.assertIn('浸水範囲や未掲載地域の安全', plan.note)
         self.assertEqual(vars(value), before)
 
     def test_colour_follows_the_named_product_not_the_four_bit_code_number(self):
-        cases = ((2, '氾濫警戒情報', '#ff2800'),
-                 (3, '氾濫危険情報', '#aa00aa'),
-                 (4, '氾濫発生情報', '#0c000c'))
+        cases = ((2, '氾濫警戒情報', '#ff2800'), (3, '氾濫危険情報', '#aa00aa'), (4, '氾濫発生情報', '#0c000c'))
         for level, label, colour in cases:
             with self.subTest(level=level):
-                notice, = flood_plan([entries((830304000100, level))]).notices
+                (notice,) = flood_plan([entries((830304000100, level))]).notices
                 self.assertEqual(notice.lines, (label,))
                 self.assertEqual(notice.color, colour)
                 self.assertEqual(notice.styles[0].background, colour)
                 self.assertEqual(notice.styles[0].foreground, '#ffffff')
                 self.assertNotIn('レベル', '\n'.join(notice.lines))
-        occurrence, = flood_plan([entries((830304000100, 4))]).notices
+        (occurrence,) = flood_plan([entries((830304000100, 4))]).notices
         self.assertEqual(occurrence.styles[0].edge, '#ffffff')
 
     def test_release_is_neutral_and_does_not_claim_all_advisories_have_ended(self):
@@ -68,8 +69,7 @@ class FloodReportTests(unittest.TestCase):
         for classification in (2, 3, 7):
             for information in (0, 1):
                 with self.subTest(classification=classification, information=information):
-                    self.assertTrue(flood_plan([received((14, 3, classification),
-                                                        (41, 2, information))]).notices)
+                    self.assertTrue(flood_plan([received((14, 3, classification), (41, 2, information))]).notices)
         for classification in (0, 1, 4, 5, 6):
             with self.subTest(classification=classification), self.assertRaises(ValueError):
                 flood_plan([received((14, 3, classification))])
@@ -91,10 +91,10 @@ class FloodReportTests(unittest.TestCase):
         for code in sorted(REGION_CODES):
             if code < 100_000_000_000:
                 with self.subTest(code=code):
-                    notice, = flood_plan([entries((code, 2))]).notices
+                    (notice,) = flood_plan([entries((code, 2))]).notices
                     self.assertEqual(notice.code, code)
                     self.assertEqual(len(f'{notice.code:012d}'), 12)
-        notice, = flood_plan([entries((10175000100, 2))]).notices
+        (notice,) = flood_plan([entries((10175000100, 2))]).notices
         self.assertEqual(notice.title, '新川(北海道道央)')
 
     def test_exact_duplicates_merge_but_conflicting_warnings_cannot_be_summarized_as_maximum(self):
@@ -105,8 +105,7 @@ class FloodReportTests(unittest.TestCase):
         self.assertEqual(plan, flood_plan([second, first]))
         for first_level, second_level in ((1, 4), (2, 3), (4, 3)):
             with self.subTest(levels=(first_level, second_level)), self.assertRaises(ValueError):
-                flood_plan([entries((830304000100, first_level)),
-                            entries((830304000100, second_level))])
+                flood_plan([entries((830304000100, first_level)), entries((830304000100, second_level))])
         with self.assertRaises(ValueError):
             flood_plan([entries((830304000100, 2), (830304000100, 3))])
 
@@ -138,10 +137,12 @@ class FloodReportTests(unittest.TestCase):
             value.report_time = timestamp
             with self.subTest(timestamp=timestamp), self.assertRaises(ValueError):
                 flood_plan([value])
-        for field, replacement in (('flood_forecast_regions_raw', 830304000100.0),
-                                   ('flood_forecast_regions_raw', '830304000100'),
-                                   ('flood_warning_levels_raw', True),
-                                   ('flood_warning_levels_raw', '2')):
+        for field, replacement in (
+            ('flood_forecast_regions_raw', 830304000100.0),
+            ('flood_forecast_regions_raw', '830304000100'),
+            ('flood_warning_levels_raw', True),
+            ('flood_warning_levels_raw', '2'),
+        ):
             value = received()
             getattr(value, field)[0] = replacement
             with self.subTest(field=field, replacement=replacement), self.assertRaises(ValueError):

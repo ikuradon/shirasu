@@ -60,8 +60,11 @@ class ForecastRendererTests(unittest.TestCase):
 
     def assert_regions(self, figure, codes):
         self.assertTrue(figure.axes, 'The final image must be a complete map')
-        anchors = {artist.get_gid() for artist in figure.axes[0].collections
-                   if (artist.get_gid() or '').startswith('region-anchor-')}
+        anchors = {
+            artist.get_gid()
+            for artist in figure.axes[0].collections
+            if (artist.get_gid() or '').startswith('region-anchor-')
+        }
         self.assertEqual(anchors, {f'region-anchor-{code}' for code in codes})
         # Measure real TextArea bounds and rendered leader segments. A caption
         # that fits by character count alone must not hide another caption.
@@ -73,9 +76,19 @@ class ForecastRendererTests(unittest.TestCase):
         self.assertEqual(image.category, 'Weather')
         self.assert_regions(figure, {110000, 120000, 130010, 140000})
         texts = self.texts(figure)
-        for expected in ('訓練', '気象情報', '東京地方', '神奈川県', '千葉県', '埼玉県',
-                         '大雨特別警報', '土砂災害警戒情報', '竜巻注意情報', '府県予報区',
-                         '区域全体の警戒・解除'):
+        for expected in (
+            '訓練',
+            '気象情報',
+            '東京地方',
+            '神奈川県',
+            '千葉県',
+            '埼玉県',
+            '大雨特別警報',
+            '土砂災害警戒情報',
+            '竜巻注意情報',
+            '府県予報区',
+            '区域全体の警戒・解除',
+        ):
             self.assertIn(expected, texts)
 
     def test_weather_release_remains_a_map_and_differs_from_cancellation(self):
@@ -92,13 +105,28 @@ class ForecastRendererTests(unittest.TestCase):
         self.assertEqual(image.category, 'EarthquakeEarlyWarning')
         self.assert_regions(figure, {11, 12, 14, 15, 16, 19})
         texts = self.texts(figure)
-        for expected in ('訓練', '緊急地震速報', '予測震度 5弱〜6弱', '長周期地震動',
-                         '階級 1〜3', '茨城県沖', 'M6.8', '50km', '2026/11/10 09:45 JST',
-                         '強い揺れに警戒してください。', '震度分布ではなく'):
+        for expected in (
+            '訓練',
+            '緊急地震速報',
+            '予測震度 5弱〜6弱',
+            '長周期地震動',
+            '階級 1〜3',
+            '茨城県沖',
+            'M6.8',
+            '50km',
+            '2026/11/10 09:45 JST',
+            '強い揺れに警戒してください。',
+            '震度分布ではなく',
+        ):
             self.assertIn(expected, texts)
         self.assertEqual(texts.count('予測震度 5弱〜6弱'), 1)
-        self.assertFalse(any((artist.get_gid() or '').startswith(('epicentre', 'hypocenter'))
-                             for axes in figure.axes for artist in axes.collections))
+        self.assertFalse(
+            any(
+                (artist.get_gid() or '').startswith(('epicentre', 'hypocenter'))
+                for axes in figure.axes
+                for artist in axes.collections
+            )
+        )
         labels = [artist for artist in figure.axes[0].artists if hasattr(artist, 'offsetbox')]
         for label in labels:
             regional = '\n'.join(artist.get_text() for artist in label.findobj(Text))
@@ -114,9 +142,18 @@ class ForecastRendererTests(unittest.TestCase):
         self.assertEqual(points[0].get_offsets()[0, 0], 131.104)
         helpers.RendererTests.assert_clear_leaders(self, figure, figure.axes[0], 1)
         texts = self.texts(figure)
-        for expected in ('訓練', '火山情報', '阿蘇山', 'レベル3(入山規制)', '23時45分 JST',
-                         '熊本県阿蘇市', '熊本県高森町', '熊本県南阿蘇村', '代表位置',
-                         '避難対象区域を示すものではありません'):
+        for expected in (
+            '訓練',
+            '火山情報',
+            '阿蘇山',
+            'レベル3(入山規制)',
+            '23時45分 JST',
+            '熊本県阿蘇市',
+            '熊本県高森町',
+            '熊本県南阿蘇村',
+            '代表位置',
+            '避難対象区域を示すものではありません',
+        ):
             self.assertIn(expected, texts)
 
     def test_cancellation_never_leaves_an_active_map(self):
@@ -130,9 +167,12 @@ class ForecastRendererTests(unittest.TestCase):
 
     def test_unknown_single_value_rejects_the_entire_map(self):
         cases = (
-            ('weather', (61, 19, 500000)), ('weather', (56, 5, 31)),
-            ('eew', (122, 4, 0)), ('eew', (209, 1, 1)),
-            ('volcano', (76, 12, 4000)), ('volcano', (69, 7, 127)),
+            ('weather', (61, 19, 500000)),
+            ('weather', (56, 5, 31)),
+            ('eew', (122, 4, 0)),
+            ('eew', (209, 1, 1)),
+            ('volcano', (76, 12, 4000)),
+            ('volcano', (69, 7, 127)),
         )
         for name, field in cases:
             with self.subTest(name=name, field=field):

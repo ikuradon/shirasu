@@ -27,7 +27,7 @@ HAS_SHAPELY = importlib.util.find_spec('shapely') is not None
 SHARED_REACH_SEGMENTS = {
     ('820209000101', '820209000102'): 18,  # 雄物川上流 / 下流
     ('830303000102', '830303000103'): 11,  # 利根川下流部 / 中流部
-    ('850509000102', '850509000103'): 2,   # 木曽川下流 / 中流
+    ('850509000102', '850509000103'): 2,  # 木曽川下流 / 中流
     ('850509000402', '850509000403'): 13,  # 長良川下流 / 中流
     ('870705000101', '870705000102'): 38,  # 江の川上流 / 下流
 }
@@ -91,8 +91,11 @@ class FloodAssetTests(unittest.TestCase):
             self.assertEqual(sum(map(len, lines)), stats['source_points'])
             self.assertEqual(stats['components'], stats['source_components'])
             self.assertEqual(stats['points'], stats['source_points'])
-        self.assertEqual(statistics['810101000100']['source_components'], 4,
-                         '天塩川 has separate source line parts; do not connect them')
+        self.assertEqual(
+            statistics['810101000100']['source_components'],
+            4,
+            '天塩川 has separate source line parts; do not connect them',
+        )
         self.assertGreater(sum(stats['components'] > 1 for stats in statistics.values()), 0)
 
     def test_all_reaches_have_finite_nonempty_geographic_lines(self):
@@ -124,6 +127,7 @@ class FloodAssetTests(unittest.TestCase):
     def test_geometric_line_overlaps_have_no_pairs_missed_by_exact_edges(self):
         from shapely import STRtree
         from shapely.geometry import shape
+
         codes = sorted(self.features)
         lines = [shape(self.features[code]['geometry']) for code in codes]
         tree = STRtree(lines)
@@ -140,13 +144,16 @@ class FloodAssetTests(unittest.TestCase):
         self.assertEqual(overlaps, set(SHARED_REACH_SEGMENTS))
 
     def test_conversion_keeps_short_and_disconnected_parts_without_a_join(self):
-        shape = SimpleNamespace(shapeType=3, parts=[0, 3],
-            points=[(140.1, 35.2), (140.10001, 35.20001), (140.10002, 35.20002),
-                    (141.1, 36.2), (141.2, 36.3)])
+        shape = SimpleNamespace(
+            shapeType=3,
+            parts=[0, 3],
+            points=[(140.1, 35.2), (140.10001, 35.20001), (140.10002, 35.20002), (141.1, 36.2), (141.2, 36.3)],
+        )
         feature, stats = builder.convert('010175000100', shape)
-        self.assertEqual(feature['geometry']['coordinates'], [
-            [[140.1, 35.2], [140.10001, 35.20001], [140.10002, 35.20002]],
-            [[141.1, 36.2], [141.2, 36.3]]])
+        self.assertEqual(
+            feature['geometry']['coordinates'],
+            [[[140.1, 35.2], [140.10001, 35.20001], [140.10002, 35.20002]], [[141.1, 36.2], [141.2, 36.3]]],
+        )
         self.assertEqual(stats, {'source_components': 2, 'source_points': 5, 'components': 2, 'points': 5})
 
     def test_unknown_or_non_specific_code_never_gets_a_location(self):
@@ -176,7 +183,10 @@ class FloodAssetTests(unittest.TestCase):
 
     def test_changed_source_is_rejected_before_creating_assets(self):
         versions = {'azarashi': '0.17.1', 'pyshp': '2.3.1'}
-        with tempfile.TemporaryDirectory() as directory, patch.object(builder, 'version', side_effect=versions.__getitem__):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(builder, 'version', side_effect=versions.__getitem__),
+        ):
             source, output = Path(directory) / 'changed.zip', Path(directory) / 'out'
             source.write_bytes(b'not the reviewed source')
             with self.assertRaisesRegex(ValueError, 'source changed'):
@@ -186,12 +196,14 @@ class FloodAssetTests(unittest.TestCase):
     def test_incomplete_and_duplicate_coverage_are_rejected_before_writing(self):
         shape = SimpleNamespace(shapeType=3, parts=[0], points=[(140, 35), (141, 36)])
         versions = {'azarashi': '0.17.1', 'pyshp': '2.3.1'}
-        for rows, message in (([('010175000100', shape)], 'Incomplete'),
-                              ([('010175000100', shape)] * 2, 'Duplicate')):
-            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory, \
-                    patch.object(builder, 'version', side_effect=versions.__getitem__), \
-                    patch.object(builder, 'file_hash', return_value=builder.SOURCE_SHA256), \
-                    patch.object(builder, 'source_features', return_value=iter(rows)):
+        for rows, message in (([('010175000100', shape)], 'Incomplete'), ([('010175000100', shape)] * 2, 'Duplicate')):
+            with (
+                self.subTest(message=message),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(builder, 'version', side_effect=versions.__getitem__),
+                patch.object(builder, 'file_hash', return_value=builder.SOURCE_SHA256),
+                patch.object(builder, 'source_features', return_value=iter(rows)),
+            ):
                 output = Path(directory) / 'out'
                 with self.assertRaisesRegex(ValueError, message):
                     builder.prepare('unused.zip', output)
@@ -200,6 +212,7 @@ class FloodAssetTests(unittest.TestCase):
     @unittest.skipUnless(HAS_SHAPELY, 'Optional GIS audit requires Shapely in the asset-builder environment')
     def test_all_final_multilines_are_valid(self):
         from shapely.geometry import shape
+
         for code, feature in self.features.items():
             with self.subTest(code=code):
                 geometry = shape(feature['geometry'])

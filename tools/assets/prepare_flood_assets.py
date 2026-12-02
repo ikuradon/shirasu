@@ -32,7 +32,7 @@ MAX_EXPANDED_BYTES = 8 * 1024 * 1024
 NON_SPECIFIC = frozenset(code for code, name in flood_forecast_region.items() if 'その他の河川' in name)
 EXPECTED_CODES = frozenset(flood_forecast_region) - NON_SPECIFIC
 
-NOTICE = '''JMA flood forecast reaches / 指定河川洪水予報の予報区間
+NOTICE = """JMA flood forecast reaches / 指定河川洪水予報の予報区間
 
 気象庁提供の流路データ（国土数値情報を基に気象庁加工）を加工して作成。
 画像の加工・作成者: Shirasu。気象庁が作成した画像ではない。
@@ -68,7 +68,7 @@ TYPE=2 の338予報区間のみを選択。FAREACODEをDCR-017の12桁予報区�
   python tools/assets/prepare_flood_assets.py --source /path/to/flow-20260520.zip
 --sourceを省略すると固定URLを取得。--outputで出力先を指定できる。
 描画時には外部データを取得しない。
-'''
+"""
 
 
 def file_hash(path):
@@ -80,8 +80,13 @@ def file_hash(path):
 
 
 def forecast_code(value):
-    if (not isinstance(value, str) or len(value) != 12
-            or not value.isascii() or not value.isdigit() or int(value) not in EXPECTED_CODES):
+    if (
+        not isinstance(value, str)
+        or len(value) != 12
+        or not value.isascii()
+        or not value.isdigit()
+        or int(value) not in EXPECTED_CODES
+    ):
         raise ValueError('Unknown, malformed or non-specific flood forecast code')
     return value
 
@@ -93,30 +98,46 @@ def convert(code, shape):
         raise ValueError('Flood forecast geometry must be PolyLine')
     starts = list(shape.parts)
     points = list(shape.points)
-    if (not starts or starts[0] != 0 or any(type(index) is not int for index in starts)
-            or any(a >= b for a, b in zip(starts, starts[1:])) or starts[-1] >= len(points)):
+    if (
+        not starts
+        or starts[0] != 0
+        or any(type(index) is not int for index in starts)
+        or any(a >= b for a, b in zip(starts, starts[1:]))
+        or starts[-1] >= len(points)
+    ):
         raise ValueError('Invalid flood forecast line parts')
     coordinates = []
     for start, end in zip(starts, [*starts[1:], len(points)], strict=True):
         line = []
         for point in points[start:end]:
-            if (len(point) != 2 or any(type(value) not in (int, float) or not math.isfinite(value)
-                                      for value in point)
-                    or not -180 <= point[0] <= 180 or not -90 < point[1] < 90):
+            if (
+                len(point) != 2
+                or any(type(value) not in (int, float) or not math.isfinite(value) for value in point)
+                or not -180 <= point[0] <= 180
+                or not -90 < point[1] < 90
+            ):
                 raise ValueError('Invalid flood forecast coordinate')
             line.append(list(point))
         if len(line) < 2 or all(point == line[0] for point in line):
             raise ValueError('Empty or degenerate flood forecast line')
         coordinates.append(line)
-    feature = {'type': 'Feature', 'properties': {'code': code, 'name': flood_forecast_region[int(code)]},
-               'geometry': {'type': 'MultiLineString', 'coordinates': coordinates}}
-    statistics = {'source_components': len(starts), 'source_points': len(points),
-                  'components': len(coordinates), 'points': sum(map(len, coordinates))}
+    feature = {
+        'type': 'Feature',
+        'properties': {'code': code, 'name': flood_forecast_region[int(code)]},
+        'geometry': {'type': 'MultiLineString', 'coordinates': coordinates},
+    }
+    statistics = {
+        'source_components': len(starts),
+        'source_points': len(points),
+        'components': len(coordinates),
+        'points': sum(map(len, coordinates)),
+    }
     return feature, statistics
 
 
 def source_features(path):
     import shapefile
+
     with tempfile.TemporaryDirectory(prefix='shirasu-flood-gis-') as directory:
         prefix = Path(directory) / 'flood'
         with zipfile.ZipFile(path) as archive:
@@ -129,8 +150,13 @@ def source_features(path):
         with shapefile.Reader(str(prefix), encoding='ascii') as reader:
             if reader.shapeType != shapefile.POLYLINE:
                 raise ValueError('Unexpected flood source geometry type')
-            expected_fields = [('TYPE', 'C', 1, 0), ('RIVERCODE', 'C', 8, 0), ('FLOODRISK', 'C', 1, 0),
-                               ('FAREACODE', 'C', 12, 0), ('FLOODFCST', 'C', 1, 0)]
+            expected_fields = [
+                ('TYPE', 'C', 1, 0),
+                ('RIVERCODE', 'C', 8, 0),
+                ('FLOODRISK', 'C', 1, 0),
+                ('FAREACODE', 'C', 12, 0),
+                ('FLOODFCST', 'C', 1, 0),
+            ]
             if [tuple(field) for field in reader.fields[1:]] != expected_fields:
                 raise ValueError('Unexpected flood source fields')
             other_count = 0
@@ -156,23 +182,36 @@ def prepare(source, output):
         if code in features:
             raise ValueError('Duplicate flood forecast source code')
         features[code], statistics[code] = convert(code, shape)
-    if ({int(code) for code in features} != EXPECTED_CODES or len(features) != 338
-            or len(NON_SPECIFIC) != 57):
+    if {int(code) for code in features} != EXPECTED_CODES or len(features) != 338 or len(NON_SPECIFIC) != 57:
         raise ValueError('Incomplete flood forecast code coverage')
-    raw = (json.dumps({'type': 'FeatureCollection', 'features': [features[code] for code in sorted(features)]},
-                      ensure_ascii=False, separators=(',', ':'), sort_keys=True, allow_nan=False) + '\n').encode()
+    raw = (
+        json.dumps(
+            {'type': 'FeatureCollection', 'features': [features[code] for code in sorted(features)]},
+            ensure_ascii=False,
+            separators=(',', ':'),
+            sort_keys=True,
+            allow_nan=False,
+        )
+        + '\n'
+    ).encode()
     if len(raw) > MAX_EXPANDED_BYTES:
         raise ValueError('Flood asset exceeds runtime expansion limit')
     compressed, notice = zlib.compress(raw, 9), NOTICE.encode()
     manifest = {
         'flood.geojson.zlib': {
-            'source': SOURCE, 'source_sha256': SOURCE_SHA256, 'retrieved': DATE,
-            'specification': SPECIFICATION, 'general_data_policy': POLICY,
+            'source': SOURCE,
+            'source_sha256': SOURCE_SHA256,
+            'retrieved': DATE,
+            'specification': SPECIFICATION,
+            'general_data_policy': POLICY,
             'individual_redistribution_license': 'Not established; attribution and the project distribution decision do not establish an unrestricted redistribution grant.',
             'distribution_policy': 'Project decision on 2026-11-12: retain this attributed geometry with FLOOD_NOTICE.txt in vendor/jma/preview in the public repository and include the fixed data and attribution in the renderer image.',
             'source_coordinate_system': 'JGD2000',
-            'sha256': hashlib.sha256(compressed).hexdigest(), 'bytes': len(compressed),
-            'uncompressed_bytes': len(raw), 'compression': 'zlib; level=9', 'feature_count': len(features),
+            'sha256': hashlib.sha256(compressed).hexdigest(),
+            'bytes': len(compressed),
+            'uncompressed_bytes': len(raw),
+            'compression': 'zlib; level=9',
+            'feature_count': len(features),
             'excluded_non_specific_codes': [f'{code:012d}' for code in sorted(NON_SPECIFIC)],
             'excluded_type_1_features': 23820,
             'processing': 'TYPE=2 only; exact 12-digit FAREACODE/DCR-017 match; preserve leading zeros and all PolyLine parts and coordinates; no simplification, joining or inferred regions.',
@@ -184,7 +223,9 @@ def prepare(source, output):
     output.mkdir(parents=True, exist_ok=True)
     (output / 'flood.geojson.zlib').write_bytes(compressed)
     (output / 'FLOOD_NOTICE.txt').write_bytes(notice)
-    (output / 'flood_manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + '\n')
+    (output / 'flood_manifest.json').write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + '\n'
+    )
     return manifest
 
 
@@ -202,7 +243,7 @@ def main():
                 shutil.copyfileobj(response, target, 1024 * 1024)
             result = prepare(source, args.output)
     entry = result['flood.geojson.zlib']
-    print(f"Wrote {entry['feature_count']} flood forecast reaches, {entry['bytes']} compressed bytes")
+    print(f'Wrote {entry["feature_count"]} flood forecast reaches, {entry["bytes"]} compressed bytes')
 
 
 if __name__ == '__main__':

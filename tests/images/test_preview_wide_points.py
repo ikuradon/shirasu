@@ -37,9 +37,9 @@ class WidePointTests(unittest.TestCase):
         self.assertEqual(tuple(round(value) for value in figure.get_size_inches() * figure.dpi), (1920, 1080))
         self.assertIsNotNone(view.locator)
         box = view.locator.get_position()
-        self.assertGreater(box.x0, .5)
+        self.assertGreater(box.x0, 0.5)
         self.assertLess(box.x1, wide.PANEL_X)
-        self.assertLess(box.y1, .5)
+        self.assertLess(box.y1, 0.5)
         self.assertTrue(any(artist.get_gid() == 'preview-prefecture-boundaries' for artist in view.ax.collections))
         inset = box.transformed(figure.transFigure)
         for artist in view.ax.artists:
@@ -47,7 +47,9 @@ class WidePointTests(unittest.TestCase):
                 self.assertFalse(artist.offsetbox.get_window_extent(figure.canvas.get_renderer()).overlaps(inset))
         for line in view.ax.lines:
             if line.get_gid() in ('label-leader', 'typhoon-track'):
-                self.assertFalse(line.get_transform().transform_path(line.get_path()).intersects_bbox(inset, filled=False))
+                self.assertFalse(
+                    line.get_transform().transform_path(line.get_path()).intersects_bbox(inset, filled=False)
+                )
         for marker in view.ax.collections:
             if (marker.get_gid() or '').startswith(('typhoon-point-', 'hypocenter-point', 'volcano-point-')):
                 self.assertFalse(inset.contains(*view.ax.transData.transform(marker.get_offsets()[0])))
@@ -59,7 +61,9 @@ class WidePointTests(unittest.TestCase):
         self.assert_map_locator(figure, view)
         helpers.RendererTests.assert_clear_leaders(self, figure, view.ax, 7)
         markers = [artist for artist in view.ax.collections if (artist.get_gid() or '').startswith('typhoon-point-')]
-        source = sorted(reports, key=lambda report: (report.reference_time, report.reference_time_type_raw, report.nmea))
+        source = sorted(
+            reports, key=lambda report: (report.reference_time, report.reference_time_type_raw, report.nmea)
+        )
         self.assertEqual(len(markers), len(source))
         for marker, report in zip(markers, source, strict=True):
             lon, lat = base._coordinates(report.coordinates_of_typhoon_raw)
@@ -95,8 +99,9 @@ class WidePointTests(unittest.TestCase):
 
     def test_year_rollover_retains_year_in_forecast_label(self):
         receipt = int(datetime(2026, 12, 31, 12, 55, tzinfo=UTC).timestamp() * 1000)
-        sentence = helpers.change_fields(helpers.TYPHOON[1][0], [(21, 4, 12), (25, 5, 31),
-                                            (53, 5, 1), (58, 5, 12), (63, 6, 0)])
+        sentence = helpers.change_fields(
+            helpers.TYPHOON[1][0], [(21, 4, 12), (25, 5, 31), (53, 5, 1), (58, 5, 12), (63, 6, 0)]
+        )
         figure = self.figure()
         view = points.draw_typhoon(figure, base._decode(((sentence, receipt),)))
         self.assert_map_locator(figure, view)
@@ -108,18 +113,19 @@ class WidePointTests(unittest.TestCase):
         figure = self.figure()
         view = points.draw_hypocenter(figure, base._decode(records))
         self.assert_map_locator(figure, view)
-        marker, = [artist for artist in view.ax.collections if artist.get_gid() == 'hypocenter-point']
+        (marker,) = [artist for artist in view.ax.collections if artist.get_gid() == 'hypocenter-point']
         np.testing.assert_allclose(marker.get_offsets()[0], (139, float(base._my(35))))
         for expected in ('訓練', '震源情報', 'マグニチュード', '5.0', '深さ', '10', '津波警報', '発生時刻'):
             self.assertIn(expected, self.texts(figure))
-        self.assertFalse(any((artist.get_gid() or '').startswith(('tsunami-wave-', 'intensity-area-'))
-                             for artist in view.ax.patches))
+        self.assertFalse(
+            any((artist.get_gid() or '').startswith(('tsunami-wave-', 'intensity-area-')) for artist in view.ax.patches)
+        )
 
     def test_volcano_keeps_activity_precision_and_all_received_municipalities(self):
         figure = self.figure()
         view = points.draw_volcano(figure, base._decode(sample('volcano')))
         self.assert_map_locator(figure, view)
-        marker, = [artist for artist in view.ax.collections if artist.get_gid() == 'volcano-point-503']
+        (marker,) = [artist for artist in view.ax.collections if artist.get_gid() == 'volcano-point-503']
         self.assertEqual(marker.get_offsets()[0, 0], 131.104)
         for expected in ('阿蘇山', '入山規制', '熊本県阿蘇市', '熊本県高森町', '熊本県南阿蘇村', '23時45分'):
             self.assertIn(expected, self.texts(figure))
@@ -142,6 +148,7 @@ class WidePointTests(unittest.TestCase):
 
     def test_point_previews_do_not_mutate_published_dimensions_or_palette(self):
         from image_service import render_v4 as published
+
         records = (helpers.hypocenter(),)
         original = published.render(records)
         before = (base.WIDTH, base.HEIGHT, base.DPI, base.SEA, base.LAND, base.COAST, base._figure, base._text)

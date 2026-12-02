@@ -42,8 +42,9 @@ class MessageFormatTests(unittest.TestCase):
 
     def entries(self, codes, regions, labels=None):
         self.report.marine_warning_codes_raw = list(codes)
-        self.report.marine_warning_codes = (list(labels) if labels is not None
-                                            else [marine_warning_code[code] for code in codes])
+        self.report.marine_warning_codes = (
+            list(labels) if labels is not None else [marine_warning_code[code] for code in codes]
+        )
         self.report.marine_forecast_regions_raw = list(regions)
         self.report.marine_forecast_regions = [marine_forecast_region[region] for region in regions]
 
@@ -92,8 +93,7 @@ class MessageFormatTests(unittest.TestCase):
         for information, label in ((0, '発表'), (1, '訂正')):
             with self.subTest(information=information):
                 self.metadata(7, information)
-                self.assertEqual(report_message(self.report).splitlines()[0],
-                                 f'【訓練・試験】海上警報（{label}）')
+                self.assertEqual(report_message(self.report).splitlines()[0], f'【訓練・試験】海上警報（{label}）')
 
     def test_cancellation_is_prominent_and_keeps_priority(self):
         for priority, label in ((1, '最優先'), (2, '優先'), (3, '通常')):
@@ -115,9 +115,14 @@ class MessageFormatTests(unittest.TestCase):
         self.metadata(4, 3)
         self.entries([7, 8], [999, 1000])
         text = report_message(self.report)
-        for label in (information_type[3], report_classification[4],
-                      marine_warning_code[7], marine_warning_code[8],
-                      marine_forecast_region[999], marine_forecast_region[1000]):
+        for label in (
+            information_type[3],
+            report_classification[4],
+            marine_warning_code[7],
+            marine_warning_code[8],
+            marine_forecast_region[999],
+            marine_forecast_region[1000],
+        ):
             self.assertIn(label, text)
 
     def test_warning_lifted_is_not_confused_with_cancellation_of_a_report(self):
@@ -129,10 +134,10 @@ class MessageFormatTests(unittest.TestCase):
 
     def test_empty_warning_arrays_do_not_invent_regions_or_a_lifted_warning(self):
         self.entries([], [])
-        self.assertEqual(report_message(self.report),
-                         '【海上警報】発表（通常）\n'
-                         '発表時刻：11月8日 17:35 JST\n'
-                         f'\n#QZSS #海上警報\n---\nNMEA: {MARINE}')
+        self.assertEqual(
+            report_message(self.report),
+            f'【海上警報】発表（通常）\n発表時刻：11月8日 17:35 JST\n\n#QZSS #海上警報\n---\nNMEA: {MARINE}',
+        )
 
     def test_jst_conversion_handles_a_utc_date_boundary(self):
         self.report.report_time = datetime(2026, 12, 31, 16, 5, tzinfo=UTC)
@@ -144,8 +149,12 @@ class MessageFormatTests(unittest.TestCase):
         self.assertEqual(self.report.__dict__, before)
 
     def test_mismatched_arrays_fail_instead_of_silently_losing_items(self):
-        names = ('marine_warning_codes', 'marine_warning_codes_raw',
-                 'marine_forecast_regions', 'marine_forecast_regions_raw')
+        names = (
+            'marine_warning_codes',
+            'marine_warning_codes_raw',
+            'marine_forecast_regions',
+            'marine_forecast_regions_raw',
+        )
         for name in names:
             with self.subTest(name=name):
                 report = copy.deepcopy(self.report)
@@ -164,8 +173,9 @@ class MessageFormatTests(unittest.TestCase):
         for sentence in (DCR, DCX):
             with self.subTest(sentence=sentence):
                 report = azarashi.decode(sentence, timestamp=RECEIVED_AT)
-                self.assertEqual(report_message(report), post_message(
-                    str(report), (report.nmea,), hashtags=report_hashtags(report)))
+                self.assertEqual(
+                    report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
+                )
 
 
 class DcxEvacuationMessageTests(unittest.TestCase):
@@ -178,7 +188,9 @@ class DcxEvacuationMessageTests(unittest.TestCase):
                 self.assertIn('主範囲内の人への既定指示（IC-A-03）：危険区域を直ちに離れ、', text)
                 self.assertIn('受信した第2楕円で指定された避難先へ移動し、', text)
                 self.assertIn('ラジオなどで案内・情報を確認する、という内容です。', text)
-                self.assertIn('その範囲内への別の指示がないことと、主範囲内の人への既定指示がないことは異なります。', text)
+                self.assertIn(
+                    'その範囲内への別の指示がないことと、主範囲内の人への既定指示がないことは異なります。', text
+                )
                 self.assertIn('重なる区域では、主範囲の指示が優先します。', text)
                 supplement = text.split('受信値の復号テキスト', 1)[0]
                 for image_assumption in ('黄色', '添付', '画像', 'あなたは'):
@@ -186,8 +198,7 @@ class DcxEvacuationMessageTests(unittest.TestCase):
 
     def test_training_is_labelled_before_any_instruction(self):
         text = report_message(evacuation_report((24, 2, 0)))
-        self.assertTrue(text.startswith('【訓練・試験】DCX／避難先の指定\n'
-                                        '以下は訓練電文に含まれる指示の説明です。\n'))
+        self.assertTrue(text.startswith('【訓練・試験】DCX／避難先の指定\n以下は訓練電文に含まれる指示の説明です。\n'))
         self.assertIn('*** This is a test message ***', text)
 
     def test_release_explains_the_setting_without_a_fresh_evacuation_instruction(self):
@@ -203,37 +214,35 @@ class DcxEvacuationMessageTests(unittest.TestCase):
         # Nonempty A and B instructions are not replaced by the C10 default.
         report = evacuation_report((24, 2, 1), (70, 5, 3), (75, 5, 7))
         original_text = str(report)
-        original_params = copy.deepcopy({name: value for name, value in report.get_params().items()
-                                         if name != 'camf'})
+        original_params = copy.deepcopy({name: value for name, value in report.get_params().items() if name != 'camf'})
         original_camf = copy.deepcopy(report.camf.get_params())
         camf = report.camf
         text = report_message(report)
-        self.assertTrue(text.endswith(post_message(
-            original_text, (report.nmea,), hashtags=report_hashtags(report))))
+        self.assertTrue(text.endswith(post_message(original_text, (report.nmea,), hashtags=report_hashtags(report))))
         for attribute in ('a11_international_library_a', 'a11_international_library_b'):
             instruction = getattr(report, attribute)
             self.assertTrue(instruction)
             self.assertIn(instruction, text)
         self.assertEqual(str(report), original_text)
-        self.assertEqual({name: value for name, value in report.get_params().items()
-                          if name != 'camf'}, original_params)
+        self.assertEqual(
+            {name: value for name, value in report.get_params().items() if name != 'camf'}, original_params
+        )
         self.assertIs(report.camf, camf)
         self.assertEqual(report.camf.get_params(), original_camf)
 
     def test_instruction_survives_undrawable_geometry_and_foreign_versions(self):
-        for fields in (((80, 16, 65535),), ((214, 6, 63),),
-                       ((113, 5, 31), (118, 5, 31), (131, 2, 3), (133, 3, 7))):
+        for fields in (((80, 16, 65535),), ((214, 6, 63),), ((113, 5, 31), (118, 5, 31), (131, 2, 3), (133, 3, 7))):
             with self.subTest(fields=fields):
                 report = evacuation_report(*fields)
                 self.assertIn('主範囲内の人への既定指示（IC-A-03）', report_message(report))
 
     def test_unreviewed_libraries_and_other_secondary_configurations_preserve_received_text(self):
-        for fields in (((66, 1, 1),), ((67, 3, 1),), ((141, 5, 1),),
-                       ((141, 5, 17),), ((141, 5, 31),), ((129, 2, 3),)):
+        for fields in (((66, 1, 1),), ((67, 3, 1),), ((141, 5, 1),), ((141, 5, 17),), ((141, 5, 31),), ((129, 2, 3),)):
             with self.subTest(fields=fields):
                 report = evacuation_report(*fields)
-                self.assertEqual(report_message(report), post_message(
-                    str(report), (report.nmea,), hashtags=report_hashtags(report)))
+                self.assertEqual(
+                    report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
+                )
 
     def test_public_recording_preserves_all_other_received_text(self):
         checked = 0
@@ -242,8 +251,10 @@ class DcxEvacuationMessageTests(unittest.TestCase):
                 if isinstance(report, (dcr.Marine, dcr.NankaiTroughEarthquake)):
                     continue  # These already have separate formatters.
                 with self.subTest(recording=recording, nmea=report.nmea):
-                    self.assertEqual(report_message(report), post_message(
-                        str(report), (report.nmea,), hashtags=report_hashtags(report)))
+                    self.assertEqual(
+                        report_message(report),
+                        post_message(str(report), (report.nmea,), hashtags=report_hashtags(report)),
+                    )
                     checked += 1
         self.assertGreater(checked, 200)
 
@@ -266,8 +277,9 @@ class MtInfoEvacuationMessageTests(unittest.TestCase):
 
     def test_training_and_release_are_explained_before_any_received_instruction(self):
         training = report_message(mtinfo_report())
-        self.assertTrue(training.startswith('【訓練・試験】DCX／自治体の追加避難指示\n'
-                                            '以下は訓練電文に含まれる指示の説明です。\n'))
+        self.assertTrue(
+            training.startswith('【訓練・試験】DCX／自治体の追加避難指示\n以下は訓練電文に含まれる指示の説明です。\n')
+        )
         for direction in (0, 1):
             with self.subTest(direction=direction):
                 text = report_message(mtinfo_report((24, 2, 3), (162, 1, direction)))
@@ -283,8 +295,7 @@ class MtInfoEvacuationMessageTests(unittest.TestCase):
         before = copy.deepcopy({k: v for k, v in report.get_params().items() if k != 'camf'})
         before_camf = copy.deepcopy(report.camf.get_params())
         text = report_message(report)
-        self.assertTrue(text.endswith(post_message(
-            original_text, (report.nmea,), hashtags=report_hashtags(report))))
+        self.assertTrue(text.endswith(post_message(original_text, (report.nmea,), hashtags=report_hashtags(report))))
         self.assertTrue(report.a11_japanese_library)
         self.assertIn(report.a11_japanese_library, text)
         self.assertEqual({k: v for k, v in report.get_params().items() if k != 'camf'}, before)
@@ -299,24 +310,32 @@ class MtInfoEvacuationMessageTests(unittest.TestCase):
         self.assertIn('追加楕円の範囲へ向かう', text)
         self.assertIn('中心 南緯90.000000°・東経45.000000°', text)
         self.assertIn('半長軸0.216km・半短軸0.216km、方位-90°', text)
-        self.assertTrue(text.endswith(post_message(
-            str(report), (report.nmea,), hashtags=report_hashtags(report))))
-        extreme = report_message(mtinfo_report((163, 17, 131071), (180, 17, 131071),
-                                               (197, 5, 31), (202, 5, 31), (207, 7, 127)))
+        self.assertTrue(text.endswith(post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))))
+        extreme = report_message(
+            mtinfo_report((163, 17, 131071), (180, 17, 131071), (197, 5, 31), (202, 5, 31), (207, 7, 127))
+        )
         self.assertIn('中心 北緯90.000000°・西経135.000000°', extreme)
         self.assertIn('半長軸2500km・半短軸2500km、方位88.59375°', extreme)
 
     def test_no_additional_instruction_or_unreviewed_fields_keep_existing_text(self):
-        for fields in (((162, 52, 0),), ((214, 6, 0),), ((66, 1, 0),), ((67, 3, 1),),
-                       ((129, 2, 2),), ((197, 5, 0), (202, 5, 1))):
+        for fields in (
+            ((162, 52, 0),),
+            ((214, 6, 0),),
+            ((66, 1, 0),),
+            ((67, 3, 1),),
+            ((129, 2, 2),),
+            ((197, 5, 0), (202, 5, 1)),
+        ):
             with self.subTest(fields=fields):
                 report = mtinfo_report(*fields)
-                self.assertEqual(report_message(report), post_message(
-                    str(report), (report.nmea,), hashtags=report_hashtags(report)))
+                self.assertEqual(
+                    report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
+                )
         report = mtinfo_report()
         report.ex3_additional_ellipse_centre_latitude = float('nan')
-        self.assertEqual(report_message(report), post_message(
-            str(report), (report.nmea,), hashtags=report_hashtags(report)))
+        self.assertEqual(
+            report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
+        )
 
 
 if __name__ == '__main__':

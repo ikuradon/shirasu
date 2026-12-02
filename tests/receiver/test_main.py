@@ -52,9 +52,14 @@ def fake_nostr():
     build_event = main.Nostr.build_event
     return SimpleNamespace(
         identity=keys.public_key().to_hex(),
-        build_event=Mock(side_effect=lambda text, image_url=None, image_alt=None, image_mime='image/png': build_event(
-            SimpleNamespace(keys=keys), text, image_url=image_url, image_alt=image_alt, image_mime=image_mime)),
-        send=AsyncMock(), connect=AsyncMock(), connected=AsyncMock(return_value=True),
+        build_event=Mock(
+            side_effect=lambda text, image_url=None, image_alt=None, image_mime='image/png': build_event(
+                SimpleNamespace(keys=keys), text, image_url=image_url, image_alt=image_alt, image_mime=image_mime
+            )
+        ),
+        send=AsyncMock(),
+        connect=AsyncMock(),
+        connected=AsyncMock(return_value=True),
         close=AsyncMock(),
     )
 
@@ -83,13 +88,20 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         collector = Mock(complete=Mock(return_value='full'))
         nankai_a, nankai_b = SimpleNamespace(key='nankai-a'), SimpleNamespace(key='nankai-b')
         typhoon = SimpleNamespace(key='typhoon-a')
-        for label, batch in (('Nankai', nankai_a), ('Nankai', nankai_a), ('Nankai', nankai_b),
-                             ('Nankai', nankai_a), ('typhoon', typhoon), ('Nankai', nankai_b)):
+        for label, batch in (
+            ('Nankai', nankai_a),
+            ('Nankai', nankai_a),
+            ('Nankai', nankai_b),
+            ('Nankai', nankai_a),
+            ('typhoon', typhoon),
+            ('Nankai', nankai_b),
+        ):
             self.service._summarize(collector, batch, lambda: '要約', (), None, label, self.clock())
         # Every pass retries the saved collection; each waiting summary is logged once.
         self.assertEqual(collector.complete.call_count, 6)
-        waiting = [call.args[1:] for call in main.logger.warning.call_args_list
-                   if call.args[0].startswith('Outbox full')]
+        waiting = [
+            call.args[1:] for call in main.logger.warning.call_args_list if call.args[0].startswith('Outbox full')
+        ]
         self.assertEqual(waiting, [('Nankai',), ('Nankai',), ('typhoon',)])
         # The reports are kept, so nothing counts as dropped or as a delivery error.
         self.assertNotIn('dropped_full', self.service.state)
@@ -98,15 +110,15 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock())
         collector.complete.return_value = 'full'
         self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock())
-        self.assertEqual(len([call for call in main.logger.warning.call_args_list
-                              if call.args[0].startswith('Outbox full')]), 4)
+        self.assertEqual(
+            len([call for call in main.logger.warning.call_args_list if call.args[0].startswith('Outbox full')]), 4
+        )
 
     async def test_waiting_summary_keys_are_forgotten_once_nothing_of_their_kind_is_due(self):
         nankai_a, nankai_b = SimpleNamespace(key='nankai-a'), SimpleNamespace(key='nankai-b')
         typhoon = SimpleNamespace(key='typhoon-a')
         self.service.nankai = Mock(due=Mock(), complete=Mock(return_value='full'))
-        self.service.typhoons = Mock(due=Mock(), complete=Mock(return_value='full'),
-                                     maintain=Mock(return_value=None))
+        self.service.typhoons = Mock(due=Mock(), complete=Mock(return_value='full'), maintain=Mock(return_value=None))
         self.enterContext(patch.object(main, 'nankai_summary', return_value='南海トラフ'))
         self.enterContext(patch.object(main, 'typhoon_summary', return_value='台風'))
         typhoon.reports, typhoon.update, typhoon.entries = (), False, ()
@@ -117,14 +129,16 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             await self.service.publish_one()
 
         def waiting_logs():
-            return [call.args[1] for call in main.logger.warning.call_args_list
-                    if call.args[0].startswith('Outbox full')]
+            return [
+                call.args[1] for call in main.logger.warning.call_args_list if call.args[0].startswith('Outbox full')
+            ]
 
         await publish(nankai_a, typhoon)
         await publish(nankai_b, typhoon)
         await publish(nankai_a, typhoon)
-        self.assertEqual(self.service.full_summaries,
-                         {('Nankai', 'nankai-a'), ('Nankai', 'nankai-b'), ('typhoon', 'typhoon-a')})
+        self.assertEqual(
+            self.service.full_summaries, {('Nankai', 'nankai-a'), ('Nankai', 'nankai-b'), ('typhoon', 'typhoon-a')}
+        )
         self.assertEqual(waiting_logs(), ['Nankai', 'typhoon', 'Nankai'])
         # Nankai collections expired or were replaced: their keys never complete again.
         await publish(None, typhoon)
@@ -213,8 +227,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_args.args[0].as_json(), record['event_json'])
-        self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
-                         {'pending': 0, 'sent': 1, 'expired': 0})
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts'], {'pending': 0, 'sent': 1, 'expired': 0})
         self.assertEqual(self.service.state['last_published'], self.clock())
 
     async def test_marine_groups_regions_in_the_durably_signed_publication(self):
@@ -245,8 +258,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         delivered = self.nostr.send.await_args.args[0]
         self.assertEqual(delivered.as_json(), record['event_json'])
         self.assertEqual(delivered.content(), expected)
-        self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
-                         {'pending': 0, 'sent': 1, 'expired': 0})
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts'], {'pending': 0, 'sent': 1, 'expired': 0})
 
     async def test_old_marine_pending_event_keeps_its_signature_through_retry_and_restart(self):
         old_content = f'{self.marine}\n---\nNMEA: {MARINE_NMEA}'
@@ -277,8 +289,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(event.as_json(), old_json)
             self.assertEqual(event.id().to_hex(), old_id)
             self.assertEqual(event.content(), old_content)
-        self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
-                         {'pending': 0, 'sent': 1, 'expired': 0})
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts'], {'pending': 0, 'sent': 1, 'expired': 0})
 
     async def test_seeded_old_marine_is_not_republished_with_the_new_format(self):
         old_content = f'{self.marine}\n---\nNMEA: {MARINE_NMEA}'
@@ -300,10 +311,8 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             'SELECT event_json, event_id, state FROM events WHERE identity = ? AND key = ?',
             (self.nostr.identity, key),
         ).fetchone()
-        self.assertEqual((row['event_json'], row['event_id'], row['state']),
-                         (old_json, old_id, 'sent'))
-        self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
-                         {'pending': 0, 'sent': 1, 'expired': 0})
+        self.assertEqual((row['event_json'], row['event_id'], row['state']), (old_json, old_id, 'sent'))
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts'], {'pending': 0, 'sent': 1, 'expired': 0})
 
     async def test_duplicates_stay_suppressed_after_database_reopen(self):
         self.assertEqual(self.service.accept(self.report), 'queued')
@@ -360,9 +369,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.service.publish_one()
         await self.service.publish_one()
         contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
-        self.assertEqual(contents, [main.report_message(self.report),
-                                    main.report_message(self.report),
-                                    main.report_message(self.marine)])
+        self.assertEqual(
+            contents,
+            [main.report_message(self.report), main.report_message(self.report), main.report_message(self.marine)],
+        )
 
     async def test_capacity_failure_is_visible_and_can_be_queued_when_capacity_returns(self):
         self.reopen(max_pending=1)
@@ -409,7 +419,6 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.service.publish_one()
         self.assertEqual(self.nostr.send.await_args.args[0].as_json(), original_json)
 
-
     async def test_unformattable_report_is_published_as_decoder_text(self):
         with patch.object(main, 'report_message', side_effect=ValueError('broken report')):
             self.assertEqual(self.service.accept(self.marine), 'queued')
@@ -443,8 +452,9 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.service.publish_one())
         contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
         self.assertEqual(contents, [main.report_message(self.report), main.report_message(self.marine)])
-        self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
-                         {'pending': 0, 'sent': 1, 'expired': 0, 'rejected': 1})
+        self.assertEqual(
+            self.outbox.snapshot(self.clock())['counts'], {'pending': 0, 'sent': 1, 'expired': 0, 'rejected': 1}
+        )
         self.assertEqual(self.service.accept(self.report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
 
@@ -453,12 +463,14 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.clock.now += 0.1
         self.service.accept(self.marine)
         with self.outbox.connection:
-            self.outbox.connection.execute("UPDATE events SET event_json = '{}' WHERE key = ?",
-                                           (main.report_key(self.report),))
+            self.outbox.connection.execute(
+                "UPDATE events SET event_json = '{}' WHERE key = ?", (main.report_key(self.report),)
+            )
         self.assertTrue(await self.service.publish_one())
         self.assertTrue(await self.service.publish_one())
-        self.assertEqual([call.args[0].content() for call in self.nostr.send.await_args_list],
-                         [main.report_message(self.marine)])
+        self.assertEqual(
+            [call.args[0].content() for call in self.nostr.send.await_args_list], [main.report_message(self.marine)]
+        )
         counts = self.outbox.snapshot(self.clock())['counts']
         self.assertEqual((counts['corrupt'], counts.get('rejected', 0)), (1, 0))
         archive = Path(self.directory.name) / 'backup.sqlite3'
@@ -470,8 +482,9 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         other = Keys.generate()
         foreign = main.Nostr.build_event(SimpleNamespace(keys=other), main.report_message(self.report))
         with self.outbox.connection:
-            self.outbox.connection.execute('UPDATE events SET event_json = ?, event_id = ?',
-                                           (foreign.as_json(), foreign.id().to_hex()))
+            self.outbox.connection.execute(
+                'UPDATE events SET event_json = ?, event_id = ?', (foreign.as_json(), foreign.id().to_hex())
+            )
         self.assertTrue(await self.service.publish_one())
         self.nostr.send.assert_not_awaited()
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['corrupt'], 1)
@@ -512,6 +525,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         def connected():
             self.stop.set()
             return True
+
         self.nostr.connected.side_effect = connected
         self.service.state.update(gpsd_connected=True, last_received=self.clock())
         self.clock.now += 1
@@ -545,6 +559,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             if isinstance(state, Exception):
                 raise state
             return state
+
         self.nostr.connected.side_effect = connected
         for _ in range(7):
             self.stop.clear()
@@ -554,6 +569,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
         def messages(level, text):
             return [call for call in getattr(main.logger, level).call_args_list if text in call.args[0]]
+
         self.assertEqual(len(messages('info', 'Relay connected')), 2)
         self.assertEqual(len(messages('warning', 'Relay connection lost')), 1)
 
@@ -572,16 +588,23 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock, images=self.images)
         self.report = azarashi.decode(DCR_NMEA, timestamp=RECEIVED_AT)
         self.marine = azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT)
-        self.typhoons = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
-                              for nmea, ms in zip(TYPHOON_NMEA, (1794228531340, 1794228535353)))
+        self.typhoons = tuple(
+            azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
+            for nmea, ms in zip(TYPHOON_NMEA, (1794228531340, 1794228535353))
+        )
         self.enterContext(patch.object(main, 'logger'))
 
     def reopen(self, *, images=True, nankai_wait_seconds=180, **outbox_options):
         self.outbox.close()
         self.outbox = Outbox(self.path, self.nostr.identity, **outbox_options)
-        self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock,
-                                    images=self.images if images else None,
-                                    nankai_wait_seconds=nankai_wait_seconds)
+        self.service = main.Service(
+            self.nostr,
+            self.outbox,
+            self.stop,
+            clock=self.clock,
+            images=self.images if images else None,
+            nankai_wait_seconds=nankai_wait_seconds,
+        )
 
     def image_url(self, event):
         tags = [tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 'imeta']
@@ -619,10 +642,13 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         event = self.nostr.send.await_args.args[0]
         self.assertTrue(event.verify())
         self.assertIn('受信した2時点', event.content())
-        self.assertEqual(parse_path(urlsplit(self.image_url(event)).path, {'k1': IMAGE_KEY}),
-                         tuple(image_entry(report) for report in self.typhoons))
-        self.assertIn('alt ' + image_alt_text(tuple(image_entry(report) for report in self.typhoons)),
-                      image_tags(event)[0])
+        self.assertEqual(
+            parse_path(urlsplit(self.image_url(event)).path, {'k1': IMAGE_KEY}),
+            tuple(image_entry(report) for report in self.typhoons),
+        )
+        self.assertIn(
+            'alt ' + image_alt_text(tuple(image_entry(report) for report in self.typhoons)), image_tags(event)[0]
+        )
         self.assertEqual(self.service.typhoons.pending_count(), 0)
         self.assertEqual(self.service.accept(self.typhoons[0]), 'duplicate')
         self.assertFalse(await self.service.publish_one())
@@ -639,12 +665,16 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.service.publish_one()
         updated = self.nostr.send.await_args.args[0]
         self.assertIn('【追加更新】', updated.content())
-        self.assertEqual(parse_path(urlsplit(self.image_url(updated)).path, {'k1': IMAGE_KEY}),
-                         tuple(image_entry(report) for report in self.typhoons))
-        self.assertEqual(parse_path(urlsplit(self.image_url(original)).path, {'k1': IMAGE_KEY}),
-                         (image_entry(self.typhoons[0]),))
-        saved = self.outbox.connection.execute('SELECT event_json FROM events WHERE event_id = ?',
-                                                (original.id().to_hex(),)).fetchone()
+        self.assertEqual(
+            parse_path(urlsplit(self.image_url(updated)).path, {'k1': IMAGE_KEY}),
+            tuple(image_entry(report) for report in self.typhoons),
+        )
+        self.assertEqual(
+            parse_path(urlsplit(self.image_url(original)).path, {'k1': IMAGE_KEY}), (image_entry(self.typhoons[0]),)
+        )
+        saved = self.outbox.connection.execute(
+            'SELECT event_json FROM events WHERE event_id = ?', (original.id().to_hex(),)
+        ).fetchone()
         self.assertEqual(saved['event_json'], original_json)
 
     async def test_disabling_images_drains_existing_collection_as_text_and_stops_new_buffering(self):
@@ -682,8 +712,9 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.clock.now += 5
         self.assertEqual(self.service.accept(self.report), 'duplicate')
         self.assertEqual(self.service.accept(self.typhoons[0]), 'duplicate')
-        row = self.outbox.connection.execute('SELECT event_json, last_seen FROM events WHERE key = ?',
-                                              (main.report_key(self.report),)).fetchone()
+        row = self.outbox.connection.execute(
+            'SELECT event_json, last_seen FROM events WHERE key = ?', (main.report_key(self.report),)
+        ).fetchone()
         self.assertEqual(row['event_json'], original)
         self.assertEqual(row['last_seen'], self.clock())
         self.assertTrue(await self.service.publish_one())
@@ -852,8 +883,10 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         for report in self.typhoons:
             self.service.accept(report)
         with self.outbox.connection:
-            self.outbox.connection.execute('UPDATE typhoon_reports SET nmea = ? WHERE report_key = ?',
-                                           ('$QZQSM,55,broken*00', main.report_key(self.typhoons[1])))
+            self.outbox.connection.execute(
+                'UPDATE typhoon_reports SET nmea = ? WHERE report_key = ?',
+                ('$QZQSM,55,broken*00', main.report_key(self.typhoons[1])),
+            )
         self.clock.now += 180
         self.assertTrue(await self.service.publish_one())
         self.assertFalse(await self.service.publish_one())
@@ -871,8 +904,10 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.reopen()
         self.clock.now += 1
         self.nostr.send.side_effect = None
-        with patch.object(ImagePublisher, 'url', side_effect=AssertionError('retry must not regenerate URL')), \
-                patch.object(main, 'image_alt_text', side_effect=AssertionError('retry must not regenerate ALT')):
+        with (
+            patch.object(ImagePublisher, 'url', side_effect=AssertionError('retry must not regenerate URL')),
+            patch.object(main, 'image_alt_text', side_effect=AssertionError('retry must not regenerate ALT')),
+        ):
             self.assertTrue(await self.service.publish_one())
         retried = self.nostr.send.await_args.args[0]
         self.assertEqual(retried.as_json(), original.as_json())
@@ -884,7 +919,9 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
         self.keys = Keys.generate()
         self.relay = RelayUrl.parse('wss://relay.example.test')
         self.client = SimpleNamespace(
-            connect=AsyncMock(), add_relay=AsyncMock(), shutdown=AsyncMock(),
+            connect=AsyncMock(),
+            add_relay=AsyncMock(),
+            shutdown=AsyncMock(),
             send_event=AsyncMock(return_value=SimpleNamespace(success=[self.relay], failed={})),
         )
         builder = Mock()
@@ -925,8 +962,9 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
         url = 'https://images.example.test/v1/k1/payload.signature.png'
         event = self.nostr.build_event('通報本文\n\n' + url, image_url=url)
         self.assertTrue(event.verify())
-        self.assertEqual([tag.to_vec() for tag in event.tags()],
-                         [['imeta', 'url ' + url, 'm image/png', 'alt みちびき受信通報の図']])
+        self.assertEqual(
+            [tag.to_vec() for tag in event.tags()], [['imeta', 'url ' + url, 'm image/png', 'alt みちびき受信通報の図']]
+        )
         restored = Event.from_json(event.as_json())
         self.assertTrue(restored.verify())
         self.assertEqual([tag.to_vec() for tag in restored.tags()], [tag.to_vec() for tag in event.tags()])
@@ -939,8 +977,9 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(image=image_url is not None):
                 content = url + '\n\n' + text if image_url else text
                 event = self.nostr.build_event(content, image_url=image_url)
-                tags = expected + ([['imeta', 'url ' + url, 'm image/png',
-                                     'alt みちびき受信通報の図']] if image_url else [])
+                tags = expected + (
+                    [['imeta', 'url ' + url, 'm image/png', 'alt みちびき受信通報の図']] if image_url else []
+                )
                 self.assertEqual(event.content(), content)
                 self.assertEqual([tag.to_vec() for tag in event.tags()], tags)
                 restored = Event.from_json(event.as_json())
@@ -951,8 +990,7 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
         url = 'https://images.example.test/v1/k1/payload.signature.png'
         alt = '【訓練・試験】【取消】気象警報・注意報。発表日時：2026年11月9日21時50分（JST）。'
         event = self.nostr.build_event('通報本文\n\n' + url, image_url=url, image_alt=alt)
-        self.assertEqual([tag.to_vec() for tag in event.tags()],
-                         [['imeta', 'url ' + url, 'm image/png', 'alt ' + alt]])
+        self.assertEqual([tag.to_vec() for tag in event.tags()], [['imeta', 'url ' + url, 'm image/png', 'alt ' + alt]])
         self.assertTrue(Event.from_json(event.as_json()).verify())
         self.assertEqual(self.nostr.build_event('本文のみ', image_alt=alt).tags(), [])
 
@@ -965,16 +1003,26 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_permanent_relay_rejections_are_not_retried(self):
         other = RelayUrl.parse('wss://other.example.test')
-        for reason in ('blocked: banned', 'invalid: event too large', 'pow: difficulty 30 required',
-                       'restricted: not allowed', 'blocked:'):
+        for reason in (
+            'blocked: banned',
+            'invalid: event too large',
+            'pow: difficulty 30 required',
+            'restricted: not allowed',
+            'blocked:',
+        ):
             with self.subTest(reason=reason):
                 self.client.send_event.return_value = SimpleNamespace(success=[], failed={self.relay: reason})
                 with self.assertRaises(main.RejectedError):
                     await self.nostr.send(self.event)
-        for failures in ({self.relay: 'rate-limited: slow down'}, {self.relay: 'timeout'},
-                         {self.relay: 'rate-limited: current backlog too large'},
-                         {self.relay: 'event too large'}, {self.relay: 'error: blocked: by upstream'},
-                         {self.relay: 'blocked: banned', other: 'relay not connected'}, {}):
+        for failures in (
+            {self.relay: 'rate-limited: slow down'},
+            {self.relay: 'timeout'},
+            {self.relay: 'rate-limited: current backlog too large'},
+            {self.relay: 'event too large'},
+            {self.relay: 'error: blocked: by upstream'},
+            {self.relay: 'blocked: banned', other: 'relay not connected'},
+            {},
+        ):
             with self.subTest(failures=failures):
                 self.client.send_event.return_value = SimpleNamespace(success=[], failed=failures)
                 with self.assertRaises(main.DeliveryError) as raised:
@@ -987,14 +1035,14 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
         builder.authenticator.return_value = builder
         builder.build.return_value = self.client
         with patch.object(main, 'ClientBuilder', return_value=builder):
-            nostr = main.Nostr(self.keys.secret_key().to_bech32(),
-                               'wss://relay.example.test,wss://other.example.test')
+            nostr = main.Nostr(self.keys.secret_key().to_bech32(), 'wss://relay.example.test,wss://other.example.test')
         self.client.send_event.return_value = SimpleNamespace(success=[], failed={self.relay: 'blocked: banned'})
         with self.assertRaises(main.DeliveryError) as raised:
             await nostr.send(self.event)
         self.assertNotIsInstance(raised.exception, main.RejectedError)
         self.client.send_event.return_value = SimpleNamespace(
-            success=[], failed={self.relay: 'blocked: banned', other: 'invalid: bad tag'})
+            success=[], failed={self.relay: 'blocked: banned', other: 'invalid: bad tag'}
+        )
         with self.assertRaises(main.RejectedError):
             await nostr.send(self.event)
 
@@ -1012,8 +1060,12 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
 
 class OperationalTests(unittest.TestCase):
     def test_image_configuration_loads_explicitly_and_secrets_are_hidden_from_repr(self):
-        config = SimpleNamespace(SECRET_KEY='private-nostr-test-key', RELAY_URLS='wss://relay.example.test',
-                                 GPSD_HOST='gpsd.example.test', GPSD_PORT=2947)
+        config = SimpleNamespace(
+            SECRET_KEY='private-nostr-test-key',
+            RELAY_URLS='wss://relay.example.test',
+            GPSD_HOST='gpsd.example.test',
+            GPSD_PORT=2947,
+        )
         environment = {
             'SHIRASU_IMAGE_BASE_URL': 'https://images.example.test',
             'SHIRASU_IMAGE_KEY_ID': 'k1',
@@ -1036,17 +1088,25 @@ class OperationalTests(unittest.TestCase):
                 main.Settings.load(config)
 
     def test_typhoon_wait_setting_has_a_finite_bounded_collection_window(self):
-        config = SimpleNamespace(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
-                                 GPSD_HOST='gpsd.example.test', GPSD_PORT=2947)
+        config = SimpleNamespace(
+            SECRET_KEY='unused-test-key',
+            RELAY_URLS='wss://relay.example.test',
+            GPSD_HOST='gpsd.example.test',
+            GPSD_PORT=2947,
+        )
         for value in ('0', '-1', '301', 'nan', 'inf', 'invalid'):
             with self.subTest(value=value), patch.dict(os.environ, {'SHIRASU_TYPHOON_WAIT_SECONDS': value}, clear=True):
                 with self.assertRaises(ValueError):
                     main.Settings.load(config)
 
     def test_nankai_wait_applies_without_images_and_precedes_collection_expiry(self):
-        config = SimpleNamespace(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
-                                 GPSD_HOST='gpsd.example.test', GPSD_PORT=2947,
-                                 RETRY_MAX_AGE_SECONDS=120)
+        config = SimpleNamespace(
+            SECRET_KEY='unused-test-key',
+            RELAY_URLS='wss://relay.example.test',
+            GPSD_HOST='gpsd.example.test',
+            GPSD_PORT=2947,
+            RETRY_MAX_AGE_SECONDS=120,
+        )
         with patch.dict(os.environ, {'SHIRASU_NANKAI_WAIT_SECONDS': '60'}, clear=True):
             settings = main.Settings.load(config)
             self.assertEqual(settings.nankai_wait_seconds, 60)
@@ -1057,8 +1117,12 @@ class OperationalTests(unittest.TestCase):
                     main.Settings.load(config)
 
     def test_settings_load_defaults_and_allow_a_safe_retention_boundary(self):
-        config = SimpleNamespace(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
-                                 GPSD_HOST='gpsd.example.test', GPSD_PORT=2947)
+        config = SimpleNamespace(
+            SECRET_KEY='unused-test-key',
+            RELAY_URLS='wss://relay.example.test',
+            GPSD_HOST='gpsd.example.test',
+            GPSD_PORT=2947,
+        )
         with patch.dict(os.environ, {'SHIRASU_STATE_PATH': '/tmp/test-state.sqlite3'}):
             settings = main.Settings.load(config)
             self.assertEqual(settings.state_path, '/tmp/test-state.sqlite3')
@@ -1074,8 +1138,12 @@ class OperationalTests(unittest.TestCase):
             self.assertEqual(main.Settings.load(config).retry_max_age, 0)
 
     def test_disabled_retry_deadline_is_warned_at_startup(self):
-        config = SimpleNamespace(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
-                                 GPSD_HOST='gpsd.example.test', GPSD_PORT=2947)
+        config = SimpleNamespace(
+            SECRET_KEY='unused-test-key',
+            RELAY_URLS='wss://relay.example.test',
+            GPSD_HOST='gpsd.example.test',
+            GPSD_PORT=2947,
+        )
         with patch.object(main, 'logger') as logger:
             main.Settings.load(config)
             logger.warning.assert_not_called()
@@ -1084,13 +1152,21 @@ class OperationalTests(unittest.TestCase):
             logger.warning.assert_called_once()
 
     def test_settings_reject_invalid_limits_and_premature_dedup_expiry(self):
-        base = dict(SECRET_KEY='unused-test-key', RELAY_URLS='wss://relay.example.test',
-                    GPSD_HOST='gpsd.example.test', GPSD_PORT=2947)
+        base = dict(
+            SECRET_KEY='unused-test-key',
+            RELAY_URLS='wss://relay.example.test',
+            GPSD_HOST='gpsd.example.test',
+            GPSD_PORT=2947,
+        )
         for name, value in (
-            ('RETRY_MAX_AGE_SECONDS', -1), ('RETRY_MAX_AGE_SECONDS', float('nan')),
-            ('RETRY_MAX_AGE_SECONDS', float('inf')), ('DEDUP_SECONDS', 0),
-            ('DEDUP_SECONDS', 3659.9), ('DEDUP_SECONDS', float('nan')),
-            ('MAX_PENDING', 0), ('GPSD_READ_TIMEOUT', 0),
+            ('RETRY_MAX_AGE_SECONDS', -1),
+            ('RETRY_MAX_AGE_SECONDS', float('nan')),
+            ('RETRY_MAX_AGE_SECONDS', float('inf')),
+            ('DEDUP_SECONDS', 0),
+            ('DEDUP_SECONDS', 3659.9),
+            ('DEDUP_SECONDS', float('nan')),
+            ('MAX_PENDING', 0),
+            ('GPSD_READ_TIMEOUT', 0),
             ('GPSD_READ_TIMEOUT', float('inf')),
         ):
             with self.subTest(setting=name, value=value):
@@ -1100,14 +1176,24 @@ class OperationalTests(unittest.TestCase):
     def test_health_detects_stale_or_failed_processing(self):
         now = 1000
         state = {
-            'running': True, 'gpsd_connected': True, 'relay_connected': True,
-            'heartbeat': now, 'last_received': now, 'last_delivery_error': None,
+            'running': True,
+            'gpsd_connected': True,
+            'relay_connected': True,
+            'heartbeat': now,
+            'last_received': now,
+            'last_delivery_error': None,
         }
         snapshot = {'status': state, 'oldest_pending_age_seconds': None}
         self.assertTrue(healthy(snapshot, now))
-        for change in ({'running': False}, {'gpsd_connected': False}, {'relay_connected': False},
-                       {'heartbeat': now - 90}, {'heartbeat': now + 1}, {'last_received': now - 90},
-                       {'last_delivery_error': 'relay rejected the event'}):
+        for change in (
+            {'running': False},
+            {'gpsd_connected': False},
+            {'relay_connected': False},
+            {'heartbeat': now - 90},
+            {'heartbeat': now + 1},
+            {'last_received': now - 90},
+            {'last_delivery_error': 'relay rejected the event'},
+        ):
             with self.subTest(change=change):
                 self.assertFalse(healthy(dict(snapshot, status=dict(state, **change)), now))
         self.assertFalse(healthy(dict(snapshot, oldest_pending_age_seconds=90), now))
@@ -1118,15 +1204,18 @@ class OperationalTests(unittest.TestCase):
         # nothing left to send that could clear it.
         now = 1000
         state = {
-            'running': True, 'gpsd_connected': True, 'relay_connected': True,
-            'heartbeat': now, 'last_received': now, 'last_delivery_error': 'relay unavailable',
-            'last_delivery_error_at': now - 30, 'relay_confirmed_at': now - 10,
+            'running': True,
+            'gpsd_connected': True,
+            'relay_connected': True,
+            'heartbeat': now,
+            'last_received': now,
+            'last_delivery_error': 'relay unavailable',
+            'last_delivery_error_at': now - 30,
+            'relay_confirmed_at': now - 10,
         }
-        snapshot = {'status': state, 'counts': {'pending': 0, 'expired': 4},
-                    'oldest_pending_age_seconds': None}
+        snapshot = {'status': state, 'counts': {'pending': 0, 'expired': 4}, 'oldest_pending_age_seconds': None}
         self.assertTrue(healthy(snapshot, now))
-        for change in ({'relay_confirmed_at': now - 30}, {'relay_confirmed_at': now - 31},
-                       {'relay_connected': False}):
+        for change in ({'relay_confirmed_at': now - 30}, {'relay_confirmed_at': now - 31}, {'relay_connected': False}):
             with self.subTest(change=change):
                 self.assertFalse(healthy(dict(snapshot, status=dict(state, **change)), now))
         self.assertFalse(healthy(dict(snapshot, counts={'pending': 1, 'expired': 4}), now))
@@ -1153,8 +1242,9 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / 'state.sqlite3'
-        self.settings = main.Settings('unused-test-key', 'wss://relay.example.test',
-                                      'gpsd.example.test', 2947, state_path=str(self.path))
+        self.settings = main.Settings(
+            'unused-test-key', 'wss://relay.example.test', 'gpsd.example.test', 2947, state_path=str(self.path)
+        )
         self.nostr = fake_nostr()
         self.enterContext(patch.object(main, 'Nostr', return_value=self.nostr))
         self.enterContext(patch.object(main, 'logger'))
@@ -1220,8 +1310,10 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             def close(self):
                 self.stop.set()
 
-        with patch.object(main, 'GpsdReceiver', Receiver), \
-             patch.object(main, 'report_message', side_effect=ValueError('broken report')):
+        with (
+            patch.object(main, 'GpsdReceiver', Receiver),
+            patch.object(main, 'report_message', side_effect=ValueError('broken report')),
+        ):
             await asyncio.wait_for(main.run(self.settings, stop), timeout=3)
         self.assertEqual(callbacks, ['queued'])
 
@@ -1248,8 +1340,10 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             def close(self):
                 self.stop.set()
 
-        with patch.object(main, 'GpsdReceiver', Receiver), \
-             patch.object(main.Service, 'accept', new=Mock(side_effect=TimeoutError('database callback failed'))):
+        with (
+            patch.object(main, 'GpsdReceiver', Receiver),
+            patch.object(main.Service, 'accept', new=Mock(side_effect=TimeoutError('database callback failed'))),
+        ):
             with self.assertRaisesRegex(TimeoutError, 'database callback failed'):
                 await asyncio.wait_for(main.run(self.settings, asyncio.Event()), timeout=3)
         self.nostr.close.assert_awaited_once()

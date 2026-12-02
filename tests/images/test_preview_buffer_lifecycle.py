@@ -57,14 +57,14 @@ class PreviewBufferLifecycleTests(unittest.TestCase):
         return fig
 
     def scene(self, fig):
-        ax = fig.add_axes((.12, .15, .8, .7))
+        ax = fig.add_axes((0.12, 0.15, 0.8, 0.7))
         ax.set_xlim(0, 1)
         ax.set_ylim(0, 1)
-        ax.plot((.1, .9), (.2, .8), color='#ee8833')
-        label = ax.text(.15, .6, 'area', color='#5577aa')
+        ax.plot((0.1, 0.9), (0.2, 0.8), color='#ee8833')
+        label = ax.text(0.15, 0.6, 'area', color='#5577aa')
         label.set_path_effects([patheffects.withStroke(linewidth=1, foreground='white')])
-        ax.add_artist(AnnotationBbox(TextArea('nested label'), (.7, .35), frameon=True))
-        fig.text(.1, .9, 'preview')
+        ax.add_artist(AnnotationBbox(TextArea('nested label'), (0.7, 0.35), frameon=True))
+        fig.text(0.1, 0.9, 'preview')
         return ax
 
     def png(self, fig):
@@ -95,7 +95,7 @@ class PreviewBufferLifecycleTests(unittest.TestCase):
     def test_extent_only_renderer_and_repeated_clear_are_safe_before_any_draw(self):
         fig = self.figure()
         fig.clear()
-        label = fig.text(.2, .5, 'measure before drawing')
+        label = fig.text(0.2, 0.5, 'measure before drawing')
         label.get_window_extent()
         reference = weakref.ref(fig.canvas.get_renderer())
         self.assertIs(label._renderer, reference())
@@ -225,7 +225,9 @@ class PreviewBufferLifecycleTests(unittest.TestCase):
         with ExitStack() as stack:
             figures, references, reset = self.renderer_context(stack, None, nankai=True)
             stack.enter_context(patch.object(preview, 'nankai_header', return_value=SimpleNamespace(information=0)))
-            stack.enter_context(patch.object(preview.nankai, 'draw_card', side_effect=lambda fig, header: self.scene(fig)))
+            stack.enter_context(
+                patch.object(preview.nankai, 'draw_card', side_effect=lambda fig, header: self.scene(fig))
+            )
             stack.enter_context(patch.object(preview.nankai, 'validate', side_effect=lambda fig: fig.canvas.draw()))
             image = preview.render((('synthetic nankai', 0),))
         self.assertEqual(image.category, 'NankaiTroughEarthquake')
@@ -244,15 +246,16 @@ class PreviewBufferLifecycleTests(unittest.TestCase):
                     references.append(weakref.ref(fig.canvas.get_renderer()))
                     if invalid:
                         raise ValueError('invalid original map')
-                    ax._wide_map_view = SimpleNamespace(ax=ax, locator=None,
-                        visible_limits=(*ax.get_xlim(), *ax.get_ylim()), places=())
+                    ax._wide_map_view = SimpleNamespace(
+                        ax=ax, locator=None, visible_limits=(*ax.get_xlim(), *ax.get_ylim()), places=()
+                    )
 
                 if invalid:
                     with self.assertRaisesRegex(ValueError, 'invalid original map'):
                         cancellation.capture_frame(draw, ('original',))
                 else:
                     frame = cancellation.capture_frame(draw, ('original',))
-                    self.assertEqual(frame.limits, (0., 1., 0., 1.))
+                    self.assertEqual(frame.limits, (0.0, 1.0, 0.0, 1.0))
                 self.assert_released(figures[0], references[0])
 
     def test_dcx_candidate_failure_releases_its_renderer_before_next_candidate(self):
@@ -269,10 +272,12 @@ class PreviewBufferLifecycleTests(unittest.TestCase):
             self.assertIsNone(references[0]())
             self.scene(fig)
 
-        with patch.object(dcx, 'dcx_plan', return_value=CandidatePlan()), \
-                patch.object(dcx, '_geometry', side_effect=fail), \
-                patch.object(dcx, '_area', side_effect=succeed), \
-                patch.object(wide, 'validate', side_effect=lambda fig: fig.canvas.draw()):
+        with (
+            patch.object(dcx, 'dcx_plan', return_value=CandidatePlan()),
+            patch.object(dcx, '_geometry', side_effect=fail),
+            patch.object(dcx, '_area', side_effect=succeed),
+            patch.object(wide, 'validate', side_effect=lambda fig: fig.canvas.draw()),
+        ):
             plan = dcx.draw_dcx(fig, (SyntheticReport(),))
         self.assertEqual(plan.scope_kind, 'area')
         reference = weakref.ref(fig.canvas.get_renderer())

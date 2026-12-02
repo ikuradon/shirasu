@@ -71,53 +71,62 @@ def validate_receipt(receipt, manifest_bytes):
     require(isinstance(source, str) and COMMIT.fullmatch(source), 'Invalid release source commit')
     digest = receipt.get('candidate_manifest_sha256')
     require(isinstance(digest, str) and SHA.fullmatch(digest), 'Invalid candidate manifest digest')
-    require(isinstance(manifest_bytes, bytes) and len(manifest_bytes) <= MAX_MANIFEST_BYTES,
-            'Candidate manifest exceeds the size limit')
+    require(
+        isinstance(manifest_bytes, bytes) and len(manifest_bytes) <= MAX_MANIFEST_BYTES,
+        'Candidate manifest exceeds the size limit',
+    )
     require(hashlib.sha256(manifest_bytes).hexdigest() == digest, 'Candidate manifest digest differs')
     manifest = read_json(manifest_bytes)
-    require(isinstance(manifest, dict)
-            and type(manifest.get('schema_version')) is int
-            and manifest['schema_version'] in SUPPORTED_MANIFEST_SCHEMAS
-            and manifest.get('candidate_version') == receipt['version'],
-            'Candidate manifest version differs')
-    require(manifest.get('source') == {'commit': source, 'working_tree': False},
-            'Candidate must come from the recorded clean source commit')
+    require(
+        isinstance(manifest, dict)
+        and type(manifest.get('schema_version')) is int
+        and manifest['schema_version'] in SUPPORTED_MANIFEST_SCHEMAS
+        and manifest.get('candidate_version') == receipt['version'],
+        'Candidate manifest version differs',
+    )
+    require(
+        manifest.get('source') == {'commit': source, 'working_tree': False},
+        'Candidate must come from the recorded clean source commit',
+    )
     run = receipt.get('run')
     require(isinstance(run, dict), 'Missing Actions run identity')
     repository = run.get('repository')
-    require(isinstance(repository, str) and len(repository) <= 256
-            and REPOSITORY.fullmatch(repository), 'Invalid Actions repository')
+    require(
+        isinstance(repository, str) and len(repository) <= 256 and REPOSITORY.fullmatch(repository),
+        'Invalid Actions repository',
+    )
     for field in ('id', 'attempt'):
         value = run.get(field)
-        require(isinstance(value, str) and re.fullmatch(r'[1-9][0-9]*', value),
-                'Invalid Actions run ' + field)
+        require(isinstance(value, str) and re.fullmatch(r'[1-9][0-9]*', value), 'Invalid Actions run ' + field)
     images = receipt.get('images')
-    require(isinstance(images, dict) and set(images) == {'receiver', 'renderer'},
-            'Release must contain receiver and renderer images')
+    require(
+        isinstance(images, dict) and set(images) == {'receiver', 'renderer'},
+        'Release must contain receiver and renderer images',
+    )
     for role, suffix in (('receiver', 'receiver'), ('renderer', 'images')):
         image = images[role]
         require(isinstance(image, dict), 'Invalid release image')
         image_id, reference = image.get('image_id'), image.get('reference')
         require(isinstance(image_id, str) and DIGEST.fullmatch(image_id), 'Invalid Docker image ID')
         prefix = 'ghcr.io/' + repository.lower() + '-' + suffix + '@'
-        require(isinstance(reference, str) and reference.startswith(prefix)
-                and DIGEST.fullmatch(reference[len(prefix):]),
-                'Image reference must use the expected GHCR package and a fixed digest')
+        require(
+            isinstance(reference, str) and reference.startswith(prefix) and DIGEST.fullmatch(reference[len(prefix) :]),
+            'Image reference must use the expected GHCR package and a fixed digest',
+        )
     return manifest
 
 
 def docker(arguments):
-    result = subprocess.run(['docker', *arguments], capture_output=True, text=True,
-                            timeout=600, check=False)
-    require(result.returncode == 0,
-            'Docker ' + arguments[0] + ' failed; check registry access and the saved digest')
+    result = subprocess.run(['docker', *arguments], capture_output=True, text=True, timeout=600, check=False)
+    require(result.returncode == 0, 'Docker ' + arguments[0] + ' failed; check registry access and the saved digest')
     return result.stdout.strip()
 
 
 def extract_app(image_id, platform, destination):
     """Copy /app out of an image without starting it, so any CPU can check it."""
-    container = docker(['create', '--platform', platform, '--network', 'none', '--read-only',
-                        '--entrypoint', '/bin/true', image_id])
+    container = docker(
+        ['create', '--platform', platform, '--network', 'none', '--read-only', '--entrypoint', '/bin/true', image_id]
+    )
     require(re.fullmatch(r'[0-9a-f]{64}', container), 'Docker returned an invalid container ID')
     try:
         destination.mkdir()
@@ -147,15 +156,21 @@ def restore(release, manifest, output):
             extract_app(image_id, platforms[role], stage / package)
         (stage / MANIFEST_NAME).write_bytes(raw)
         checked = verify_bundle(stage)
-        require(checked['manifest_sha256'] == receipt['candidate_manifest_sha256'],
-                'Restored candidate differs from the released candidate')
+        require(
+            checked['manifest_sha256'] == receipt['candidate_manifest_sha256'],
+            'Restored candidate differs from the released candidate',
+        )
         require(not output.exists() and not output.is_symlink(), 'Restore destination now exists')
         stage.rename(output)
     finally:
         if stage.exists():
             shutil.rmtree(stage)
-    return {'directory': str(output), 'candidate_manifest_sha256': checked['manifest_sha256'],
-            'source_commit': receipt['source_commit'], 'images': receipt['images']}
+    return {
+        'directory': str(output),
+        'candidate_manifest_sha256': checked['manifest_sha256'],
+        'source_commit': receipt['source_commit'],
+        'images': receipt['images'],
+    }
 
 
 def main(argv=None):

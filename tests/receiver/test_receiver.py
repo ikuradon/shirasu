@@ -46,8 +46,7 @@ class ReceiverTests(unittest.TestCase):
         self.stop = StopFlag()
         self.reports = Mock()
         self.state = Mock()
-        self.receiver = GpsdReceiver('gpsd.example.test', 2947, self.reports,
-                                     self.state, self.stop)
+        self.receiver = GpsdReceiver('gpsd.example.test', 2947, self.reports, self.state, self.stop)
         self.enterContext(patch('shirasu.receiver.logger'))
 
     def deliver_then_stop(self, stream, **kwargs):
@@ -59,9 +58,16 @@ class ReceiverTests(unittest.TestCase):
 
     def test_connection_refusal_retries_and_recovers(self):
         sock = FakeSocket()
-        with patch('shirasu.receiver.socket.create_connection', side_effect=[
-            ConnectionRefusedError('not running'), sock,
-        ]) as connect, patch('shirasu.receiver.azarashi.decode_stream', self.deliver_then_stop):
+        with (
+            patch(
+                'shirasu.receiver.socket.create_connection',
+                side_effect=[
+                    ConnectionRefusedError('not running'),
+                    sock,
+                ],
+            ) as connect,
+            patch('shirasu.receiver.azarashi.decode_stream', self.deliver_then_stop),
+        ):
             self.receiver.run()
 
         self.assertEqual(connect.call_count, 2)
@@ -83,8 +89,10 @@ class ReceiverTests(unittest.TestCase):
                 raise azarashi.AzarashiNoMoreData('gpsd closed the connection')
             self.deliver_then_stop(stream, **kwargs)
 
-        with patch('shirasu.receiver.socket.create_connection', side_effect=[first, second]), \
-             patch('shirasu.receiver.azarashi.decode_stream', read):
+        with (
+            patch('shirasu.receiver.socket.create_connection', side_effect=[first, second]),
+            patch('shirasu.receiver.azarashi.decode_stream', read),
+        ):
             self.receiver.run()
 
         self.assertEqual(seen, [first.stream, second.stream])
@@ -102,8 +110,10 @@ class ReceiverTests(unittest.TestCase):
                 raise azarashi.AzarashiInvalidMessageError('bad checksum')
             self.deliver_then_stop(stream, **kwargs)
 
-        with patch('shirasu.receiver.socket.create_connection', return_value=sock) as connect, \
-             patch('shirasu.receiver.azarashi.decode_stream', read):
+        with (
+            patch('shirasu.receiver.socket.create_connection', return_value=sock) as connect,
+            patch('shirasu.receiver.azarashi.decode_stream', read),
+        ):
             self.receiver.run()
 
         connect.assert_called_once()
@@ -111,13 +121,14 @@ class ReceiverTests(unittest.TestCase):
         self.assertEqual(self.stop.waits, [])
 
     def test_timeouts_discard_the_poisoned_stream(self):
-        for error in (TimeoutError('read timed out'),
-                      azarashi.AzarashiTimeoutError('partial message'),
-                      azarashi.AzarashiDisconnectedError('socket unusable')):
+        for error in (
+            TimeoutError('read timed out'),
+            azarashi.AzarashiTimeoutError('partial message'),
+            azarashi.AzarashiDisconnectedError('socket unusable'),
+        ):
             with self.subTest(error=type(error).__name__):
                 self.stop = StopFlag()
-                self.receiver = GpsdReceiver('gpsd.example.test', 2947, self.reports,
-                                             self.state, self.stop)
+                self.receiver = GpsdReceiver('gpsd.example.test', 2947, self.reports, self.state, self.stop)
                 first, second = FakeSocket(), FakeSocket()
                 seen = []
 
@@ -127,8 +138,10 @@ class ReceiverTests(unittest.TestCase):
                         raise error
                     self.deliver_then_stop(stream, **kwargs)
 
-                with patch('shirasu.receiver.socket.create_connection', side_effect=[first, second]), \
-                     patch('shirasu.receiver.azarashi.decode_stream', read):
+                with (
+                    patch('shirasu.receiver.socket.create_connection', side_effect=[first, second]),
+                    patch('shirasu.receiver.azarashi.decode_stream', read),
+                ):
                     self.receiver.run()
                 self.assertEqual(seen, [first.stream, second.stream])
                 self.assertTrue(first.stream.closed)
@@ -138,8 +151,10 @@ class ReceiverTests(unittest.TestCase):
         failure = OSError('cannot persist received report')
         self.reports.side_effect = failure
 
-        with patch('shirasu.receiver.socket.create_connection', return_value=sock) as connect, \
-             patch('shirasu.receiver.azarashi.decode_stream', self.deliver_then_stop):
+        with (
+            patch('shirasu.receiver.socket.create_connection', return_value=sock) as connect,
+            patch('shirasu.receiver.azarashi.decode_stream', self.deliver_then_stop),
+        ):
             with self.assertRaises(OSError) as raised:
                 self.receiver.run()
 
@@ -152,8 +167,10 @@ class ReceiverTests(unittest.TestCase):
     def test_decoder_configuration_errors_are_fatal(self):
         sock = FakeSocket()
         failure = azarashi.AzarashiUnsupportedFormatError('wrong format')
-        with patch('shirasu.receiver.socket.create_connection', return_value=sock) as connect, \
-             patch('shirasu.receiver.azarashi.decode_stream', side_effect=failure):
+        with (
+            patch('shirasu.receiver.socket.create_connection', return_value=sock) as connect,
+            patch('shirasu.receiver.azarashi.decode_stream', side_effect=failure),
+        ):
             with self.assertRaises(azarashi.AzarashiUnsupportedFormatError) as raised:
                 self.receiver.run()
         self.assertIs(raised.exception, failure)
@@ -174,8 +191,10 @@ class ReceiverTests(unittest.TestCase):
                 raise EOFError('closed')
             self.stop.set()
 
-        with patch('shirasu.receiver.socket.create_connection', side_effect=sockets), \
-             patch('shirasu.receiver.azarashi.decode_stream', read):
+        with (
+            patch('shirasu.receiver.socket.create_connection', side_effect=sockets),
+            patch('shirasu.receiver.azarashi.decode_stream', read),
+        ):
             self.receiver.run()
 
         self.assertEqual(self.stop.waits, [1, 2, 1, 2])
@@ -191,8 +210,10 @@ class ReceiverTests(unittest.TestCase):
                 raise EOFError('closed')
             self.stop.set()
 
-        with patch('shirasu.receiver.socket.create_connection', side_effect=sockets), \
-             patch('shirasu.receiver.azarashi.decode_stream', read):
+        with (
+            patch('shirasu.receiver.socket.create_connection', side_effect=sockets),
+            patch('shirasu.receiver.azarashi.decode_stream', read),
+        ):
             self.receiver.run()
         self.assertEqual(self.stop.waits, [1, 2, 4, 8, 16, 32, 60, 60])
 
@@ -201,8 +222,7 @@ class ReceiverTests(unittest.TestCase):
         reading = threading.Event()
         released = threading.Event()
         self.stop = threading.Event()
-        self.receiver = GpsdReceiver('gpsd.example.test', 2947, self.reports,
-                                     self.state, self.stop)
+        self.receiver = GpsdReceiver('gpsd.example.test', 2947, self.reports, self.state, self.stop)
         sock.shutdown.side_effect = lambda how: released.set()
         errors = []
 
@@ -218,8 +238,10 @@ class ReceiverTests(unittest.TestCase):
             except BaseException as error:
                 errors.append(error)
 
-        with patch('shirasu.receiver.socket.create_connection', return_value=sock), \
-             patch('shirasu.receiver.azarashi.decode_stream', read):
+        with (
+            patch('shirasu.receiver.socket.create_connection', return_value=sock),
+            patch('shirasu.receiver.azarashi.decode_stream', read),
+        ):
             worker = threading.Thread(target=run)
             worker.start()
             try:
@@ -241,8 +263,10 @@ class ReceiverTests(unittest.TestCase):
             self.stop.set()
             return sock
 
-        with patch('shirasu.receiver.socket.create_connection', side_effect=connect), \
-             patch('shirasu.receiver.azarashi.decode_stream') as read:
+        with (
+            patch('shirasu.receiver.socket.create_connection', side_effect=connect),
+            patch('shirasu.receiver.azarashi.decode_stream') as read,
+        ):
             self.receiver.run()
         read.assert_not_called()
         sock.settimeout.assert_not_called()
@@ -259,8 +283,10 @@ class ReceiverTests(unittest.TestCase):
             self.stop.set()
             kwargs['callback']('late report')
 
-        with patch('shirasu.receiver.socket.create_connection', return_value=sock), \
-             patch('shirasu.receiver.azarashi.decode_stream', read):
+        with (
+            patch('shirasu.receiver.socket.create_connection', return_value=sock),
+            patch('shirasu.receiver.azarashi.decode_stream', read),
+        ):
             self.receiver.run()
         self.reports.assert_not_called()
         sock.close.assert_called_once()
@@ -273,8 +299,9 @@ class ReceiverTests(unittest.TestCase):
             return True
 
         self.stop.wait = wait
-        with patch('shirasu.receiver.socket.create_connection',
-                   side_effect=ConnectionRefusedError('not running')) as connect:
+        with patch(
+            'shirasu.receiver.socket.create_connection', side_effect=ConnectionRefusedError('not running')
+        ) as connect:
             self.receiver.run()
         connect.assert_called_once()
         self.assertEqual(self.stop.waits, [1])
@@ -292,8 +319,10 @@ class ReceiverTests(unittest.TestCase):
             self.stop.set()
             raise EOFError('closed by close()')
 
-        with patch('shirasu.receiver.socket.create_connection', return_value=sock), \
-             patch('shirasu.receiver.azarashi.decode_stream', read):
+        with (
+            patch('shirasu.receiver.socket.create_connection', return_value=sock),
+            patch('shirasu.receiver.azarashi.decode_stream', read),
+        ):
             self.receiver.run()
         self.assertEqual([call.args for call in self.state.call_args_list], [(True, None), (False, None)])
         self.assertEqual(self.stop.waits, [])
@@ -302,8 +331,10 @@ class ReceiverTests(unittest.TestCase):
         failure = RuntimeError('status store unavailable')
         self.state.side_effect = failure
         sock = FakeSocket()
-        with patch('shirasu.receiver.socket.create_connection', return_value=sock), \
-             patch('shirasu.receiver.azarashi.decode_stream') as read:
+        with (
+            patch('shirasu.receiver.socket.create_connection', return_value=sock),
+            patch('shirasu.receiver.azarashi.decode_stream') as read,
+        ):
             with self.assertRaises(RuntimeError) as raised:
                 self.receiver.run()
         self.assertIs(raised.exception, failure)
@@ -326,6 +357,7 @@ class ReceiverTests(unittest.TestCase):
         self.receiver.close()
         self.assertTrue(self.stop.is_set())
         sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
+
 
 if __name__ == '__main__':
     unittest.main()

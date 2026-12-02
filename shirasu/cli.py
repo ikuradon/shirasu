@@ -47,7 +47,8 @@ def received_at(value):
         return timestamp.astimezone(UTC)
     except (ValueError, OverflowError) as error:
         raise argparse.ArgumentTypeError(
-            'use an ISO 8601 date/time with a timezone, e.g. 2026-11-08T12:00:00+09:00') from error
+            'use an ISO 8601 date/time with a timezone, e.g. 2026-11-08T12:00:00+09:00'
+        ) from error
 
 
 def input_error_text(error):
@@ -63,17 +64,25 @@ def run_preview(args):
             # Standard input belongs to the caller; only close files opened here.
             with nullcontext(sys.stdin.buffer) if filename == '-' else open(filename, 'rb') as stream:
                 counts = preview_stream(
-                    stream, input_format=args.input_format or 'nmea', received_at=timestamp,
-                    message_formatter=service.report_message, report_filter=service.is_publishable,
-                    stdout=sys.stdout, stderr=sys.stderr, source_name=filename,
+                    stream,
+                    input_format=args.input_format or 'nmea',
+                    received_at=timestamp,
+                    message_formatter=service.report_message,
+                    report_filter=service.is_publishable,
+                    stdout=sys.stdout,
+                    stderr=sys.stderr,
+                    source_name=filename,
                 )
             for name in total:
                 total[name] += counts[name]
         except (OSError, ValueError) as error:
             total['errors'] += 1
             print(f'入力を読み取れません: {input_error_text(error)}', file=sys.stderr)
-    print(f"プレビュー: 読取 {total['decoded']}件 / 表示 {total['shown']}件 / "
-          f"除外 {total['ignored']}件 / エラー {total['errors']}件", file=sys.stderr)
+    print(
+        f'プレビュー: 読取 {total["decoded"]}件 / 表示 {total["shown"]}件 / '
+        f'除外 {total["ignored"]}件 / エラー {total["errors"]}件',
+        file=sys.stderr,
+    )
     if not total['decoded']:
         print('通報データが見つかりません。入力ファイルと --input-format を確認してください。', file=sys.stderr)
     return 1 if total['errors'] or not total['decoded'] else 0
@@ -85,30 +94,51 @@ def build_parser():
     group.add_argument('--status', action='store_true', help='print saved runtime state (default: JSON)')
     group.add_argument('--health', action='store_true', help='exit successfully only when healthy')
     group.add_argument('--history', action='store_true', help='list saved delivery history (default: text)')
-    group.add_argument('--show', type=show_id, metavar='EVENT_ID',
-                       help='show a saved event by its ID or unique 12+ character prefix (default: text)')
-    group.add_argument('--preview', nargs='+', metavar='FILE',
-                       help='preview reports from files; use - for standard input')
-    group.add_argument('--backup', type=backup_path, metavar='FILE',
-                       help='create and validate a consistent state backup without overwriting FILE')
-    group.add_argument('--check-settings', action='store_true',
-                       help='print the settings the receiver would use, with keys as fingerprints only')
-    group.add_argument('--verify-backup', type=backup_path, metavar='FILE',
-                       help='validate a standalone state backup without changing it')
+    group.add_argument(
+        '--show',
+        type=show_id,
+        metavar='EVENT_ID',
+        help='show a saved event by its ID or unique 12+ character prefix (default: text)',
+    )
+    group.add_argument(
+        '--preview', nargs='+', metavar='FILE', help='preview reports from files; use - for standard input'
+    )
+    group.add_argument(
+        '--backup',
+        type=backup_path,
+        metavar='FILE',
+        help='create and validate a consistent state backup without overwriting FILE',
+    )
+    group.add_argument(
+        '--check-settings',
+        action='store_true',
+        help='print the settings the receiver would use, with keys as fingerprints only',
+    )
+    group.add_argument(
+        '--verify-backup',
+        type=backup_path,
+        metavar='FILE',
+        help='validate a standalone state backup without changing it',
+    )
     parser.add_argument('--format', choices=('text', 'json'), help='output format for inspection and backup commands')
-    parser.add_argument('--state', choices=('pending', 'sent', 'expired', 'rejected', 'corrupt'),
-                        help='filter --history by delivery state')
+    parser.add_argument(
+        '--state',
+        choices=('pending', 'sent', 'expired', 'rejected', 'corrupt'),
+        help='filter --history by delivery state',
+    )
     parser.add_argument('--limit', type=int, help='maximum history rows (default: 20, maximum: 1000)')
     parser.add_argument('--input-format', choices=('nmea', 'ubx'), help='preview input format (default: nmea)')
-    parser.add_argument('--received-at', type=received_at,
-                        help='preview reference date/time with timezone (default: current UTC time)')
+    parser.add_argument(
+        '--received-at', type=received_at, help='preview reference date/time with timezone (default: current UTC time)'
+    )
     return parser
 
 
 def check_options(parser, args):
     """Refuse option combinations before any work; parser.error exits with status 2."""
-    if args.format and not (args.status or args.history or args.show
-                            or args.backup is not None or args.verify_backup is not None):
+    if args.format and not (
+        args.status or args.history or args.show or args.backup is not None or args.verify_backup is not None
+    ):
         parser.error('--format requires --status, --history, --show, --backup or --verify-backup')
     if (args.state is not None or args.limit is not None) and not args.history:
         parser.error('--state and --limit require --history')
@@ -207,8 +237,9 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     check_options(parser, args)
-    logging.basicConfig(level=os.environ.get('SHIRASU_LOG_LEVEL', 'INFO'),
-                        format='%(asctime)s %(levelname)s %(name)s %(message)s')
+    logging.basicConfig(
+        level=os.environ.get('SHIRASU_LOG_LEVEL', 'INFO'), format='%(asctime)s %(levelname)s %(name)s %(message)s'
+    )
     if args.backup is not None or args.verify_backup is not None:
         return run_backup(args)
     if args.preview:

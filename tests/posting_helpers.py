@@ -18,10 +18,13 @@ def post_footer(report):
 def seed_sent(box, key, event_json, event_id, created_at, now):
     """Save an already published event in an Outbox, without replacing a queued one."""
     with box.connection:
-        cursor = box.connection.execute('''
+        cursor = box.connection.execute(
+            """
             INSERT OR IGNORE INTO events
                 (identity, key, event_json, event_id, state,
                  created_at, last_seen, next_attempt_at, sent_at)
             VALUES (?, ?, ?, ?, 'sent', ?, ?, ?, ?)
-        ''', (box.identity, key, event_json, event_id, created_at, now, created_at, created_at))
+        """,
+            (box.identity, key, event_json, event_id, created_at, now, created_at, created_at),
+        )
         return bool(cursor.rowcount)

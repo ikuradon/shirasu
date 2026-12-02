@@ -29,11 +29,17 @@ def decode(entry):
 class NankaiImageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.reports = tuple(sorted((report for report in decode_reports('dcr_receiver_20260924')
-                                   if isinstance(report, dcr.NankaiTroughEarthquake)),
-                                  key=lambda report: report.page_number))
-        cls.entries = tuple((report.nmea, round(report.timestamp.timestamp() * 1000))
-                            for report in cls.reports)
+        cls.reports = tuple(
+            sorted(
+                (
+                    report
+                    for report in decode_reports('dcr_receiver_20260924')
+                    if isinstance(report, dcr.NankaiTroughEarthquake)
+                ),
+                key=lambda report: report.page_number,
+            )
+        )
+        cls.entries = tuple((report.nmea, round(report.timestamp.timestamp() * 1000)) for report in cls.reports)
 
     def setUp(self):
         owner = dcr.NankaiTroughEarthquake
@@ -57,21 +63,42 @@ class NankaiImageTests(unittest.TestCase):
             with self.subTest(page=report.page_number):
                 item = header(entry)
                 self.assertTrue(is_nankai_entry(entry))
-                self.assertEqual((item.issued_at, item.classification, item.information,
-                                  item.serial, item.page, item.total),
-                                 (report.report_time, report.report_classification_no,
-                                  report.information_type_no, report.information_serial_code_raw,
-                                  report.page_number, report.total_page))
+                self.assertEqual(
+                    (item.issued_at, item.classification, item.information, item.serial, item.page, item.total),
+                    (
+                        report.report_time,
+                        report.report_classification_no,
+                        report.information_type_no,
+                        report.information_serial_code_raw,
+                        report.page_number,
+                        report.total_page,
+                    ),
+                )
                 stored = _stored_frame(*entry)
-                self.assertEqual((item.issued_at.timestamp(), item.classification, item.information,
-                                  item.serial, item.page, item.total), stored[2:8])
+                self.assertEqual(
+                    (
+                        item.issued_at.timestamp(),
+                        item.classification,
+                        item.information,
+                        item.serial,
+                        item.page,
+                        item.total,
+                    ),
+                    stored[2:8],
+                )
         with self.assertRaises(FrozenInstanceError):
             header(self.entries[0]).serial = 4
 
     def test_keyword_title_and_markers_preserve_training_correction_and_cancellation(self):
-        for serial, expected in ((1, '調査中'), (2, '調査中'), (3, '調査中'),
-                                 (4, '巨大地震警戒'), (5, '巨大地震注意'),
-                                 (6, '調査終了'), (15, 'その他の情報')):
+        for serial, expected in (
+            (1, '調査中'),
+            (2, '調査中'),
+            (3, '調査中'),
+            (4, '巨大地震警戒'),
+            (5, '巨大地震注意'),
+            (6, '調査終了'),
+            (15, 'その他の情報'),
+        ):
             with self.subTest(serial=serial):
                 item = header(changed(self.entries[0], ((53, 4, serial),)))
                 self.assertEqual(item.keyword, expected)
@@ -115,13 +142,19 @@ class NankaiImageTests(unittest.TestCase):
     def test_rejects_mixed_metadata_missing_or_duplicate_pages_and_modified_body(self):
         batch = self.batch()
         invalid = (
-            replace(batch, classification=3), replace(batch, information=1),
-            replace(batch, serial=4), replace(batch, total=26), replace(batch, issued_at=batch.issued_at + 60),
-            replace(batch, issued_at=float('nan')), replace(batch, issued_at=10 ** 400),
+            replace(batch, classification=3),
+            replace(batch, information=1),
+            replace(batch, serial=4),
+            replace(batch, total=26),
+            replace(batch, issued_at=batch.issued_at + 60),
+            replace(batch, issued_at=float('nan')),
+            replace(batch, issued_at=10**400),
             replace(batch, entries=batch.entries[:-1], pages=batch.pages[:-1]),
             replace(batch, entries=(batch.entries[0],) + batch.entries[:-1]),
-            replace(batch, pages=(0,) + batch.pages[1:]), replace(batch, body=b'changed'),
-            replace(batch, mode='cancelled'), replace(batch, mode='unknown'),
+            replace(batch, pages=(0,) + batch.pages[1:]),
+            replace(batch, body=b'changed'),
+            replace(batch, mode='cancelled'),
+            replace(batch, mode='unknown'),
             replace(batch, entries=(changed(batch.entries[0], ((53, 4, 4),)),) + batch.entries[1:]),
         )
         for value in invalid:
@@ -131,9 +164,17 @@ class NankaiImageTests(unittest.TestCase):
 
     def test_utf8_must_decode_after_joining_all_original_fragments(self):
         body = (b'A' + ('日' * 9).encode()).ljust(36, b'\0')
-        entries = tuple(changed(self.entries[0], ((201, 6, page), (207, 6, 2),
-                         *((57 + index * 8, 8, byte) for index, byte in enumerate(body[(page - 1) * 18:page * 18]))))
-                        for page in (1, 2))
+        entries = tuple(
+            changed(
+                self.entries[0],
+                (
+                    (201, 6, page),
+                    (207, 6, 2),
+                    *((57 + index * 8, 8, byte) for index, byte in enumerate(body[(page - 1) * 18 : page * 18])),
+                ),
+            )
+            for page in (1, 2)
+        )
         reports = tuple(decode(entry) for entry in entries)
         batch = self.batch(reports)
         self.assertTrue(any(self._bad_utf8(report.text_information) for report in reports))
@@ -151,8 +192,10 @@ class NankaiImageTests(unittest.TestCase):
         return False
 
     def test_63_page_text_can_select_one_image_entry_despite_protocol_bundle_limit(self):
-        entries = tuple(changed(self.entries[0], ((201, 6, page), (207, 6, 63),
-                         *((57 + index * 8, 8, 65) for index in range(18)))) for page in range(1, 64))
+        entries = tuple(
+            changed(self.entries[0], ((201, 6, page), (207, 6, 63), *((57 + index * 8, 8, 65) for index in range(18))))
+            for page in range(1, 64)
+        )
         reports = tuple(decode(entry) for entry in entries)
         batch = self.batch(reports, due=0)
         self.assertEqual(len(batch.entries), 63)
@@ -171,10 +214,21 @@ class NankaiImageTests(unittest.TestCase):
         self.assertIs(owner.announcement, saved[2])
 
     def test_invalid_metadata_version_date_position_or_entry_is_rejected(self):
-        for fields in (((14, 3, 0),), ((41, 2, 3),), ((53, 4, 0),), ((53, 4, 7),),
-                       ((201, 6, 0),), ((207, 6, 0),), ((201, 6, 28),), ((214, 6, 2),),
-                       ((21, 4, 0),), ((25, 5, 0),), ((30, 5, 31),), ((35, 6, 63),),
-                       ((21, 4, 4), (25, 5, 31))):
+        for fields in (
+            ((14, 3, 0),),
+            ((41, 2, 3),),
+            ((53, 4, 0),),
+            ((53, 4, 7),),
+            ((201, 6, 0),),
+            ((207, 6, 0),),
+            ((201, 6, 28),),
+            ((214, 6, 2),),
+            ((21, 4, 0),),
+            ((25, 5, 0),),
+            ((30, 5, 31),),
+            ((35, 6, 63),),
+            ((21, 4, 4), (25, 5, 31)),
+        ):
             with self.subTest(fields=fields):
                 with self.assertRaises(ValueError):
                     header(changed(self.entries[0], fields))
@@ -182,8 +236,11 @@ class NankaiImageTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 with self.assertRaises(ValueError):
                     header(entry)
-        other = next(report for report in decode_reports('dcr_receiver_20260924')
-                     if not isinstance(report, dcr.NankaiTroughEarthquake))
+        other = next(
+            report
+            for report in decode_reports('dcr_receiver_20260924')
+            if not isinstance(report, dcr.NankaiTroughEarthquake)
+        )
         entry = (other.nmea, round(other.timestamp.timestamp() * 1000))
         self.assertFalse(is_nankai_entry(entry))
         with self.assertRaises(ValueError):
@@ -193,7 +250,7 @@ class NankaiImageTests(unittest.TestCase):
         sentence, ms = self.entries[0]
         body = sentence[1:-3]
         position = 10
-        body = body[:position] + ('0' if body[position] != '0' else '1') + body[position + 1:]
+        body = body[:position] + ('0' if body[position] != '0' else '1') + body[position + 1 :]
         checksum = 0
         for char in body:
             checksum ^= ord(char)
@@ -201,23 +258,28 @@ class NankaiImageTests(unittest.TestCase):
             header((f'${body}*{checksum:02X}', ms))
 
     def test_year_context_matches_existing_storage_for_year_rollover_and_leap_day(self):
-        for received, fields in ((datetime(2026, 1, 1, tzinfo=UTC), ((21, 4, 12), (25, 5, 31))),
-                                 (datetime(2026, 12, 31, tzinfo=UTC), ((21, 4, 1), (25, 5, 1))),
-                                 (datetime(2026, 2, 28, tzinfo=UTC), ((21, 4, 2), (25, 5, 29)))):
+        for received, fields in (
+            (datetime(2026, 1, 1, tzinfo=UTC), ((21, 4, 12), (25, 5, 31))),
+            (datetime(2026, 12, 31, tzinfo=UTC), ((21, 4, 1), (25, 5, 1))),
+            (datetime(2026, 2, 28, tzinfo=UTC), ((21, 4, 2), (25, 5, 29))),
+        ):
             sentence, _ = changed(self.entries[0], fields)
             entry = (sentence, round(received.timestamp() * 1000))
             self.assertEqual(header(entry).issued_at.timestamp(), _stored_frame(*entry)[2])
 
     def test_metadata_module_imports_with_only_the_standard_library(self):
         root = Path(__file__).resolve().parents[2]
-        code = ('from shirasu.images.nankai import header\n'
-                f'assert header({self.entries[0]!r}).serial == 5\n'
-                'import sys\n'
-                'assert "azarashi" not in sys.modules\n'
-                'assert "nankai" not in sys.modules\n'
-                'assert "sqlite3" not in sys.modules\n')
-        completed = subprocess.run([sys.executable, '-S', '-c', code], cwd=root,
-                                   text=True, capture_output=True, timeout=10)
+        code = (
+            'from shirasu.images.nankai import header\n'
+            f'assert header({self.entries[0]!r}).serial == 5\n'
+            'import sys\n'
+            'assert "azarashi" not in sys.modules\n'
+            'assert "nankai" not in sys.modules\n'
+            'assert "sqlite3" not in sys.modules\n'
+        )
+        completed = subprocess.run(
+            [sys.executable, '-S', '-c', code], cwd=root, text=True, capture_output=True, timeout=10
+        )
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
 

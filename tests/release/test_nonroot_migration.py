@@ -15,25 +15,53 @@ NEW = 'sha256:' + '2' * 64
 SECRET = 'nsec1' + 'q' * 58
 
 
-def model(project='deploy', volume='deploy_shirasu-state', backups='/srv/deploy/backups/auto',
-          config='/srv/deploy/config.py', image=OLD, hardened=False):
+def model(
+    project='deploy',
+    volume='deploy_shirasu-state',
+    backups='/srv/deploy/backups/auto',
+    config='/srv/deploy/config.py',
+    image=OLD,
+    hardened=False,
+):
     extra = {'user': '10001:10001', 'read_only': True, 'cap_drop': ['ALL']} if hardened else {}
     services = {
-        'shirasu': {'image': image, **extra, 'volumes': [
-            {'type': 'bind', 'source': config, 'target': '/app/config.py'},
-            {'type': 'volume', 'source': 'shirasu-state', 'target': '/data'}]},
-        'metrics': {'image': image, **extra, 'volumes': [
-            {'type': 'volume', 'source': 'shirasu-state', 'target': '/data'},
-            {'type': 'bind', 'source': backups, 'target': '/backups'}]},
-        'backup': {'image': image, **extra, 'volumes': [
-            {'type': 'volume', 'source': 'shirasu-state', 'target': '/data'},
-            {'type': 'bind', 'source': backups, 'target': '/backups'}]},
+        'shirasu': {
+            'image': image,
+            **extra,
+            'volumes': [
+                {'type': 'bind', 'source': config, 'target': '/app/config.py'},
+                {'type': 'volume', 'source': 'shirasu-state', 'target': '/data'},
+            ],
+        },
+        'metrics': {
+            'image': image,
+            **extra,
+            'volumes': [
+                {'type': 'volume', 'source': 'shirasu-state', 'target': '/data'},
+                {'type': 'bind', 'source': backups, 'target': '/backups'},
+            ],
+        },
+        'backup': {
+            'image': image,
+            **extra,
+            'volumes': [
+                {'type': 'volume', 'source': 'shirasu-state', 'target': '/data'},
+                {'type': 'bind', 'source': backups, 'target': '/backups'},
+            ],
+        },
     }
     return {'name': project, 'services': services, 'volumes': {'shirasu-state': {'name': volume}}}
 
 
-def container(service, *, status='running', image=OLD, volume='deploy_shirasu-state',
-              backups='/srv/deploy/backups/auto', oneoff=False):
+def container(
+    service,
+    *,
+    status='running',
+    image=OLD,
+    volume='deploy_shirasu-state',
+    backups='/srv/deploy/backups/auto',
+    oneoff=False,
+):
     mounts = [{'Destination': '/data', 'Type': 'volume', 'Name': volume}]
     if service != 'shirasu':
         mounts.append({'Destination': '/backups', 'Type': 'bind', 'Source': backups})
@@ -43,8 +71,12 @@ def container(service, *, status='running', image=OLD, volume='deploy_shirasu-st
     return {'Config': {'Labels': labels}, 'State': {'Status': status}, 'Image': image, 'Mounts': mounts}
 
 
-INFO = {'project': 'deploy', 'volume': 'deploy_shirasu-state', 'backups': '/srv/deploy/backups/auto',
-        'config': '/srv/deploy/config.py'}
+INFO = {
+    'project': 'deploy',
+    'volume': 'deploy_shirasu-state',
+    'backups': '/srv/deploy/backups/auto',
+    'config': '/srv/deploy/config.py',
+}
 
 
 class LayoutTests(unittest.TestCase):
@@ -53,8 +85,12 @@ class LayoutTests(unittest.TestCase):
 
     def test_moved_project_volume_or_binds_stop(self):
         before = migration.layout(model())
-        for changed in ({'project': 'other'}, {'volume': 'other_shirasu-state'},
-                        {'backups': '/other/backups/auto'}, {'config': '/other/config.py'}):
+        for changed in (
+            {'project': 'other'},
+            {'volume': 'other_shirasu-state'},
+            {'backups': '/other/backups/auto'},
+            {'config': '/other/config.py'},
+        ):
             with self.subTest(changed=changed), self.assertRaises(migration.Stop):
                 migration.compare(before, migration.layout(model(**changed)), 'x')
 
@@ -76,10 +112,15 @@ class ContainerTests(unittest.TestCase):
             return migration.verify_containers(INFO, {OLD, NEW}, stopped=stopped)
 
     def test_real_mounts_images_and_states_are_checked(self):
-        self.assertEqual(self.verify([container(name) for name in migration.SERVICES]),
-                         {name: ['running'] for name in migration.SERVICES})
-        for broken in (container('metrics', volume='other'), container('backup', backups='/elsewhere'),
-                       container('shirasu', image='sha256:' + '3' * 64)):
+        self.assertEqual(
+            self.verify([container(name) for name in migration.SERVICES]),
+            {name: ['running'] for name in migration.SERVICES},
+        )
+        for broken in (
+            container('metrics', volume='other'),
+            container('backup', backups='/elsewhere'),
+            container('shirasu', image='sha256:' + '3' * 64),
+        ):
             with self.subTest(broken=broken), self.assertRaises(migration.Stop):
                 self.verify([broken])
 
@@ -94,15 +135,16 @@ class ContainerTests(unittest.TestCase):
     def test_other_containers_on_the_volume_stop(self):
         ids = ['a' * 64]
         users = ['a' * 64, 'b' * 64]
-        with patch.object(migration, 'run', side_effect=['\n'.join(ids), '\n'.join(users)]), \
-                self.assertRaisesRegex(migration.Stop, 'project の外'):
+        with (
+            patch.object(migration, 'run', side_effect=['\n'.join(ids), '\n'.join(users)]),
+            self.assertRaisesRegex(migration.Stop, 'project の外'),
+        ):
             migration.containers('deploy', 'deploy_shirasu-state')
 
 
 class OutputTests(unittest.TestCase):
     def test_failures_never_print_command_output(self):
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(migration, 'LOG', Path(directory) / 'tool.log'):
+        with tempfile.TemporaryDirectory() as directory, patch.object(migration, 'LOG', Path(directory) / 'tool.log'):
             with self.assertRaises(migration.Stop) as raised:
                 migration.run(['sh', '-c', f'echo "SHIRASU_NOSTR_SECRET_KEY={SECRET}" >&2; exit 3'], '設定の読み込み')
             self.assertNotIn(SECRET, str(raised.exception))
@@ -117,8 +159,11 @@ class OutputTests(unittest.TestCase):
             cwd = os.getcwd()
             os.chdir(directory)
             self.addCleanup(os.chdir, cwd)
-            with patch.object(migration, 'fresh_info', side_effect=ValueError(SECRET)), \
-                    patch('sys.stderr') as stderr, patch('sys.stdout'):
+            with (
+                patch.object(migration, 'fresh_info', side_effect=ValueError(SECRET)),
+                patch('sys.stderr') as stderr,
+                patch('sys.stdout'),
+            ):
                 self.assertEqual(migration.main(['own', '--fresh']), 1)
             written = ''.join(call.args[0] for call in stderr.write.call_args_list)
             self.assertNotIn(SECRET, written)
@@ -139,12 +184,18 @@ class DeploymentTests(unittest.TestCase):
         (self.snapshot / 'compose').mkdir(parents=True, mode=0o700)
         self.snapshot.chmod(0o700)
         layout = migration.layout(model())
-        record = {'schema_version': 1, 'old_commit': 'c' * 40, 'compose_files': ['00-compose.yaml'],
-                  **{key: layout[key] for key in migration.KEPT}}
-        for path, text in ((self.snapshot / 'before.json', json.dumps(record)),
-                           (self.snapshot / 'env.before', 'COMPOSE_FILE=x\n'),
-                           (self.snapshot / 'config.py.before', ''),
-                           (self.snapshot / 'compose/00-compose.yaml', 'services: {}\n')):
+        record = {
+            'schema_version': 1,
+            'old_commit': 'c' * 40,
+            'compose_files': ['00-compose.yaml'],
+            **{key: layout[key] for key in migration.KEPT},
+        }
+        for path, text in (
+            (self.snapshot / 'before.json', json.dumps(record)),
+            (self.snapshot / 'env.before', 'COMPOSE_FILE=x\n'),
+            (self.snapshot / 'config.py.before', ''),
+            (self.snapshot / 'compose/00-compose.yaml', 'services: {}\n'),
+        ):
             migration.write_private(path, text)
         old, new = self.deploy / 'old.yaml', self.root / 'new.yaml'
         for path in (old, new):
@@ -159,10 +210,12 @@ class DeploymentTests(unittest.TestCase):
 
     def test_snapshot_must_be_private_complete_and_allowlisted(self):
         self.assertEqual(self.deployment().record()['project'], 'deploy')
-        for change in (lambda: (self.snapshot / 'env.before').chmod(0o644),
-                       lambda: (self.snapshot / 'extra').write_text(''),
-                       lambda: (self.snapshot / 'compose/00-compose.yaml').unlink(),
-                       lambda: self.snapshot.chmod(0o755)):
+        for change in (
+            lambda: (self.snapshot / 'env.before').chmod(0o644),
+            lambda: (self.snapshot / 'extra').write_text(''),
+            lambda: (self.snapshot / 'compose/00-compose.yaml').unlink(),
+            lambda: self.snapshot.chmod(0o755),
+        ):
             with self.subTest(change=change):
                 change()
                 with self.assertRaises(migration.Stop):
@@ -226,16 +279,20 @@ class DeploymentTests(unittest.TestCase):
             migration.backup_record(deployment, INFO)
         (self.state / 'backup.json').unlink()
         migration.write_private(self.state / 'backup.json', json.dumps(record | {'volume': INFO['volume']}))
-        with patch.object(migration, 'file_digest', return_value='0' * 64), \
-                self.assertRaisesRegex(migration.Stop, '記録と違う'):
+        with (
+            patch.object(migration, 'file_digest', return_value='0' * 64),
+            self.assertRaisesRegex(migration.Stop, '記録と違う'),
+        ):
             migration.backup_record(deployment, INFO)
         with patch.object(migration, 'file_digest', return_value='f' * 64):
             self.assertEqual(migration.backup_record(deployment, INFO)['events_verified'], 3)
 
     def test_check_stops_when_the_current_settings_moved(self):
         deployment = self.deployment()
-        with patch.object(deployment, 'model', return_value=model(project='elsewhere')), \
-                self.assertRaisesRegex(migration.Stop, 'project'):
+        with (
+            patch.object(deployment, 'model', return_value=model(project='elsewhere')),
+            self.assertRaisesRegex(migration.Stop, 'project'),
+        ):
             migration.check(deployment, quiet=True)
 
     def test_rollback_stops_nothing_when_settings_or_containers_drifted(self):
@@ -248,29 +305,37 @@ class DeploymentTests(unittest.TestCase):
             'old image': (model(image=NEW), model(), good),
             'old user': (model(hardened=True), model(), good),
             'old bind': (model(backups='/other/backups/auto'), model(), good),
-            'real mount': (model(), model(image=NEW, hardened=True),
-                           [*good[:2], container('backup', backups='/other/backups/auto')]),
+            'real mount': (
+                model(),
+                model(image=NEW, hardened=True),
+                [*good[:2], container('backup', backups='/other/backups/auto')],
+            ),
             'real image': (model(), model(), [*good[:2], container('backup', image='sha256:' + '3' * 64)]),
         }
         for name, (old_model, current_model, found) in cases.items():
-            with self.subTest(name), \
-                    patch.object(migration, 'image_id', side_effect=lambda image: image), \
-                    patch.object(deployment, 'old_model', return_value=old_model), \
-                    patch.object(deployment, 'model', return_value=current_model), \
-                    patch.object(migration, 'containers', return_value=found), \
-                    patch.object(deployment, 'compose') as compose, \
-                    patch.object(deployment, 'old') as old:
+            with (
+                self.subTest(name),
+                patch.object(migration, 'image_id', side_effect=lambda image: image),
+                patch.object(deployment, 'old_model', return_value=old_model),
+                patch.object(deployment, 'model', return_value=current_model),
+                patch.object(migration, 'containers', return_value=found),
+                patch.object(deployment, 'compose') as compose,
+                patch.object(deployment, 'old') as old,
+            ):
                 with self.assertRaises(migration.Stop):
                     migration.rollback(deployment)
                 compose.assert_not_called()
                 old.assert_not_called()
         # When all three agree, it does reach the stop (then the mocked containers still run).
-        with patch.object(migration, 'image_id', side_effect=lambda image: image), \
-                patch.object(deployment, 'old_model', return_value=model()), \
-                patch.object(deployment, 'model', return_value=model(image=NEW, hardened=True)), \
-                patch.object(migration, 'containers', return_value=good), \
-                patch.object(deployment, 'compose') as compose, patch.object(deployment, 'old'), \
-                self.assertRaisesRegex(migration.Stop, '止まっていない'):
+        with (
+            patch.object(migration, 'image_id', side_effect=lambda image: image),
+            patch.object(deployment, 'old_model', return_value=model()),
+            patch.object(deployment, 'model', return_value=model(image=NEW, hardened=True)),
+            patch.object(migration, 'containers', return_value=good),
+            patch.object(deployment, 'compose') as compose,
+            patch.object(deployment, 'old'),
+            self.assertRaisesRegex(migration.Stop, '止まっていない'),
+        ):
             migration.rollback(deployment)
         compose.assert_called_once()
 

@@ -95,8 +95,7 @@ class ImageAppTests(unittest.TestCase):
 
     def test_only_the_exact_current_etag_is_not_modified(self):
         self.assertEqual(self.request(self.path, HTTP_IF_NONE_MATCH=self.etag)['status'], '304 Not Modified')
-        for value in ('"' + '0' * 64 + '"', 'W/' + self.etag, self.etag + ', "other"', '*',
-                      self.etag.strip('"')):
+        for value in ('"' + '0' * 64 + '"', 'W/' + self.etag, self.etag + ', "other"', '*', self.etag.strip('"')):
             with self.subTest(value=value):
                 response = self.request(self.path, HTTP_IF_NONE_MATCH=value)
                 self.assertEqual(response['status'], '200 OK')
@@ -121,10 +120,12 @@ class ImageAppTests(unittest.TestCase):
         self.assertEqual(response['headers']['Allow'], 'GET, HEAD')
 
     def test_bad_report_values_are_client_errors_and_other_failures_are_hidden(self):
-        for error, status in ((ValueError('private nmea'), '400 Bad Request'),
-                              (OverflowError('private date'), '400 Bad Request'),
-                              (MemoryError('private'), '503 Service Unavailable'),
-                              (KeyError('private'), '503 Service Unavailable')):
+        for error, status in (
+            (ValueError('private nmea'), '400 Bad Request'),
+            (OverflowError('private date'), '400 Bad Request'),
+            (MemoryError('private'), '503 Service Unavailable'),
+            (KeyError('private'), '503 Service Unavailable'),
+        ):
             with self.subTest(error=type(error).__name__):
                 self.renderer.render.side_effect = error
                 response = self.request(self.path)
@@ -141,8 +142,9 @@ class ImageAppTests(unittest.TestCase):
     def test_health_is_plain_uncached_text(self):
         response = self.request('/healthz')
         self.assertEqual((response['status'], response['body']), ('200 OK', b'ok\n'))
-        self.assertEqual(response['headers'], {'Content-Length': '3', 'Content-Type': 'text/plain',
-                                               'Cache-Control': 'no-store'})
+        self.assertEqual(
+            response['headers'], {'Content-Length': '3', 'Content-Type': 'text/plain', 'Cache-Control': 'no-store'}
+        )
         head = self.request('/healthz', REQUEST_METHOD='HEAD')
         self.assertEqual((head['status'], head['body'], head['headers']), ('200 OK', b'', response['headers']))
 
@@ -151,6 +153,7 @@ class ImageAppTests(unittest.TestCase):
             with patch.object(app_module.preload, 'note_render') as note:
                 self.request(path, **environ)
             return [call.args for call in note.call_args_list]
+
         self.assertEqual(marks('/healthz'), [])
         self.assertEqual(marks(self.path[:-3] + 'AAA'), [])  # 403 before any renderer
         self.assertEqual(marks(self.path), [()])

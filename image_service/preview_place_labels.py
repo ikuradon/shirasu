@@ -27,7 +27,7 @@ def _obstacles(fig, view, renderer):
         if not label.get_visible() or not label.get_text():
             continue
         patch = label.get_bbox_patch()
-        box = (patch.get_window_extent(renderer) if patch else label.get_window_extent(renderer))
+        box = patch.get_window_extent(renderer) if patch else label.get_window_extent(renderer)
         boxes.append(box.padded(5))
     for artist in view.ax.artists:
         if isinstance(artist, AnnotationBbox) and artist.get_visible():
@@ -36,14 +36,20 @@ def _obstacles(fig, view, renderer):
         identity = patch.get_gid() or ''
         if identity.startswith('seismic-badge-'):
             boxes.append(patch.get_window_extent(renderer).padded(5))
-        elif ((identity.startswith(('weather-outline-', 'dcx-target-ellipse-'))
-               or (identity.startswith('region-area-') and patch.get_linewidth() >= 1))
-              and patch.get_linewidth() > 0 and patch.get_edgecolor()[3] > 0):
+        elif (
+            (
+                identity.startswith(('weather-outline-', 'dcx-target-ellipse-'))
+                or (identity.startswith('region-area-') and patch.get_linewidth() >= 1)
+            )
+            and patch.get_linewidth() > 0
+            and patch.get_edgecolor()[3] > 0
+        ):
             # Neutral municipality/prefecture outlines still identify a
             # received scope. Avoid prominent strokes, not filled interiors
             # or EEW's thin neutral subdivision boundaries.
-            paths.append((patch.get_transform().transform_path(patch.get_path()),
-                          patch.get_linewidth() * fig.dpi / 144 + 3))
+            paths.append(
+                (patch.get_transform().transform_path(patch.get_path()), patch.get_linewidth() * fig.dpi / 144 + 3)
+            )
     for collection in view.ax.collections:
         if not isinstance(collection, PathCollection) or not collection.get_visible():
             continue
@@ -62,16 +68,16 @@ def _obstacles(fig, view, renderer):
         if not identity or identity.startswith(('flood-shadow-', 'flood-casing-')):
             continue
         if line.get_visible():
-            paths.append((line.get_transform().transform_path(line.get_path()),
-                          line.get_linewidth() * fig.dpi / 144 + 4))
+            paths.append(
+                (line.get_transform().transform_path(line.get_path()), line.get_linewidth() * fig.dpi / 144 + 4)
+            )
     return boxes, paths
 
 
 def _inside_component(point, polygon):
     if not polygon:
         return True
-    return (Path(polygon[0]).contains_point(point)
-            and not any(Path(hole).contains_point(point) for hole in polygon[1:]))
+    return Path(polygon[0]).contains_point(point) and not any(Path(hole).contains_point(point) for hole in polygon[1:])
 
 
 def draw_place_labels(fig, view, places):
@@ -91,9 +97,21 @@ def draw_place_labels(fig, view, places):
     renderer = fig.canvas.get_renderer()
     boxes, paths = _obstacles(fig, view, renderer)
     occupied, labels, centres, used_names = [], [], [], set()
-    offsets = ((0, 0), (0, 42), (0, -42), (52, 0), (-52, 0),
-               (42, 36), (-42, 36), (42, -36), (-42, -36),
-               (0, 68), (0, -68), (72, 0), (-72, 0))
+    offsets = (
+        (0, 0),
+        (0, 42),
+        (0, -42),
+        (52, 0),
+        (-52, 0),
+        (42, 36),
+        (-42, 36),
+        (42, -36),
+        (-42, -36),
+        (0, 68),
+        (0, -68),
+        (72, 0),
+        (-72, 0),
+    )
     fixed_boxes = [Bbox.from_extents(*box).transformed(fig.transFigure) for box in view.obstacles]
     pending = []
     for index, place in enumerate(places):
@@ -101,29 +119,44 @@ def draw_place_labels(fig, view, places):
         if not name or len(name) > 40:
             continue
         anchor = np.asarray(view.ax.transData.transform(place.position), dtype=float)
-        if (not np.isfinite(anchor).all() or not view.ax.bbox.contains(*anchor)
-                or any(box.contains(*anchor) for box in fixed_boxes)):
+        if (
+            not np.isfinite(anchor).all()
+            or not view.ax.bbox.contains(*anchor)
+            or any(box.contains(*anchor) for box in fixed_boxes)
+        ):
             continue
-        label = view.ax.text(*place.position, name, fontproperties=base._font(FONT_SIZE),
-                             color=COLOR, alpha=.82, ha='center', va='center',
-                             zorder=3.8, parse_math=False,
-                             gid=f'preview-place-{place.code}')
+        label = view.ax.text(
+            *place.position,
+            name,
+            fontproperties=base._font(FONT_SIZE),
+            color=COLOR,
+            alpha=0.82,
+            ha='center',
+            va='center',
+            zorder=3.8,
+            parse_math=False,
+            gid=f'preview-place-{place.code}',
+        )
         pending.append((index, place, label, anchor))
 
     def candidate(place, label, anchor):
         for dx, dy in offsets:
             centre = anchor + (dx, dy)
             position = view.ax.transData.inverted().transform(centre)
-            if (getattr(place, 'kind', 'prefecture') != 'island'
-                    and not _inside_component(position, getattr(place, 'polygon', ()))):
+            if getattr(place, 'kind', 'prefecture') != 'island' and not _inside_component(
+                position, getattr(place, 'polygon', ())
+            ):
                 continue
             label.set_position(position)
             box = label.get_window_extent(renderer).padded(4)
-            if not (12 <= box.x0 and box.x1 <= wide.PANEL_X * wide.WIDTH - 12
-                    and 12 <= box.y0 and box.y1 <= wide.HEIGHT - 12):
+            if not (
+                12 <= box.x0
+                and box.x1 <= wide.PANEL_X * wide.WIDTH - 12
+                and 12 <= box.y0
+                and box.y1 <= wide.HEIGHT - 12
+            ):
                 continue
-            if not (view.ax.bbox.contains(box.x0, box.y0)
-                    and view.ax.bbox.contains(box.x1, box.y1)):
+            if not (view.ax.bbox.contains(box.x0, box.y0) and view.ax.bbox.contains(box.x1, box.y1)):
                 continue
             if any(box.overlaps(other) for other in (*boxes, *occupied)):
                 continue
@@ -145,7 +178,7 @@ def draw_place_labels(fig, view, places):
                 label.remove()
                 continue
             box, centre, position = fit
-            distance = min((float(np.linalg.norm(centre - other)) for other in centres), default=0.)
+            distance = min((float(np.linalg.norm(centre - other)) for other in centres), default=0.0)
             choices.append((distance, -index, place, label, box, centre, position))
             if not labels:
                 # The core/nearest place supplied first remains the priority.

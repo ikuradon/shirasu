@@ -9,16 +9,18 @@ from tools.preview.gallery_html import CATEGORIES, _escape, _local_path
 
 
 LABELS = {
-    'png-original': '元のPNG', 'png-optimized': 'PNG 最適化',
-    'webp-lossless': 'WebP 可逆 / method 4', 'webp-lossless-m0': 'WebP 可逆 / method 0',
+    'png-original': '元のPNG',
+    'png-optimized': 'PNG 最適化',
+    'webp-lossless': 'WebP 可逆 / method 4',
+    'webp-lossless-m0': 'WebP 可逆 / method 0',
     'webp-q90': 'WebP Q90',
-    'jpeg-q90': 'JPEG Q90 / 4:4:4', 'avif-q90': 'AVIF Q90',
+    'jpeg-q90': 'JPEG Q90 / 4:4:4',
+    'avif-q90': 'AVIF Q90',
 }
 
 
 def _number(value):
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and value >= 0)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
 def _ms(value):
@@ -38,8 +40,9 @@ def _label(item):
 
 
 def _original(row):
-    return next((item for item in row.get('formats', []) if item['id'] == 'png-original'
-                 and not item.get('error')), None)
+    return next(
+        (item for item in row.get('formats', []) if item['id'] == 'png-original' and not item.get('error')), None
+    )
 
 
 def _summary_table(results):
@@ -51,9 +54,13 @@ def _summary_table(results):
     rows = []
     for row in sorted(results, key=slowest_first):
         original = _original(row)
-        candidates = [item for item in row.get('formats', [])
-                      if item['id'] in ('webp-lossless', 'webp-lossless-m0')
-                      and not item.get('error') and _number(item.get('bytes'))]
+        candidates = [
+            item
+            for item in row.get('formats', [])
+            if item['id'] in ('webp-lossless', 'webp-lossless-m0')
+            and not item.get('error')
+            and _number(item.get('bytes'))
+        ]
         lossless = min(candidates, key=lambda item: item['bytes']) if candidates else None
         cold = row.get('cold', {})
         warm = row.get('warm', {}).get('render_ms', {})
@@ -72,11 +79,13 @@ def _summary_table(results):
             f'<tr><th scope="row"><a href="#image-{_escape(row["id"])}" data-show-image="{_escape(row["id"])}">'
             f'{_escape(row["title"])}</a><small>{_escape(row["id"])}</small></th>{measurements}</tr>'
         )
-    return ('<div class="table-scroll" tabindex="0"><table class="timing-table"><thead><tr>'
-            '<th scope="col">画像</th><th scope="col">初回 import</th><th scope="col">初回描画</th>'
-            '<th scope="col">再描画 中央値</th><th scope="col">元PNG容量</th>'
-            '<th scope="col">WebP可逆 最小 / PNG</th><th scope="col">反復PNG</th>'
-            '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
+    return (
+        '<div class="table-scroll" tabindex="0"><table class="timing-table"><thead><tr>'
+        '<th scope="col">画像</th><th scope="col">初回 import</th><th scope="col">初回描画</th>'
+        '<th scope="col">再描画 中央値</th><th scope="col">元PNG容量</th>'
+        '<th scope="col">WebP可逆 最小 / PNG</th><th scope="col">反復PNG</th>'
+        '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
+    )
 
 
 def _format_summary(results):
@@ -102,11 +111,12 @@ def _format_summary(results):
             f'<td>{_ms(median(encodes)) if encodes else "描画に含む"}</td>'
             f'<td>{_ms(median(decodes)) if decodes else "—"}</td><td>{exact} / {len(pairs)}</td></tr>'
         )
-    return ('<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">形式</th>'
-            '<th scope="col">成功画像数</th><th scope="col">容量合計</th><th scope="col">元PNG比</th>'
-            '<th scope="col">圧縮時間 中央値</th><th scope="col">復号時間 中央値</th>'
-            '<th scope="col">画素一致</th></tr></thead><tbody>' + ''.join(rows)
-            + '</tbody></table></div>')
+    return (
+        '<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">形式</th>'
+        '<th scope="col">成功画像数</th><th scope="col">容量合計</th><th scope="col">元PNG比</th>'
+        '<th scope="col">圧縮時間 中央値</th><th scope="col">復号時間 中央値</th>'
+        '<th scope="col">画素一致</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
+    )
 
 
 def _format_card(row, item, original):
@@ -127,7 +137,13 @@ def _format_card(row, item, original):
             f'<span>元PNG比 {_ratio(item.get("bytes"), original.get("bytes")) if original else "—"}</span></p>'
         )
         exact = item.get('pixel_exact')
-        quality = 'RGBA画素が元PNGと完全一致' if exact is True else 'RGBA画素に差分あり' if exact is False else '画素一致は未記録'
+        quality = (
+            'RGBA画素が元PNGと完全一致'
+            if exact is True
+            else 'RGBA画素に差分あり'
+            if exact is False
+            else '画素一致は未記録'
+        )
         psnr = item.get('psnr_rgb_db')
         if _number(psnr):
             quality += f' · RGB PSNR {psnr:.2f} dB'
@@ -140,40 +156,54 @@ def _format_card(row, item, original):
         if item.get('alpha_flattened'):
             content += '<p class="notice">透明部分を白背景へ合成しています。</p>'
         if item.get('warnings'):
-            content += '<ul class="warnings">' + ''.join(f'<li>{_escape(warning)}</li>' for warning in item['warnings']) + '</ul>'
+            content += (
+                '<ul class="warnings">'
+                + ''.join(f'<li>{_escape(warning)}</li>' for warning in item['warnings'])
+                + '</ul>'
+            )
         source_decode, prepare = item.get('source_decode_ms'), item.get('prepare_ms')
         if _number(source_decode) or _number(prepare):
-            content += (f'<p class="quality">変換前の処理（各1回）：元PNG復号 {_ms(source_decode)}'
-                        f' · 色モード準備 {_ms(prepare)}</p>')
-        content += ('<details class="parameters"><summary>エンコード設定</summary><pre>'
-                    + _escape(json.dumps(item.get('parameters', {}), ensure_ascii=False, indent=2, allow_nan=False))
-                    + '</pre></details>')
-    return (f'<section class="format-card" data-format="{_escape(item["id"])}">'
-            f'<h3>{_escape(name)}</h3>{content}</section>')
+            content += (
+                f'<p class="quality">変換前の処理（各1回）：元PNG復号 {_ms(source_decode)}'
+                f' · 色モード準備 {_ms(prepare)}</p>'
+            )
+        content += (
+            '<details class="parameters"><summary>エンコード設定</summary><pre>'
+            + _escape(json.dumps(item.get('parameters', {}), ensure_ascii=False, indent=2, allow_nan=False))
+            + '</pre></details>'
+        )
+    return (
+        f'<section class="format-card" data-format="{_escape(item["id"])}"><h3>{_escape(name)}</h3>{content}</section>'
+    )
 
 
 def _image_case(row):
     original = _original(row)
     warm = row.get('warm', {}).get('render_ms', {})
-    usages = ', '.join(f'{usage["case_slug"]} / '
-                       + (f'投稿{usage.get("post_number", "")}' if usage['role'] == 'post' else '画像のみ')
-                       for usage in row.get('usages', []))
+    usages = ', '.join(
+        f'{usage["case_slug"]} / ' + (f'投稿{usage.get("post_number", "")}' if usage['role'] == 'post' else '画像のみ')
+        for usage in row.get('usages', [])
+    )
     conditions = f'入力{row.get("record_count", 0)}電文'
     if usages:
         conditions += ' · ' + usages
     if row.get('error'):
         content = f'<p class="error">{_escape(row["error"])}</p>'
     else:
-        content = '<div class="format-grid">' + ''.join(_format_card(row, item, original)
-                                                        for item in row.get('formats', [])) + '</div>'
-    records = (f'<a href="{_local_path(row["records_path"])}">原入力JSON</a>' if row.get('records_path') else '')
+        content = (
+            '<div class="format-grid">'
+            + ''.join(_format_card(row, item, original) for item in row.get('formats', []))
+            + '</div>'
+        )
+    records = f'<a href="{_local_path(row["records_path"])}">原入力JSON</a>' if row.get('records_path') else ''
     rss = row.get('peak_rss_mib')
     rss_text = f'{rss:,.1f} MiB' if _number(rss) else '—'
     save_ms = row.get('warm', {}).get('png_save_ms', {}).get('median')
     save_text = f' · うちPNG圧縮 中央値 {_ms(save_ms)}' if _number(save_ms) else ''
     return (
         f'<article class="image-case" id="image-{_escape(row["id"])}" data-image-id="{_escape(row["id"])}">'
-        '<header><p class="eyebrow">' + _escape(CATEGORIES.get(row.get('category'), row.get('category', '')))
+        '<header><p class="eyebrow">'
+        + _escape(CATEGORIES.get(row.get('category'), row.get('category', '')))
         + f'</p><h2>{_escape(row["title"])}</h2><p class="case-context">{_escape(conditions)}</p>'
         f'<p class="case-metrics">再描画 {_ms(warm.get("median"))} '
         f'（{_ms(warm.get("min"))}〜{_ms(warm.get("max"))}）{save_text} · 描画時ピークRSS {rss_text}</p></header>'
@@ -181,16 +211,16 @@ def _image_case(row):
     )
 
 
-CSS = '''
+CSS = """
 :root{color-scheme:light;--bg:#f3f5f7;--paper:#fff;--ink:#17232f;--muted:#586777;--line:#dce2e8;--blue:#1d608e;--comparison-width:360px}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 system-ui,-apple-system,"Noto Sans CJK JP","Yu Gothic",sans-serif}a{color:var(--blue);text-underline-offset:3px}button,select{font:inherit}select,summary{cursor:pointer}a:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid #3c87bd;outline-offset:3px}[hidden]{display:none!important}
 .page-header{background:var(--paper);border-bottom:1px solid var(--line)}.header-inner,main,.page-footer{max-width:1440px;margin:auto;padding-left:32px;padding-right:32px}.header-inner{padding-top:30px;padding-bottom:25px}.eyebrow{font-size:12px;letter-spacing:.08em;color:var(--muted);margin:0 0 5px}h1{font-size:30px;line-height:1.4;margin:0 0 10px}.intro{margin:0;color:var(--muted)}.notice{font-size:12px;color:#795c23;background:#fff8e8;border:1px solid #eadcb9;padding:9px 12px;border-radius:5px}.header-inner>.notice{margin-bottom:0}main{padding-top:25px;padding-bottom:30px}.report-section{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:22px;margin-bottom:24px}.report-section>h2{font-size:21px;margin:0 0 10px}.section-note{font-size:13px;color:var(--muted);margin:0 0 16px}.table-scroll{max-width:100%;overflow-x:auto}table{border-collapse:collapse;min-width:760px;width:100%;font-variant-numeric:tabular-nums;font-size:13px}th,td{padding:11px 14px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}thead th{background:#f7f9fb;font-size:12px;color:var(--muted)}th:first-child{text-align:left}tbody th{font-weight:500}th small{display:block;color:var(--muted);font-weight:400;font-size:10px}.timing-table tbody tr:hover{background:#f7faff}.error{color:#873b49;background:#fff7f8;padding:15px;border-radius:5px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}.environment{margin-top:18px}.environment>summary{font-size:13px;color:var(--muted)}pre{background:#f5f7f9;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;border-radius:5px}.controls{display:flex;gap:15px 24px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--line);padding-top:18px;margin-top:18px}.controls label{display:flex;align-items:center;gap:8px;font-size:13px;min-width:0;max-width:100%}.controls label:first-child{flex:1 1 360px}.controls select{background:white;border:1px solid #cbd4dc;border-radius:5px;padding:8px 10px;min-width:0;max-width:100%}#image-select{flex:1}.image-case{background:var(--paper);border:1px solid var(--line);border-radius:10px;margin-bottom:24px;overflow:hidden;scroll-margin-top:20px}.image-case>header{padding:22px 24px;border-bottom:1px solid var(--line)}.image-case h2{font-size:23px;margin:0 0 7px}.case-context,.case-metrics{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin:5px 0}.format-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:22px 24px}.format-card{min-width:0}.format-card h3{font-size:15px;margin:0 0 10px}.image-scroll{overflow:auto;overscroll-behavior:contain;max-height:620px;background:#e8edf1;border:1px solid var(--line);border-radius:5px}.image-scroll a{display:block;width:max-content;margin:auto;line-height:0}.format-image{display:block;width:var(--comparison-width);height:auto;max-width:none}body[data-image-width="natural"] .format-image{width:var(--natural-width)}.format-size{display:flex;gap:12px;justify-content:space-between;font-variant-numeric:tabular-nums;margin:8px 0 0}.format-size strong{font-size:16px}.format-size span{font-size:12px;color:var(--muted)}.quality{font-size:12px;margin:6px 0;color:var(--muted)}.format-metrics{display:flex;gap:18px;font-size:12px;margin:8px 0}.format-metrics>div{display:flex;gap:8px}.format-metrics dt{color:var(--muted)}.format-metrics dd{margin:0}.warnings{font-size:12px;color:#795c23;padding-left:18px}.parameters{font-size:12px;color:var(--muted);margin-top:10px}.parameters pre{margin-bottom:0}.image-case>footer{padding:12px 24px;border-top:1px solid var(--line);font-size:12px;display:flex;justify-content:space-between;color:var(--muted);gap:10px}.image-case>.error{margin:22px 24px}.page-footer{font-size:12px;color:var(--muted);padding-bottom:25px}.page-footer p{margin:6px 0}
 .header-links{margin:14px 0 0;font-size:13px}.header-links a{display:inline-block;padding:3px 0}
 @media(max-width:760px){.header-inner,main,.page-footer{padding-left:16px;padding-right:16px}.header-inner{padding-top:23px}h1{font-size:25px}.intro{font-size:13px}.report-section{padding:17px 15px}.report-section>h2{font-size:19px}.format-grid{grid-template-columns:minmax(0,1fr);padding:18px 16px;gap:24px}.image-case>header{padding:18px 16px}.image-case h2{font-size:20px}.image-case>footer{padding-left:16px;padding-right:16px;flex-wrap:wrap}.image-scroll{max-height:500px}.controls label{flex-wrap:wrap}.controls label:first-child{flex-basis:100%}.format-size{flex-wrap:wrap}th,td{padding:10px}.format-metrics{flex-wrap:wrap;gap:5px 18px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-'''
+"""
 
 
-JS = '''
+JS = """
 (() => {
   const selector = document.getElementById('image-select');
   const format = document.getElementById('format-select');
@@ -251,7 +281,7 @@ JS = '''
   document.getElementById('comparison-controls').hidden = false;
   update();
 })();
-'''
+"""
 
 
 def render_html(manifest):
@@ -262,20 +292,37 @@ def render_html(manifest):
             if item['id'] != 'png-original':
                 format_options.setdefault(item['id'], _label(item))
     selected = 'webp-lossless' if 'webp-lossless' in format_options else next(iter(format_options), '')
-    options = ''.join(f'<option value="{_escape(key)}"{" selected" if key == selected else ""}>{_escape(value)}</option>'
-                      for key, value in format_options.items())
-    image_options = ''.join(f'<option value="{_escape(row["id"])}"{" selected" if index == 0 else ""}>{_escape(row["title"])} / {_escape(row["id"])}</option>'
-                            for index, row in enumerate(results))
+    options = ''.join(
+        f'<option value="{_escape(key)}"{" selected" if key == selected else ""}>{_escape(value)}</option>'
+        for key, value in format_options.items()
+    )
+    image_options = ''.join(
+        f'<option value="{_escape(row["id"])}"{" selected" if index == 0 else ""}>{_escape(row["title"])} / {_escape(row["id"])}</option>'
+        for index, row in enumerate(results)
+    )
     settings = manifest.get('settings', {})
-    environment = _escape(json.dumps({'environment': manifest.get('environment', {}),
-                                      'settings': settings}, ensure_ascii=False, indent=2, allow_nan=False))
+    environment = _escape(
+        json.dumps(
+            {'environment': manifest.get('environment', {}), 'settings': settings},
+            ensure_ascii=False,
+            indent=2,
+            allow_nan=False,
+        )
+    )
     errors = sum(bool(row.get('error')) for row in results)
     recorded_codec_errors = manifest.get('codec_error_count')
-    codec_errors = (recorded_codec_errors if type(recorded_codec_errors) is int and recorded_codec_errors >= 0
-                    else sum(bool(item.get('error')) for row in results for item in row.get('formats', [])))
-    error_notice = (f'<p class="notice" role="alert">描画失敗 {errors}件 / 形式変換失敗 {codec_errors}件。'
-                    '詳細のエラーと成功画像数を確認してください。</p>' if errors or codec_errors else '')
-    return f'''<!doctype html>
+    codec_errors = (
+        recorded_codec_errors
+        if type(recorded_codec_errors) is int and recorded_codec_errors >= 0
+        else sum(bool(item.get('error')) for row in results for item in row.get('formats', []))
+    )
+    error_notice = (
+        f'<p class="notice" role="alert">描画失敗 {errors}件 / 形式変換失敗 {codec_errors}件。'
+        '詳細のエラーと成功画像数を確認してください。</p>'
+        if errors or codec_errors
+        else ''
+    )
+    return f"""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>描画・画像形式の計測 | Shirasu</title><style>{CSS}</style></head>
 <body><header class="page-header"><div class="header-inner"><p class="eyebrow">SHIRASU / LOCAL BENCHMARK</p>
@@ -298,4 +345,4 @@ def render_html(manifest):
 {''.join(_image_case(row) for row in results)}</main>
 <footer class="page-footer"><p><a href="manifest.json">全計測結果のJSON</a> · <a href="results.csv">画像ごとのCSV</a></p>
 <p>画質の数値だけで採用を決めず、警報色・小さな文字・県境などを同じ幅で見比べてください。公開済みURLや画像形式の変更は行っていません。</p></footer>
-<script>{JS}</script></body></html>'''
+<script>{JS}</script></body></html>"""

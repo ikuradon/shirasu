@@ -17,8 +17,7 @@ from shirasu.images.publication import ImagePublisher
 
 # The receiver test image includes examples, but no HTTP application. That
 # directory can still be discovered as an implicit namespace package.
-if (importlib.util.find_spec('image_service')
-        and importlib.util.find_spec('image_service.app')):
+if importlib.util.find_spec('image_service') and importlib.util.find_spec('image_service.app'):
     from image_service.app import app
 else:
     app = None
@@ -28,17 +27,27 @@ AT = 1794092400123
 RECORDS = ((NMEA, AT),)
 KEY = bytes(range(32))  # Isolated test key, never loaded from the deployment.
 KEYS = {'k1': KEY}
-LEGACY_PATH = ('/v1/k1/eNotjDEKgDAMAP8SnCRD0iaadivVbg7ipvgJcRP_bhVvObjhLjggbhshNPM6LxOq'
-               'Yu5SsZDMUcU7eaVUpWJZR5fpxw-lGBF_gdlUxJfcksK-I5wQuQ9C4T2w8_cDOTcYBQ.'
-               'Qjb7-aZGigftCfS02dY4NL2QRK-dT_yMJJtcU2UJB5E.png')
-V2_PATH = ('/v2/k1/eNotjDEKgDAMAP8SnCRD0iaadivVbg7ipvgJcRP_bhVvObjhLjggbhshNPM6LxOq'
-           'Yu5SsZDMUcU7eaVUpWJZR5fpxw-lGBF_gdlUxJfcksK-I5wQuQ9C4T2w8_cDOTcYBQ.'
-           'uT2cLp1gyMoQNmPLeQ9SvWZSBaAkbQSKJFHTeCBEQsw.png')
-V3_PATH = ('/v3/k1/eNotjDEKgDAMAP8SnCRD0iaadivVbg7ipvgJcRP_bhVvObjhLjggbhshNPM6LxOq'
-           'Yu5SsZDMUcU7eaVUpWJZR5fpxw-lGBF_gdlUxJfcksK-I5wQuQ9C4T2w8_cDOTcYBQ.'
-           'tfkLOLECr-etPI8TaOJM7e2hmfImkvNeTAtlOUaLT5M.png')
-GENERATIONS = (('v1', 'image_service.render'), ('v2', 'image_service.render_v2'),
-               ('v3', 'image_service.render_v3'), ('v4', 'image_service.render_v4'))
+LEGACY_PATH = (
+    '/v1/k1/eNotjDEKgDAMAP8SnCRD0iaadivVbg7ipvgJcRP_bhVvObjhLjggbhshNPM6LxOq'
+    'Yu5SsZDMUcU7eaVUpWJZR5fpxw-lGBF_gdlUxJfcksK-I5wQuQ9C4T2w8_cDOTcYBQ.'
+    'Qjb7-aZGigftCfS02dY4NL2QRK-dT_yMJJtcU2UJB5E.png'
+)
+V2_PATH = (
+    '/v2/k1/eNotjDEKgDAMAP8SnCRD0iaadivVbg7ipvgJcRP_bhVvObjhLjggbhshNPM6LxOq'
+    'Yu5SsZDMUcU7eaVUpWJZR5fpxw-lGBF_gdlUxJfcksK-I5wQuQ9C4T2w8_cDOTcYBQ.'
+    'uT2cLp1gyMoQNmPLeQ9SvWZSBaAkbQSKJFHTeCBEQsw.png'
+)
+V3_PATH = (
+    '/v3/k1/eNotjDEKgDAMAP8SnCRD0iaadivVbg7ipvgJcRP_bhVvObjhLjggbhshNPM6LxOq'
+    'Yu5SsZDMUcU7eaVUpWJZR5fpxw-lGBF_gdlUxJfcksK-I5wQuQ9C4T2w8_cDOTcYBQ.'
+    'tfkLOLECr-etPI8TaOJM7e2hmfImkvNeTAtlOUaLT5M.png'
+)
+GENERATIONS = (
+    ('v1', 'image_service.render'),
+    ('v2', 'image_service.render_v2'),
+    ('v3', 'image_service.render_v3'),
+    ('v4', 'image_service.render_v4'),
+)
 ENVIRONMENT = {
     'SHIRASU_IMAGE_BASE_URL': 'https://images.example.test',
     'SHIRASU_IMAGE_KEY_ID': 'k1',
@@ -106,8 +115,10 @@ class ImageVersionProtocolTests(unittest.TestCase):
         self.assertNotEqual(signature, LEGACY_PATH.rsplit('/', 1)[1].split('.')[1])
 
     def test_relabeling_either_version_fails_before_decompression(self):
-        paths = [LEGACY_PATH.replace('/v1/', '/v2/'),
-                 make_path(RECORDS, 'k1', KEY, version='v2').replace('/v2/', '/v1/')]
+        paths = [
+            LEGACY_PATH.replace('/v1/', '/v2/'),
+            make_path(RECORDS, 'k1', KEY, version='v2').replace('/v2/', '/v1/'),
+        ]
         with patch('shirasu.images.protocol.zlib.decompressobj', side_effect=AssertionError('must authenticate first')):
             for path in paths:
                 with self.subTest(path=path[:7]), self.assertRaises(ProtocolError):
@@ -139,7 +150,9 @@ class ImageVersionProtocolTests(unittest.TestCase):
 
     def test_optional_version_does_not_enable_images_or_allow_partial_configuration(self):
         self.assertIsNone(ImagePublisher.from_environment({'SHIRASU_IMAGE_VERSION': 'v2'}))
-        self.assertIsNone(ImagePublisher.from_environment(dict.fromkeys(ENVIRONMENT, '') | {'SHIRASU_IMAGE_VERSION': 'v2'}))
+        self.assertIsNone(
+            ImagePublisher.from_environment(dict.fromkeys(ENVIRONMENT, '') | {'SHIRASU_IMAGE_VERSION': 'v2'})
+        )
         for name in ENVIRONMENT:
             incomplete = dict(ENVIRONMENT, SHIRASU_IMAGE_VERSION='v2')
             del incomplete[name]
@@ -164,10 +177,13 @@ class ImageVersionHTTPTests(unittest.TestCase):
 
     def request(self, path, **environ):
         response = {}
+
         def start_response(status, headers):
             response.update(status=status, headers=dict(headers))
-        response['body'] = b''.join(app({'REQUEST_METHOD': 'GET', 'PATH_INFO': path,
-                                        'QUERY_STRING': '', **environ}, start_response))
+
+        response['body'] = b''.join(
+            app({'REQUEST_METHOD': 'GET', 'PATH_INFO': path, 'QUERY_STRING': '', **environ}, start_response)
+        )
         return response
 
     def test_authenticated_path_selects_only_its_frozen_renderer(self):

@@ -60,9 +60,11 @@ class NorthwestPacificRendererTests(unittest.TestCase):
 
     def points(self, figure):
         self.assertTrue(figure.axes, 'A complete supported bulletin should remain a point map')
-        return {int(artist.get_gid().removeprefix('nwp-point-')): artist
-                for artist in figure.axes[0].collections
-                if (artist.get_gid() or '').startswith('nwp-point-')}
+        return {
+            int(artist.get_gid().removeprefix('nwp-point-')): artist
+            for artist in figure.axes[0].collections
+            if (artist.get_gid() or '').startswith('nwp-point-')
+        }
 
     def test_training_map_preserves_all_five_named_forecasts_and_utc_dates(self):
         records = sample(NAME)
@@ -73,19 +75,39 @@ class NorthwestPacificRendererTests(unittest.TestCase):
         self.assertEqual(struct.unpack('>II', image.png[16:24]), (1920, 1080))
         self.assertEqual(set(self.points(figure)), {1, 20, 29, 41, 84})
         text = self.texts(figure)
-        for expected in ('訓練', '北西太平洋津波情報', 'Ust-Kamchatsk', 'Shanghai',
-                         'Guam', 'Jayapura', 'Honiara', '2026/11/09 23:50',
-                         '予想高 0.3〜1m', '予想高 1〜3m', '予想高 3〜5m',
-                         '予想高 5〜10m', '予想高 10m超',
-                         '到達予想 11/10 00:20 UTC', '到達予想 11/10 01:10 UTC',
-                         '到達予想 11/10 02:30 UTC', '到達予想 11/10 03:45 UTC',
-                         '到達予想 11/10 05:00 UTC', '予測地点ごとの津波高'):
+        for expected in (
+            '訓練',
+            '北西太平洋津波情報',
+            'Ust-Kamchatsk',
+            'Shanghai',
+            'Guam',
+            'Jayapura',
+            'Honiara',
+            '2026/11/09 23:50',
+            '予想高 0.3〜1m',
+            '予想高 1〜3m',
+            '予想高 3〜5m',
+            '予想高 5〜10m',
+            '予想高 10m超',
+            '到達予想 11/10 00:20 UTC',
+            '到達予想 11/10 01:10 UTC',
+            '到達予想 11/10 02:30 UTC',
+            '到達予想 11/10 03:45 UTC',
+            '到達予想 11/10 05:00 UTC',
+            '予測地点ごとの津波高',
+        ):
             self.assertIn(expected, text)
         self.assertNotIn('JST', text, 'The international bulletin must not mix time zones')
-        self.assertEqual(len([label for label in figure.texts
-                              if (label.get_gid() or '').startswith('wide-tsunami-value-nwp-point-')]), 5)
-        self.assertFalse(any(ax.get_gid() == 'preview-locator' for ax in figure.axes),
-                         'The broad Pacific overview does not need a second miniature overview')
+        self.assertEqual(
+            len(
+                [label for label in figure.texts if (label.get_gid() or '').startswith('wide-tsunami-value-nwp-point-')]
+            ),
+            5,
+        )
+        self.assertFalse(
+            any(ax.get_gid() == 'preview-locator' for ax in figure.axes),
+            'The broad Pacific overview does not need a second miniature overview',
+        )
 
     def test_focused_forecast_has_a_lower_right_locator_without_hiding_its_point(self):
         # One Shanghai forecast retains its transmitted height and time. Clear
@@ -95,17 +117,22 @@ class NorthwestPacificRendererTests(unittest.TestCase):
         points = self.points(figure)
         self.assertEqual(set(points), {84})
         main = figure.axes[0]
-        locator, = [ax for ax in figure.axes if ax.get_gid() == 'preview-locator']
-        self.assertLess(locator.get_position().y1, .5)
-        self.assertGreater(locator.get_position().x0, .5)
+        (locator,) = [ax for ax in figure.axes if ax.get_gid() == 'preview-locator']
+        self.assertLess(locator.get_position().y1, 0.5)
+        self.assertGreater(locator.get_position().x0, 0.5)
         self.assertLess(locator.get_position().x1, wide.PANEL_X)
-        self.assertTrue(any(artist.get_gid() == 'preview-prefecture-boundaries'
-                            for artist in main.collections))
-        frame, = [patch for patch in locator.patches if patch.get_gid() == 'preview-main-extent']
-        for actual, expected in zip(frame.get_bbox().extents,
-                (main.get_xlim()[0], main.get_ylim()[0],
-                 main.get_xlim()[0] + wide.PANEL_X * (main.get_xlim()[1] - main.get_xlim()[0]),
-                 main.get_ylim()[1]), strict=True):
+        self.assertTrue(any(artist.get_gid() == 'preview-prefecture-boundaries' for artist in main.collections))
+        (frame,) = [patch for patch in locator.patches if patch.get_gid() == 'preview-main-extent']
+        for actual, expected in zip(
+            frame.get_bbox().extents,
+            (
+                main.get_xlim()[0],
+                main.get_ylim()[0],
+                main.get_xlim()[0] + wide.PANEL_X * (main.get_xlim()[1] - main.get_xlim()[0]),
+                main.get_ylim()[1],
+            ),
+            strict=True,
+        ):
             self.assertAlmostEqual(actual, expected)
         obstacle = Bbox.from_extents(*wide.LOCATOR_OBSTACLE).transformed(figure.transFigure)
         self.assertFalse(obstacle.contains(*main.transData.transform(points[84].get_offsets()[0])))
@@ -114,16 +141,21 @@ class NorthwestPacificRendererTests(unittest.TestCase):
                 self.assertFalse(artist.offsetbox.get_window_extent(figure.canvas.get_renderer()).overlaps(obstacle))
         for line in main.lines:
             if (line.get_gid() or '').startswith('wide-tsunami-leader-'):
-                self.assertFalse(line.get_transform().transform_path(line.get_path()).intersects_bbox(obstacle, filled=False))
-        self.assertEqual(len([label for label in figure.texts
-                              if (label.get_gid() or '').startswith('wide-tsunami-value-nwp-point-')]), 1)
+                self.assertFalse(
+                    line.get_transform().transform_path(line.get_path()).intersects_bbox(obstacle, filled=False)
+                )
+        self.assertEqual(
+            len(
+                [label for label in figure.texts if (label.get_gid() or '').startswith('wide-tsunami-value-nwp-point-')]
+            ),
+            1,
+        )
 
     def test_markers_use_official_positions_across_the_equator_without_a_warning_footprint(self):
         _, figure = self.capture(sample(NAME))
         points = self.points(figure)
         # Independent published coordinates, including two southern-hemisphere points.
-        expected = {1: (162.6, 56.1), 84: (122.3, 31.2), 29: (144.7, 13.4),
-                    20: (140.8, -2.4), 41: (160.0, -9.3)}
+        expected = {1: (162.6, 56.1), 84: (122.3, 31.2), 29: (144.7, 13.4), 20: (140.8, -2.4), 41: (160.0, -9.3)}
         for code, (lon, lat) in expected.items():
             with self.subTest(code=code):
                 actual = points[code].get_offsets()[0]
@@ -131,25 +163,26 @@ class NorthwestPacificRendererTests(unittest.TestCase):
                 self.assertAlmostEqual(float(actual[1]), float(base._my(lat)))
                 pixel = figure.axes[0].transData.transform(actual)
                 self.assertTrue(figure.axes[0].bbox.contains(*pixel))
-        self.assertFalse(any((artist.get_gid() or '').startswith(
-            ('region-area-', 'region-coast-', 'epicentre', 'hypocenter'))
-            for axes in figure.axes for artist in (*axes.patches, *axes.lines, *axes.collections)))
+        self.assertFalse(
+            any(
+                (artist.get_gid() or '').startswith(('region-area-', 'region-coast-', 'epicentre', 'hypocenter'))
+                for axes in figure.axes
+                for artist in (*axes.patches, *axes.lines, *axes.collections)
+            )
+        )
 
     def test_qualitative_height_and_ambiguous_arrival_are_not_invented_measurements(self):
-        records = changed(NAME, (57, 5, 31), (62, 6, 63), (68, 9, 509),
-                          (96, 9, 510), (124, 9, 511))
+        records = changed(NAME, (57, 5, 31), (62, 6, 63), (68, 9, 509), (96, 9, 510), (124, 9, 511))
         _, figure = self.capture(records)
         self.assertEqual(set(self.points(figure)), {1, 20, 29, 41, 84})
         text = self.texts(figure)
-        for expected in ('予想高 巨大（Huge）', '予想高 高い（High）', '予想高 不明',
-                         '到達済み、または到達時刻不明'):
+        for expected in ('予想高 巨大（Huge）', '予想高 高い（High）', '予想高 不明', '到達済み、または到達時刻不明'):
             self.assertIn(expected, text)
         self.assertNotIn('到達予想 11/10 00:20 UTC', text)
         self.assertNotIn('31:63', text)
 
     def test_unknown_point_height_time_or_potential_falls_back_as_a_complete_bulletin(self):
-        fields = (((77, 7, 73),), ((77, 7, 100),), ((68, 9, 507),),
-                  ((57, 5, 30),), ((53, 3, 0),), ((53, 3, 7),))
+        fields = (((77, 7, 73),), ((77, 7, 100),), ((68, 9, 507),), ((57, 5, 30),), ((53, 3, 0),), ((53, 3, 7),))
         for changes in fields:
             with self.subTest(changes=changes):
                 records = changed(NAME, *changes)
@@ -173,8 +206,9 @@ class NorthwestPacificRendererTests(unittest.TestCase):
         incomplete = dict(nwp_map._positions())
         del incomplete[29]
         for target, name, kwargs in (
-                (nwp_map, '_positions', {'return_value': incomplete}),
-                (tsunami, '_value_markers', {'side_effect': ValueError('No readable layout')})):
+            (nwp_map, '_positions', {'return_value': incomplete}),
+            (tsunami, '_value_markers', {'side_effect': ValueError('No readable layout')}),
+        ):
             with self.subTest(missing=name), patch.object(target, name, **kwargs):
                 image, figure = self.capture(records)
             self.assertEqual(figure.axes, [])

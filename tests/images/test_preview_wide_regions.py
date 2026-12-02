@@ -47,7 +47,7 @@ class WideRegionalTests(unittest.TestCase):
         self.assertFalse(locator.lines, 'Locator must not show tracks or graticules')
         self.assertFalse(locator.texts)
         self.assertFalse(locator.artists)
-        frame, = [artist for artist in locator.patches if artist.get_gid() == 'preview-main-extent']
+        (frame,) = [artist for artist in locator.patches if artist.get_gid() == 'preview-main-extent']
         self.assertEqual(frame.get_edgecolor(), to_rgba(wide.WHITE))
         self.assertEqual(frame.get_facecolor()[3], 0)
 
@@ -56,24 +56,22 @@ class WideRegionalTests(unittest.TestCase):
         main, locator = figure.axes
         self.assertEqual(figure.canvas.get_width_height(), (1920, 1080))
         self.assertLess(locator.get_position().x1, wide.PANEL_X)
-        self.assertLess(locator.get_position().y1, .4)
+        self.assertLess(locator.get_position().y1, 0.4)
         self.assertFalse(main.artists)
         self.assertFalse(any(line.get_gid() == 'label-leader' for line in main.lines))
         for notice in plan.notices:
             texts = [text for text in figure.findobj(Text) if text.get_text() == notice.title]
             self.assertEqual(len(texts), 1)
             self.assertGreater(texts[0].get_position()[0], wide.PANEL_X)
-        areas = [artist for artist in main.patches
-                 if (artist.get_gid() or '').startswith('region-area-')]
-        expected = {code for notice in plan.notices
-                    for code in maps.geometry.geography._expand('weather', notice.code)}
+        areas = [artist for artist in main.patches if (artist.get_gid() or '').startswith('region-area-')]
+        expected = {code for notice in plan.notices for code in maps.geometry.geography._expand('weather', notice.code)}
         self.assertEqual({int(area.get_gid().removeprefix('region-area-')) for area in areas}, expected)
         self.assertTrue(all(area.get_facecolor()[3] == 0 for area in areas))
-        borders = [artist for artist in main.patches
-                   if (artist.get_gid() or '').startswith('weather-outline-')]
+        borders = [artist for artist in main.patches if (artist.get_gid() or '').startswith('weather-outline-')]
         self.assertEqual(len(borders), 3 * len(expected))
-        self.assertEqual({border.get_edgecolor() for border in borders},
-                         {to_rgba('#f2f5f7'), to_rgba('#0c000c'), to_rgba('#aa00aa')})
+        self.assertEqual(
+            {border.get_edgecolor() for border in borders}, {to_rgba('#f2f5f7'), to_rgba('#0c000c'), to_rgba('#aa00aa')}
+        )
         self.assert_plain_locator(locator)
         full = np.concatenate([area.get_path().vertices for area in areas])
         self.assertGreater(full[:, 0].max(), 153, 'Tokyo includes Minamitorishima')
@@ -82,8 +80,9 @@ class WideRegionalTests(unittest.TestCase):
         self.assertLessEqual(full[:, 0].max(), locator.get_xlim()[1])
         self.assertGreaterEqual(full[:, 1].min(), locator.get_ylim()[0])
         self.assertLessEqual(full[:, 1].max(), locator.get_ylim()[1])
-        self.assertGreater(main.get_ylim()[0], base._my(30),
-                           'Tokyo island subdivisions must not shrink the Kanto close-up')
+        self.assertGreater(
+            main.get_ylim()[0], base._my(30), 'Tokyo island subdivisions must not shrink the Kanto close-up'
+        )
 
     def test_recorded_weather_group_keeps_all_adjacent_mainland_subdivisions_visible(self):
         figure, plan = self.draw('weather', maps.draw_weather)
@@ -94,36 +93,43 @@ class WideRegionalTests(unittest.TestCase):
         codes = (16010, 16020, 16030)  # Ishikari, Sorachi, Shiribeshi.
         self.assertTrue(set(codes).issubset(primary))
         main = figure.axes[0]
-        self.assertTrue({f'region-area-{code}' for code in codes}.issubset(
-            {artist.get_gid() for artist in main.patches}))
+        self.assertTrue(
+            {f'region-area-{code}' for code in codes}.issubset({artist.get_gid() for artist in main.patches})
+        )
         left, bottom, right, top = wide.LOCATOR_OBSTACLE
         for code in codes:
             with self.subTest(subdivision=code):
                 points = np.concatenate(primary[code])
                 displayed = figure.transFigure.inverted().transform(main.transData.transform(points))
-                self.assertTrue(np.all((.015 <= displayed[:, 0]) & (displayed[:, 0] < wide.PANEL_X)))
-                self.assertTrue(np.all((.055 <= displayed[:, 1]) & (displayed[:, 1] <= .78)))
-                obscured = ((left <= displayed[:, 0]) & (displayed[:, 0] <= right)
-                            & (bottom <= displayed[:, 1]) & (displayed[:, 1] <= top))
+                self.assertTrue(np.all((0.015 <= displayed[:, 0]) & (displayed[:, 0] < wide.PANEL_X)))
+                self.assertTrue(np.all((0.055 <= displayed[:, 1]) & (displayed[:, 1] <= 0.78)))
+                obscured = (
+                    (left <= displayed[:, 0])
+                    & (displayed[:, 0] <= right)
+                    & (bottom <= displayed[:, 1])
+                    & (displayed[:, 1] <= top)
+                )
                 self.assertFalse(np.any(obscured), 'A received subdivision cannot hide under the locator')
 
     def test_eew_compaction_preserves_all_16_areas_and_global_prediction(self):
         figure, plan = self.draw('eew', maps.draw_eew)
-        self.assertEqual([notice.title for notice in plan.notices],
-                         ['中国地方', '四国地方', '九州地方'])
+        self.assertEqual([notice.title for notice in plan.notices], ['中国地方', '四国地方', '九州地方'])
         source = eew_plan(base._decode(self.cases['eew'].records))
-        scope = lambda values: {code for notice in values for code in
-                                maps.geometry.geography._expand('eew', notice.code)}
+        scope = lambda values: {
+            code for notice in values for code in maps.geometry.geography._expand('eew', notice.code)
+        }
         self.assertEqual(scope(source.notices), scope(plan.notices))
         self.assertEqual(len(scope(plan.notices)), 16)
-        areas = [artist for artist in figure.axes[0].patches
-                 if (artist.get_gid() or '').startswith('region-area-')]
-        self.assertEqual({int(area.get_gid().removeprefix('region-area-')) for area in areas},
-                         scope(source.notices))
-        self.assertEqual({area.get_facecolor() for area in areas}, {to_rgba(maps.EEW_FILL, .72)})
+        areas = [artist for artist in figure.axes[0].patches if (artist.get_gid() or '').startswith('region-area-')]
+        self.assertEqual({int(area.get_gid().removeprefix('region-area-')) for area in areas}, scope(source.notices))
+        self.assertEqual({area.get_facecolor() for area in areas}, {to_rgba(maps.EEW_FILL, 0.72)})
         self.assertTrue(all(area.get_linewidth() < 1 for area in areas))
-        self.assertFalse(any((artist.get_gid() or '').startswith(('seismic-badge-', 'region-reference-'))
-                             for artist in figure.findobj()))
+        self.assertFalse(
+            any(
+                (artist.get_gid() or '').startswith(('seismic-badge-', 'region-reference-'))
+                for artist in figure.findobj()
+            )
+        )
         text = self.all_text(figure)
         self.assertIn('通報全体の予測震度', text)
         self.assertIn('6弱程度以上', text)
@@ -162,8 +168,9 @@ class WideRegionalTests(unittest.TestCase):
         reports = base._decode(self.cases['weather-many'].records)
         plan = weather_plan(reports)
         first = plan.notices[0]
-        plan = replace(plan, notices=(replace(first, lines=first.lines[:1], styles=first.styles[:1]),
-                                      *plan.notices[1:]))
+        plan = replace(
+            plan, notices=(replace(first, lines=first.lines[:1], styles=first.styles[:1]), *plan.notices[1:])
+        )
         figure = wide.figure()
         self.addCleanup(figure.clear)
         with patch.object(maps, 'weather_plan', return_value=plan):
@@ -172,17 +179,22 @@ class WideRegionalTests(unittest.TestCase):
         self.assertNotIn('区域に共通', text)
         self.assertEqual(text.count('大雨特別警報'), 7)
         self.assertEqual(text.count('土砂災害警戒情報'), 6)
-        borders = [artist for artist in figure.axes[0].patches
-                   if (artist.get_gid() or '').startswith('weather-outline-')]
+        borders = [
+            artist for artist in figure.axes[0].patches if (artist.get_gid() or '').startswith('weather-outline-')
+        ]
         self.assertTrue(borders)
-        self.assertTrue(all(border.get_clip_path() is not None for border in borders),
-                        'Different neighbouring categories must not paint across each other')
+        self.assertTrue(
+            all(border.get_clip_path() is not None for border in borders),
+            'Different neighbouring categories must not paint across each other',
+        )
 
     def test_received_region_values_survive_right_panel_reflow(self):
-        for slug, function in (('marine', maps.draw_marine),
-                               ('seismic-intensity', maps.draw_seismic),
-                               ('tsunami-warning', maps.draw_tsunami),
-                               ('tsunami-release', maps.draw_tsunami)):
+        for slug, function in (
+            ('marine', maps.draw_marine),
+            ('seismic-intensity', maps.draw_seismic),
+            ('tsunami-warning', maps.draw_tsunami),
+            ('tsunami-release', maps.draw_tsunami),
+        ):
             with self.subTest(slug=slug):
                 figure, plan = self.draw(slug, function)
                 text = self.all_text(figure)
@@ -194,8 +206,9 @@ class WideRegionalTests(unittest.TestCase):
                                 self.assertIn('震度' + value, text)
                         else:
                             self.assertIn(line.replace(' ', ''), text)
-                references = [item for item in figure.axes[0].texts
-                              if (item.get_gid() or '').startswith('region-reference-')]
+                references = [
+                    item for item in figure.axes[0].texts if (item.get_gid() or '').startswith('region-reference-')
+                ]
                 self.assertEqual(len(references), len(plan.notices) if slug == 'marine' else 0)
                 self.assertTrue(all(item.get_text().isalpha() for item in references))
                 for locator in (ax for ax in figure.axes if ax.get_gid() == 'preview-locator'):

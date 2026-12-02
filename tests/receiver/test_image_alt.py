@@ -34,12 +34,20 @@ class ImageAltTests(unittest.TestCase):
 
     def test_all_catalog_types_have_short_specific_one_paragraph_alt(self):
         labels = {
-            'Typhoon': '台風26号', 'Hypocenter': '震源情報', 'Weather': '気象警報等',
-            'EarthquakeEarlyWarning': '緊急地震速報', 'SeismicIntensity': '震度情報',
-            'Tsunami': '津波情報', 'Volcano': '火山情報', 'AshFall': '降灰予報',
-            'Flood': '指定河川洪水予報', 'NorthwestPacificTsunami': '北西太平洋津波情報',
-            'Marine': '海上警報', 'LAlert': 'Lアラート（空襲）',
-            'JAlert': 'Jアラート（安全に関する警告）', 'MTInfo': '自治体情報（洪水）',
+            'Typhoon': '台風26号',
+            'Hypocenter': '震源情報',
+            'Weather': '気象警報等',
+            'EarthquakeEarlyWarning': '緊急地震速報',
+            'SeismicIntensity': '震度情報',
+            'Tsunami': '津波情報',
+            'Volcano': '火山情報',
+            'AshFall': '降灰予報',
+            'Flood': '指定河川洪水予報',
+            'NorthwestPacificTsunami': '北西太平洋津波情報',
+            'Marine': '海上警報',
+            'LAlert': 'Lアラート（空襲）',
+            'JAlert': 'Jアラート（安全に関する警告）',
+            'MTInfo': '自治体情報（洪水）',
             'OutsideJapan': '海外向け防災情報',
             'NankaiTroughEarthquake': '南海トラフ地震',
         }
@@ -67,8 +75,7 @@ class ImageAltTests(unittest.TestCase):
     def test_dcx_labels_receipt_instead_of_hazard_onset_as_issue_time(self):
         record = self.record('dcx-mtinfo')
         text = image_alt_text((record,))
-        expected = datetime.fromtimestamp(record[1] / 1000, UTC).astimezone(
-            JST).strftime('%Y年%m月%d日%H時%M分')
+        expected = datetime.fromtimestamp(record[1] / 1000, UTC).astimezone(JST).strftime('%Y年%m月%d日%H時%M分')
         self.assertIn('受信基準日時：' + expected + '（JST）', text)
         self.assertNotIn('発表日時', text)
         self.assertNotIn('発生日時', text)
@@ -189,8 +196,7 @@ class ImageAltTests(unittest.TestCase):
         self.assertNotIn('洪水', text)
 
     def test_long_mixed_metadata_preserves_critical_markers_within_300_characters(self):
-        records = tuple(self.record(slug) for slug in
-                        ('weather', 'typhoon-track', 'flood-issue', 'dcx-mtinfo'))
+        records = tuple(self.record(slug) for slug in ('weather', 'typhoon-track', 'flood-issue', 'dcx-mtinfo'))
         reports = [decode(record) for record in records]
         reports[0].report_classification_no = 7
         reports[0].information_type_no = 2
@@ -210,8 +216,9 @@ class ImageAltTests(unittest.TestCase):
             self.assertIn(marker, text)
 
     def test_nankai_alt_uses_raw_headers_without_changing_shared_state(self):
-        report = next(item for item in decode_reports('dcr_receiver_20260924')
-                      if isinstance(item, dcr.NankaiTroughEarthquake))
+        report = next(
+            item for item in decode_reports('dcr_receiver_20260924') if isinstance(item, dcr.NankaiTroughEarthquake)
+        )
         owner = dcr.NankaiTroughEarthquake
         saved = (owner.completed, owner.reports, owner.announcement)
         record = (report.nmea, round(report.timestamp.timestamp() * 1000))
@@ -226,8 +233,9 @@ class ImageAltTests(unittest.TestCase):
         self.assertIs(owner.announcement, saved[2])
 
     def test_nankai_ended_is_not_all_clear_and_cancel_hides_old_hazard_keyword(self):
-        report = next(item for item in decode_reports('dcr_receiver_20260924')
-                      if isinstance(item, dcr.NankaiTroughEarthquake))
+        report = next(
+            item for item in decode_reports('dcr_receiver_20260924') if isinstance(item, dcr.NankaiTroughEarthquake)
+        )
         record = (report.nmea, round(report.timestamp.timestamp() * 1000))
         with patch('shirasu.images.alt.azarashi.decode', side_effect=AssertionError('No Nankai decode')):
             ended = image_alt_text((changed(record, ((53, 4, 6),)),))
@@ -242,16 +250,25 @@ class ImageAltTests(unittest.TestCase):
 
     def test_validation_and_no_input_mutation_or_external_access(self):
         record = self.record('weather')
-        for bad in (None, (), ((record[0], True),), (('invalid', record[1]),),
-                    ((record[0], -1),), (record, record), ((record[0],),)):
+        for bad in (
+            None,
+            (),
+            ((record[0], True),),
+            (('invalid', record[1]),),
+            ((record[0], -1),),
+            (record, record),
+            ((record[0],),),
+        ):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     image_alt_text(bad)
         records = [list(record)]
         before = deepcopy(records)
-        with patch('socket.socket', side_effect=AssertionError('network')), \
-                patch.object(Path, 'read_text', side_effect=AssertionError('filesystem')), \
-                patch.object(Path, 'write_text', side_effect=AssertionError('filesystem')):
+        with (
+            patch('socket.socket', side_effect=AssertionError('network')),
+            patch.object(Path, 'read_text', side_effect=AssertionError('filesystem')),
+            patch.object(Path, 'write_text', side_effect=AssertionError('filesystem')),
+        ):
             self.assertIn('気象警報等', image_alt_text(records))
         self.assertEqual(records, before)
         self.assertEqual(DEFAULT_IMAGE_ALT, 'みちびき受信通報の図')

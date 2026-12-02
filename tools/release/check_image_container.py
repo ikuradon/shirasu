@@ -57,12 +57,16 @@ def main():
     key = secrets.token_bytes(32)
     server = subprocess.Popen(
         [sys.executable, '-B', '-m', 'image_service', '--serve', '--host', '0.0.0.0', '--port', '8080'],
-        env=dict(os.environ, SHIRASU_IMAGE_KEYS=json.dumps({'check': key.hex()})))
+        env=dict(os.environ, SHIRASU_IMAGE_KEYS=json.dumps({'check': key.hex()})),
+    )
     try:
-        targets = [*((version, 'png') for version in SUPPORTED_VERSIONS),
-                   *((version, 'w1') for version in WEBP_VERSIONS)]
-        paths = {target: make_path((RECORD,), 'check', key, version=target[0], encoding=target[1])
-                 for target in targets}
+        targets = [
+            *((version, 'png') for version in SUPPORTED_VERSIONS),
+            *((version, 'w1') for version in WEBP_VERSIONS),
+        ]
+        paths = {
+            target: make_path((RECORD,), 'check', key, version=target[0], encoding=target[1]) for target in targets
+        }
         loading = _wait_until_loaded(paths)
         checked = []
         for target, path in paths.items():
@@ -78,8 +82,9 @@ def main():
             if get(path, {'If-None-Match': etag})[0] != 304:
                 raise SystemExit(f'{version}/{encoding} did not revalidate')
             checked.append(f'{version}/{encoding}')
-        print('Image container served the same bytes and ETags while loading and after: '
-              + ', '.join(checked), flush=True)
+        print(
+            'Image container served the same bytes and ETags while loading and after: ' + ', '.join(checked), flush=True
+        )
     finally:
         server.terminate()
         server.wait(timeout=30)

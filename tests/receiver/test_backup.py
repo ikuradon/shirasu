@@ -63,13 +63,17 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(box.connection.execute('PRAGMA user_version').fetchone()[0], 2)
             NankaiCollector(box)
             typhoons = TyphoonCollector(box)
-            self.assertEqual(dict(box.connection.execute(
-                "SELECT name, value FROM metadata WHERE name LIKE '%_schema_version'").fetchall()),
-                {'nankai_schema_version': '2', 'typhoon_schema_version': '2'})
+            self.assertEqual(
+                dict(
+                    box.connection.execute(
+                        "SELECT name, value FROM metadata WHERE name LIKE '%_schema_version'"
+                    ).fetchall()
+                ),
+                {'nankai_schema_version': '2', 'typhoon_schema_version': '2'},
+            )
             self.assertEqual(typhoons.pending_count(), 1)
             self.assertEqual([tuple(row) for row in box.connection.execute(query)], before)
-            self.assertEqual({account['identity'] for account in summary['accounts']},
-                             {row[0] for row in before})
+            self.assertEqual({account['identity'] for account in summary['accounts']}, {row[0] for row in before})
             self.assertIsNone(box.next_due(1001))
             self.assertEqual(box.next_due(1002)['key'], 'same-1')
             box.mark_rejected('same-1', 'blocked: banned', 1002)
@@ -103,15 +107,19 @@ class BackupTests(unittest.TestCase):
         self.assertGreater(result['backup_created_at'], 1901)
         self.assertEqual(result['status_updated_at'], 1901)
         accounts = {row['identity']: row for row in result['accounts']}
-        self.assertEqual(accounts[self.identity]['counts'], {'pending': 1, 'sent': 1, 'expired': 0, 'rejected': 0, 'corrupt': 0})
+        self.assertEqual(
+            accounts[self.identity]['counts'], {'pending': 1, 'sent': 1, 'expired': 0, 'rejected': 0, 'corrupt': 0}
+        )
         self.assertEqual(accounts[self.identity]['status_updated_at'], 1003)
         self.assertEqual(accounts[other_identity]['status_updated_at'], 1901)
         self.assertEqual(os.stat(self.destination).st_mode & 0o777, 0o600)
         self.assertEqual(backup.verify_backup(self.destination), result)
         with sqlite3.connect(self.destination) as connection:
             self.assertEqual(connection.execute('PRAGMA journal_mode').fetchone()[0], 'delete')
-            self.assertEqual(connection.execute('SELECT event_json FROM events WHERE key = ?',
-                                                ('pending',)).fetchone()[0], pending.as_json())
+            self.assertEqual(
+                connection.execute('SELECT event_json FROM events WHERE key = ?', ('pending',)).fetchone()[0],
+                pending.as_json(),
+            )
         for path in backup._sidecars(self.destination):
             self.assertFalse(path.exists())
 
@@ -168,10 +176,13 @@ class BackupTests(unittest.TestCase):
             self.assertTrue(Event.from_json(due['event_json']).verify())
             self.assertEqual(due['attempts'], 1)
             replacement = EventBuilder(Kind(1), 'would be a duplicate').finalize(self.keys)
-            self.assertEqual(restored.enqueue('sent', replacement.as_json(), replacement.id().to_hex(), 1002),
-                             'duplicate')
-            self.assertEqual(restored.connection.execute('SELECT event_json FROM events WHERE key = ?',
-                                                        ('sent',)).fetchone()[0], sent.as_json())
+            self.assertEqual(
+                restored.enqueue('sent', replacement.as_json(), replacement.id().to_hex(), 1002), 'duplicate'
+            )
+            self.assertEqual(
+                restored.connection.execute('SELECT event_json FROM events WHERE key = ?', ('sent',)).fetchone()[0],
+                sent.as_json(),
+            )
             restored.mark_sent('pending', 1003)
             self.assertEqual(restored.snapshot(1003)['counts'], {'pending': 0, 'sent': 2, 'expired': 0})
 
@@ -180,11 +191,12 @@ class BackupTests(unittest.TestCase):
 
         from shirasu.reports.nankai import NankaiCollector, nankai_summary
         from tests.receiver.test_nankai_publication import nankai_page
+
         for name, value in (('completed', False), ('reports', {}), ('announcement', None)):
             self.enterContext(patch.object(dcr.NankaiTroughEarthquake, name, value))
         body = 'A訓練用の架空の情報です。'
         data = body.encode()
-        chunks = [data[start:start + 18] for start in range(0, len(data), 18)]
+        chunks = [data[start : start + 18] for start in range(0, len(data), 18)]
         collector = NankaiCollector(self.box)
         collector.accept(nankai_page(chunks[0], number=1, total=len(chunks)), 1000)
         before = list(self.box.connection.iterdump())
@@ -215,8 +227,9 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(result['counts'], {'pending': 0, 'sent': 0, 'expired': 0, 'rejected': 0, 'corrupt': 0})
         self.assertEqual(result['events_verified'], 0)
         self.assertIsNone(result['status_updated_at'])
-        self.assertEqual(result['accounts'], [{'identity': self.identity,
-                                              'counts': result['counts'], 'status_updated_at': None}])
+        self.assertEqual(
+            result['accounts'], [{'identity': self.identity, 'counts': result['counts'], 'status_updated_at': None}]
+        )
 
     def test_existing_files_links_source_and_sidecars_are_never_overwritten(self):
         self.enqueue('pending')
@@ -310,9 +323,12 @@ class BackupTests(unittest.TestCase):
     def test_verification_rejects_unsupported_version_missing_columns_and_bad_metadata(self):
         backup.create_backup(self.source, self.destination)
         original = self.destination.read_bytes()
-        for statement in ('PRAGMA user_version = 99', 'ALTER TABLE events RENAME COLUMN event_json TO wrong',
-                          "UPDATE metadata SET value = 'NaN' WHERE name = 'backup_created_at'",
-                          "UPDATE metadata SET value = 'invalid identity' WHERE name = 'current_identity'"):
+        for statement in (
+            'PRAGMA user_version = 99',
+            'ALTER TABLE events RENAME COLUMN event_json TO wrong',
+            "UPDATE metadata SET value = 'NaN' WHERE name = 'backup_created_at'",
+            "UPDATE metadata SET value = 'invalid identity' WHERE name = 'current_identity'",
+        ):
             with self.subTest(statement=statement):
                 self.destination.write_bytes(original)
                 self.mutate_archive(statement)
@@ -325,8 +341,12 @@ class BackupTests(unittest.TestCase):
         original = self.destination.read_bytes()
         tampered = json.loads(event.as_json())
         tampered['content'] = 'modified after signing'
-        for column, value in (('event_json', json.dumps(tampered)), ('event_json', 'broken JSON'),
-                              ('event_id', '0' * 64), ('identity', '1' * 64)):
+        for column, value in (
+            ('event_json', json.dumps(tampered)),
+            ('event_json', 'broken JSON'),
+            ('event_id', '0' * 64),
+            ('identity', '1' * 64),
+        ):
             with self.subTest(column=column, value=value):
                 self.destination.write_bytes(original)
                 self.mutate_archive(f'UPDATE events SET {column} = ?', (value,))
@@ -338,9 +358,14 @@ class BackupTests(unittest.TestCase):
         self.box.set_status('heartbeat', 1000, 1000)
         backup.create_backup(self.source, self.destination)
         original = self.destination.read_bytes()
-        for statement in ('UPDATE events SET attempts = -1', "UPDATE events SET created_at = 'not a time'",
-                          'UPDATE events SET sent_at = 1000', "UPDATE events SET key = ''",
-                          "UPDATE status SET value = 'NaN'", "UPDATE status SET value = 'broken JSON'"):
+        for statement in (
+            'UPDATE events SET attempts = -1',
+            "UPDATE events SET created_at = 'not a time'",
+            'UPDATE events SET sent_at = 1000',
+            "UPDATE events SET key = ''",
+            "UPDATE status SET value = 'NaN'",
+            "UPDATE status SET value = 'broken JSON'",
+        ):
             with self.subTest(statement=statement):
                 self.destination.write_bytes(original)
                 self.mutate_archive(statement)
@@ -350,7 +375,7 @@ class BackupTests(unittest.TestCase):
     def test_invalid_live_signature_is_not_published_as_a_successful_backup(self):
         self.enqueue('pending')
         with self.box.connection:
-            self.box.connection.execute("UPDATE events SET event_id = ?", ('0' * 64,))
+            self.box.connection.execute('UPDATE events SET event_id = ?', ('0' * 64,))
         before = list(self.box.connection.iterdump())
         with self.assertRaisesRegex(ValueError, '署名イベント'):
             backup.create_backup(self.source, self.destination)

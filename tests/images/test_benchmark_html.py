@@ -23,33 +23,51 @@ class Document(HTMLParser):
 def image(name, size, exact, *, encode=12.5):
     extension = 'png' if name.startswith('png-') else 'webp'
     return {
-        'id': name, 'path': f'images/sample/{name}.{extension}',
-        'mime': 'image/' + extension, 'bytes': size, 'width': 1920, 'height': 1080,
+        'id': name,
+        'path': f'images/sample/{name}.{extension}',
+        'mime': 'image/' + extension,
+        'bytes': size,
+        'width': 1920,
+        'height': 1080,
         'parameters': {'quality': 90},
         'encode_ms': {'samples': [encode], 'median': encode} if encode is not None else None,
         'decode_ms': {'samples': [4.25], 'median': 4.25},
-        'pixel_exact': exact, 'psnr_rgb_db': None if exact else 42.4,
-        'alpha_flattened': False, 'warnings': [],
+        'pixel_exact': exact,
+        'psnr_rgb_db': None if exact else 42.4,
+        'alpha_flattened': False,
+        'warnings': [],
     }
 
 
 def sample():
-    return {'schema_version': 1, 'kind': 'render-benchmark',
-            'settings': {'warm_repeats': 3, 'encoding_repeats': 3, 'renderer': 'preview'},
-            'environment': {'python': '3.x', 'machine': 'aarch64'},
-            'results': [{
-                'id': 'sample', 'title': '気象警報・注意報', 'category': 'Weather',
-                'usages': [{'case_slug': 'weather', 'role': 'case'},
-                           {'case_slug': 'weather', 'role': 'post', 'post_number': 1}],
-                'record_count': 2, 'records_path': 'records/sample.json',
+    return {
+        'schema_version': 1,
+        'kind': 'render-benchmark',
+        'settings': {'warm_repeats': 3, 'encoding_repeats': 3, 'renderer': 'preview'},
+        'environment': {'python': '3.x', 'machine': 'aarch64'},
+        'results': [
+            {
+                'id': 'sample',
+                'title': '気象警報・注意報',
+                'category': 'Weather',
+                'usages': [
+                    {'case_slug': 'weather', 'role': 'case'},
+                    {'case_slug': 'weather', 'role': 'post', 'post_number': 1},
+                ],
+                'record_count': 2,
+                'records_path': 'records/sample.json',
                 'cold': {'import_ms': 800, 'render_ms': 500, 'process_ms': 9999},
-                'warm': {'render_ms': {'samples': [120, 130, 140], 'median': 130,
-                                       'min': 120, 'max': 140}},
-                'peak_rss_mib': 155.1, 'stable_png': True,
-                'formats': [image('png-original', 102400, True, encode=None),
-                            image('webp-lossless', 51200, True),
-                            image('webp-q90', 20480, False)],
-            }]}
+                'warm': {'render_ms': {'samples': [120, 130, 140], 'median': 130, 'min': 120, 'max': 140}},
+                'peak_rss_mib': 155.1,
+                'stable_png': True,
+                'formats': [
+                    image('png-original', 102400, True, encode=None),
+                    image('webp-lossless', 51200, True),
+                    image('webp-q90', 20480, False),
+                ],
+            }
+        ],
+    }
 
 
 class BenchmarkHtmlTests(unittest.TestCase):
@@ -68,8 +86,9 @@ class BenchmarkHtmlTests(unittest.TestCase):
         self.assertIn('RGBA画素が元PNGと完全一致', content)
         self.assertIn('weather / 投稿1', content)
         document = Document(content)
-        self.assertEqual([row['src'] for row in document.attrs('img')],
-                         [row['path'] for row in sample()['results'][0]['formats']])
+        self.assertEqual(
+            [row['src'] for row in document.attrs('img')], [row['path'] for row in sample()['results'][0]['formats']]
+        )
         selected = [row['value'] for row in document.attrs('option') if 'selected' in row]
         self.assertEqual(selected, ['sample', 'webp-lossless', '360'])
         self.assertEqual(len(document.attrs('script')), 1)
@@ -79,8 +98,10 @@ class BenchmarkHtmlTests(unittest.TestCase):
         manifest = sample()
         second = deepcopy(manifest['results'][0])
         second.update(id='other', title='別画像')
-        second['formats'] = [image('png-original', 1024000, True, encode=None),
-                             {'id': 'webp-lossless', 'error': 'codec unavailable', 'path': None}]
+        second['formats'] = [
+            image('png-original', 1024000, True, encode=None),
+            {'id': 'webp-lossless', 'error': 'codec unavailable', 'path': None},
+        ]
         manifest['results'].append(second)
         content = render_html(manifest)
         self.assertIn('50.0%', content)  # 51200 / 102400, not all PNGs.
@@ -99,8 +120,10 @@ class BenchmarkHtmlTests(unittest.TestCase):
         manifest['results'].append({'id': 'failed', 'title': '失敗', 'error': 'failed'})
         content = render_html(manifest)
         document = Document(content)
-        self.assertEqual([attrs['data-show-image'] for attrs in document.attrs('a')
-                          if 'data-show-image' in attrs], ['slower', 'sample', 'failed'])
+        self.assertEqual(
+            [attrs['data-show-image'] for attrs in document.attrs('a') if 'data-show-image' in attrs],
+            ['slower', 'sample', 'failed'],
+        )
         self.assertIn('再描画の中央値が長い順', content)
         self.assertIn('うちPNG圧縮 中央値 32.1 ms', content)
         self.assertIn('#comparison', [attrs.get('href') for attrs in document.attrs('a')])
@@ -135,8 +158,7 @@ class BenchmarkHtmlTests(unittest.TestCase):
 
     def test_render_failure_and_missing_metrics_remain_visible_without_nan(self):
         manifest = sample()
-        manifest['results'].append({'id': 'failed', 'title': '失敗', 'error': '描画失敗 <sample>',
-                                    'formats': []})
+        manifest['results'].append({'id': 'failed', 'title': '失敗', 'error': '描画失敗 <sample>', 'formats': []})
         row = manifest['results'][0]
         row['warm']['render_ms']['median'] = float('nan')
         row['formats'][2]['psnr_rgb_db'] = float('inf')
@@ -146,8 +168,7 @@ class BenchmarkHtmlTests(unittest.TestCase):
         self.assertNotIn('nan', content.lower())
         self.assertNotIn('inf dB', content)
         self.assertIn('<noscript>', content)
-        self.assertEqual(len([attrs for tag, attrs in Document(content).elements
-                              if tag == 'article']), 2)
+        self.assertEqual(len([attrs for tag, attrs in Document(content).elements if tag == 'article']), 2)
 
 
 if __name__ == '__main__':

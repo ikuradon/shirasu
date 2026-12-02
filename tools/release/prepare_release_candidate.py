@@ -55,12 +55,20 @@ MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 # .dockerignore (the build inputs a restored candidate must reproduce), but not
 # test-only files: requirements/test.txt left the image with schema 5.
 RECEIVER_FILES = (
-    *PACKAGE_INITS, 'shirasu/__main__.py', 'shirasu/cli.py', 'shirasu/common.py',
-    'shirasu/configuration.py', 'shirasu/health.py',
+    *PACKAGE_INITS,
+    'shirasu/__main__.py',
+    'shirasu/cli.py',
+    'shirasu/common.py',
+    'shirasu/configuration.py',
+    'shirasu/health.py',
     *MOVED_FILES.values(),
     'shirasu/reports/publication.py',
-    'requirements/receiver.txt', 'Dockerfile', '.dockerignore',
-    'LICENSE', 'licenses/README.md', 'licenses/ACKNOWLEDGEMENTS.txt',
+    'requirements/receiver.txt',
+    'Dockerfile',
+    '.dockerignore',
+    'LICENSE',
+    'licenses/README.md',
+    'licenses/ACKNOWLEDGEMENTS.txt',
     'licenses/pyserial-3.5-LICENSE.txt',
 )
 IMAGE_GENERATED_FILES = ('requirements.txt',)
@@ -94,15 +102,17 @@ def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
     elif schema_version == 4:
         image_names = SCHEMA4_IMAGE_FILES
         receiver_names = SCHEMA4_RECEIVER_FILES
-    return {*(f'images/{name}' for name in image_names),
-            *(f'receiver/{name}' for name in receiver_names)}
+    return {*(f'images/{name}' for name in image_names), *(f'receiver/{name}' for name in receiver_names)}
 
 
 def _safe_name(value):
-    if (not isinstance(value, str) or len(value) > 512
-            or re.fullmatch(r'[A-Za-z0-9_./-]+', value) is None
-            or PurePosixPath(value).is_absolute()
-            or any(part in ('', '.', '..') for part in value.split('/'))):
+    if (
+        not isinstance(value, str)
+        or len(value) > 512
+        or re.fullmatch(r'[A-Za-z0-9_./-]+', value) is None
+        or PurePosixPath(value).is_absolute()
+        or any(part in ('', '.', '..') for part in value.split('/'))
+    ):
         raise ValueError('Candidate manifest contains an unsafe file path')
     return value
 
@@ -114,10 +124,14 @@ def _source_file(root, name):
         if path.is_symlink():
             raise ValueError('Linked source is not allowed: ' + name)
     if not path.is_file():
-        if (not path.exists() and name.startswith('image_service/assets/')
-                and name != 'image_service/assets/v1/manifest.json'):
-            raise ValueError('Prepare vendor assets first: python3 -B tools/assets/prepare_vendor_assets.py'
-                             f' (missing: {name})')
+        if (
+            not path.exists()
+            and name.startswith('image_service/assets/')
+            and name != 'image_service/assets/v1/manifest.json'
+        ):
+            raise ValueError(
+                f'Prepare vendor assets first: python3 -B tools/assets/prepare_vendor_assets.py (missing: {name})'
+            )
         raise ValueError('Missing candidate source: ' + name)
     return path
 
@@ -135,11 +149,16 @@ def _digest(path):
 
 def _source_info():
     try:
-        commit = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
-                                capture_output=True, text=True, check=True, timeout=5).stdout.strip()
-        status = subprocess.run(['git', '--no-optional-locks', '-C', str(ROOT), 'status',
-                                 '--porcelain', '--untracked-files=normal'],
-                                capture_output=True, text=True, check=True, timeout=5).stdout
+        commit = subprocess.run(
+            ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True, timeout=5
+        ).stdout.strip()
+        status = subprocess.run(
+            ['git', '--no-optional-locks', '-C', str(ROOT), 'status', '--porcelain', '--untracked-files=normal'],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        ).stdout
         if re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit) is None:
             raise ValueError('Invalid Git commit')
         return {'commit': commit, 'working_tree': bool(status.strip())}
@@ -152,8 +171,13 @@ def prepare(destination):
     destination = Path(destination).absolute()
     if destination.exists() or destination.is_symlink():
         raise FileExistsError('Candidate destination already exists: ' + str(destination))
-    for name in (*images.FILES, *images.PREVIEW_FILES, 'image_service/requirements.txt',
-                 'image_service/Dockerfile', *RECEIVER_FILES):
+    for name in (
+        *images.FILES,
+        *images.PREVIEW_FILES,
+        'image_service/requirements.txt',
+        'image_service/Dockerfile',
+        *RECEIVER_FILES,
+    ):
         _source_file(ROOT, name)
     provenance = _source_info()
     destination.mkdir(parents=True, exist_ok=False)
@@ -167,8 +191,13 @@ def prepare(destination):
     for package in ('images', 'receiver'):
         (destination / package / PROFILE_PATH).write_text(CANDIDATE_PROFILE, encoding='utf-8')
     files = {name: _digest(destination / name)[0] for name in sorted(_names())}
-    manifest = {'schema_version': MANIFEST_SCHEMA, 'candidate_version': CANDIDATE_VERSION,
-                'rollback_version': ROLLBACK_VERSION, 'source': provenance, 'files': files}
+    manifest = {
+        'schema_version': MANIFEST_SCHEMA,
+        'candidate_version': CANDIDATE_VERSION,
+        'rollback_version': ROLLBACK_VERSION,
+        'source': provenance,
+        'files': files,
+    }
     with (destination / MANIFEST_NAME).open('x', encoding='utf-8') as stream:
         json.dump(manifest, stream, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
         stream.write('\n')
@@ -211,20 +240,29 @@ def verify_bundle(directory):
         manifest = json.loads(raw, object_pairs_hook=_object, parse_constant=_reject_constant)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError('Candidate manifest is not valid JSON') from error
-    if (not isinstance(manifest, dict)
-            or set(manifest) != {'schema_version', 'candidate_version', 'rollback_version', 'source', 'files'}
-            or type(manifest['schema_version']) is not int
-            or manifest['schema_version'] not in SUPPORTED_MANIFEST_SCHEMAS
-            or manifest['candidate_version'] != CANDIDATE_VERSION
-            or manifest['rollback_version'] != ROLLBACK_VERSION):
+    if (
+        not isinstance(manifest, dict)
+        or set(manifest) != {'schema_version', 'candidate_version', 'rollback_version', 'source', 'files'}
+        or type(manifest['schema_version']) is not int
+        or manifest['schema_version'] not in SUPPORTED_MANIFEST_SCHEMAS
+        or manifest['candidate_version'] != CANDIDATE_VERSION
+        or manifest['rollback_version'] != ROLLBACK_VERSION
+    ):
         raise ValueError('Candidate manifest version fields are invalid')
     source = manifest['source']
-    if (not isinstance(source, dict) or set(source) != {'commit', 'working_tree'}
-            or (source['commit'] is None) != (source['working_tree'] is None)
-            or (source['commit'] is not None and
-                (not isinstance(source['commit'], str)
-                 or re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', source['commit']) is None
-                 or type(source['working_tree']) is not bool))):
+    if (
+        not isinstance(source, dict)
+        or set(source) != {'commit', 'working_tree'}
+        or (source['commit'] is None) != (source['working_tree'] is None)
+        or (
+            source['commit'] is not None
+            and (
+                not isinstance(source['commit'], str)
+                or re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', source['commit']) is None
+                or type(source['working_tree']) is not bool
+            )
+        )
+    ):
         raise ValueError('Candidate source provenance is invalid')
     declared = manifest['files']
     if not isinstance(declared, dict):
@@ -233,14 +271,15 @@ def verify_bundle(directory):
         _safe_name(name)
         if not isinstance(digest, str) or re.fullmatch(r'[0-9a-f]{64}', digest) is None:
             raise ValueError('Candidate file hash is invalid')
-    allowed = ((_names(schema_version=1), _names(legacy=True))
-               if manifest['schema_version'] == 1
-               else (_names(schema_version=manifest['schema_version']),))
+    allowed = (
+        (_names(schema_version=1), _names(legacy=True))
+        if manifest['schema_version'] == 1
+        else (_names(schema_version=manifest['schema_version']),)
+    )
     if set(declared) not in allowed:
         raise ValueError('Candidate manifest differs from the distribution allowlist')
     expected = set(declared) | {MANIFEST_NAME}
-    directories = {str(parent) for name in declared for parent in PurePosixPath(name).parents
-                   if str(parent) != '.'}
+    directories = {str(parent) for name in declared for parent in PurePosixPath(name).parents if str(parent) != '.'}
     actual, total = set(), 0
     for path in root.rglob('*'):
         name = path.relative_to(root).as_posix()
@@ -281,10 +320,17 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         print('Release candidate failed: ' + str(error), file=sys.stderr)
         return 1
-    print(json.dumps({'bundle': str(args.destination.absolute()),
-                      'candidate_version': result['candidate_version'],
-                      'manifest_sha256': result['manifest_sha256'],
-                      'files': len(result['files'])}, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                'bundle': str(args.destination.absolute()),
+                'candidate_version': result['candidate_version'],
+                'manifest_sha256': result['manifest_sha256'],
+                'files': len(result['files']),
+            },
+            sort_keys=True,
+        )
+    )
     return 0
 
 

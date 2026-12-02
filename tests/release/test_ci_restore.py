@@ -29,25 +29,38 @@ class RestoreReleaseTests(unittest.TestCase):
         for name in sorted(candidate._names()):
             path = self.fixture / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            content = (candidate.CANDIDATE_PROFILE.encode() if name.endswith('/shirasu/images/versions.py')
-                       else ('fixture ' + name).encode())
+            content = (
+                candidate.CANDIDATE_PROFILE.encode()
+                if name.endswith('/shirasu/images/versions.py')
+                else ('fixture ' + name).encode()
+            )
             path.write_bytes(content)
             files[name] = hashlib.sha256(content).hexdigest()
-        self.manifest = {'schema_version': candidate.MANIFEST_SCHEMA, 'candidate_version': candidate.CANDIDATE_VERSION,
-                         'rollback_version': candidate.ROLLBACK_VERSION,
-                         'source': {'commit': SOURCE, 'working_tree': False}, 'files': files}
+        self.manifest = {
+            'schema_version': candidate.MANIFEST_SCHEMA,
+            'candidate_version': candidate.CANDIDATE_VERSION,
+            'rollback_version': candidate.ROLLBACK_VERSION,
+            'source': {'commit': SOURCE, 'working_tree': False},
+            'files': files,
+        }
         self.raw = (json.dumps(self.manifest, sort_keys=True, indent=2) + '\n').encode()
         self.manifest_path = self.root / candidate.MANIFEST_NAME
         self.manifest_path.write_bytes(self.raw)
         self.receipt = {
-            'schema_version': 1, 'version': candidate.CANDIDATE_VERSION, 'source_commit': SOURCE,
+            'schema_version': 1,
+            'version': candidate.CANDIDATE_VERSION,
+            'source_commit': SOURCE,
             'candidate_manifest_sha256': hashlib.sha256(self.raw).hexdigest(),
             'run': {'repository': 'Example/Shirasu', 'id': '123', 'attempt': '1'},
             'images': {
-                'receiver': {'reference': 'ghcr.io/example/shirasu-receiver@sha256:' + '4' * 64,
-                             'image_id': IDS['receiver']},
-                'renderer': {'reference': 'ghcr.io/example/shirasu-images@sha256:' + '5' * 64,
-                             'image_id': IDS['renderer']},
+                'receiver': {
+                    'reference': 'ghcr.io/example/shirasu-receiver@sha256:' + '4' * 64,
+                    'image_id': IDS['receiver'],
+                },
+                'renderer': {
+                    'reference': 'ghcr.io/example/shirasu-images@sha256:' + '5' * 64,
+                    'image_id': IDS['renderer'],
+                },
             },
         }
         self.release_path = self.root / 'release.json'
@@ -65,8 +78,9 @@ class RestoreReleaseTests(unittest.TestCase):
             self.assertEqual(args[1:3], ['--platform', self.platforms[role]])
             return ''
         if args[:2] == ['image', 'inspect']:
-            return next(image['image_id'] for image in self.receipt['images'].values()
-                        if image['reference'] == args[-1])
+            return next(
+                image['image_id'] for image in self.receipt['images'].values() if image['reference'] == args[-1]
+            )
         if args[0] == 'create':
             role = 'receiver' if args[-1] == IDS['receiver'] else 'renderer'
             self.assertEqual(args[args.index('--platform') + 1], self.platforms[role])
@@ -109,8 +123,12 @@ class RestoreReleaseTests(unittest.TestCase):
                 receipt['images']['receiver'][field] = value
                 with self.assertRaises(ValueError):
                     release.validate_receipt(receipt, self.raw)
-        for key, value in [('schema_version', True), ('version', 'v6'),
-                           ('source_commit', 'f' * 40), ('candidate_manifest_sha256', '0' * 64)]:
+        for key, value in [
+            ('schema_version', True),
+            ('version', 'v6'),
+            ('source_commit', 'f' * 40),
+            ('candidate_manifest_sha256', '0' * 64),
+        ]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 release.validate_receipt(dict(self.receipt, **{key: value}), self.raw)
         for field, value in [('repository', '../other'), ('id', 123), ('attempt', '0')]:
@@ -131,9 +149,14 @@ class RestoreReleaseTests(unittest.TestCase):
                     if not path.exists():
                         path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_bytes(('fixture ' + name).encode())
-                manifest = {**self.manifest, 'schema_version': schema,
-                            'files': {name: hashlib.sha256((self.fixture / name).read_bytes()).hexdigest()
-                                      for name in sorted(retained)}}
+                manifest = {
+                    **self.manifest,
+                    'schema_version': schema,
+                    'files': {
+                        name: hashlib.sha256((self.fixture / name).read_bytes()).hexdigest()
+                        for name in sorted(retained)
+                    },
+                }
                 raw = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
                 self.manifest_path.write_bytes(raw)
                 self.receipt['candidate_manifest_sha256'] = hashlib.sha256(raw).hexdigest()
@@ -196,6 +219,7 @@ class RestoreReleaseTests(unittest.TestCase):
             if args[0] == 'cp':
                 raise ValueError('copy failed')
             return self.docker(args)
+
         with patch.object(release, 'docker', side_effect=fail_copy):
             with self.assertRaisesRegex(ValueError, 'copy failed'):
                 release.restore(self.release_path, self.manifest_path, self.output)
@@ -239,8 +263,10 @@ class RestoreReleaseTests(unittest.TestCase):
             (self.output / 'keep').write_text('another operation')
             return verified
 
-        with patch.object(release, 'docker', side_effect=self.docker), \
-                patch.object(release, 'verify_bundle', side_effect=race):
+        with (
+            patch.object(release, 'docker', side_effect=self.docker),
+            patch.object(release, 'verify_bundle', side_effect=race),
+        ):
             with self.assertRaisesRegex(ValueError, 'now exists'):
                 release.restore(self.release_path, self.manifest_path, self.output)
         self.assertEqual((self.output / 'keep').read_text(), 'another operation')

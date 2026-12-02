@@ -36,10 +36,27 @@ AMD64 = platform.machine() == 'x86_64'
 REQUIRED = os.environ.get('SHIRASU_REQUIRE_IMAGE_BYTES') == '1'
 BASELINE = Path(__file__).with_name('image_bytes_amd64.json')
 # One gallery case per report category, plus releases and cancellations.
-CASES = ('typhoon-track', 'hypocenter', 'weather', 'eew', 'seismic-intensity', 'tsunami-warning',
-         'tsunami-release', 'volcano', 'ash-detail', 'flood-issue', 'nwp', 'marine', 'dcx-municipality',
-         'dcx-prefectures', 'dcx-ellipse', 'dcx-outside-japan', 'weather-cancel', 'nankai-advisory',
-         'nankai-cancel')
+CASES = (
+    'typhoon-track',
+    'hypocenter',
+    'weather',
+    'eew',
+    'seismic-intensity',
+    'tsunami-warning',
+    'tsunami-release',
+    'volcano',
+    'ash-detail',
+    'flood-issue',
+    'nwp',
+    'marine',
+    'dcx-municipality',
+    'dcx-prefectures',
+    'dcx-ellipse',
+    'dcx-outside-japan',
+    'weather-cancel',
+    'nankai-advisory',
+    'nankai-cancel',
+)
 
 
 SINGLE_REPORTS = 3  # per recording and category
@@ -49,8 +66,10 @@ UNKNOWN_WEATHER_REGION = (61, 19, 524287)  # weather-many's first region code, u
 def _dateline_typhoon():
     """The gallery track moved across 180 degrees, from 176E to 175W."""
     longitudes = (176, 178, 179, -179, -177, -175)
-    return tuple((change_fields(nmea, [(122, 1, int(lon < 0)), (123, 8, abs(lon))]), received)
-                 for (nmea, received), lon in zip(TYPHOON, longitudes, strict=True))
+    return tuple(
+        (change_fields(nmea, [(122, 1, int(lon < 0)), (123, 8, abs(lon))]), received)
+        for (nmea, received), lon in zip(TYPHOON, longitudes, strict=True)
+    )
 
 
 def cases():
@@ -70,9 +89,15 @@ def cases():
             by_type[category].append(image_entry(report))
             if hasattr(report, 'report_classification_no'):
                 # One announcement (and one typhoon) per image, as the receiver bundles them.
-                announcements[(category, report.report_time, report.report_classification_no,
-                               report.information_type_no, getattr(report, 'typhoon_number_raw', None))
-                              ].append(image_entry(report))
+                announcements[
+                    (
+                        category,
+                        report.report_time,
+                        report.report_classification_no,
+                        report.information_type_no,
+                        getattr(report, 'typhoon_number_raw', None),
+                    )
+                ].append(image_entry(report))
         for category, entries in sorted(by_type.items()):
             for index, entry in enumerate(entries[:SINGLE_REPORTS]):
                 result[f'recorded-{name}-{category}-{index}'] = (entry,)
@@ -82,7 +107,9 @@ def cases():
     result['edge-dateline-typhoon'] = _dateline_typhoon()
     weather = gallery['weather-many']
     result['edge-unknown-weather-region'] = (
-        (change_fields(weather[0][0], [UNKNOWN_WEATHER_REGION]), weather[0][1]), *weather[1:])
+        (change_fields(weather[0][0], [UNKNOWN_WEATHER_REGION]), weather[0][1]),
+        *weather[1:],
+    )
     return result
 
 
@@ -94,10 +121,14 @@ def _hash(draw, records):
 
 
 def image_hashes():
-    renderers = {'v1/png': lambda r: render.render(r).png, 'v2/png': lambda r: render_v2.render(r).png,
-                 'v3/png': lambda r: render_v3.render(r).png, 'v4/png': lambda r: render_v4.render(r).png,
-                 'v5/png': lambda r: render_preview.render(r).png,
-                 'v5/w1': lambda r: render_preview.render_webp(r).data}
+    renderers = {
+        'v1/png': lambda r: render.render(r).png,
+        'v2/png': lambda r: render_v2.render(r).png,
+        'v3/png': lambda r: render_v3.render(r).png,
+        'v4/png': lambda r: render_v4.render(r).png,
+        'v5/png': lambda r: render_preview.render(r).png,
+        'v5/w1': lambda r: render_preview.render_webp(r).data,
+    }
     result = {}
     for slug, records in cases().items():
         for name, draw in renderers.items():
@@ -112,8 +143,11 @@ class ImageBytesTests(unittest.TestCase):
     def test_published_versions_render_the_recorded_bytes(self):
         self.assertTrue(HAS_RENDERER and AMD64, 'Image bytes are compared with the renderer on amd64 only')
         expected, actual = json.loads(BASELINE.read_text()), image_hashes()
-        changed = {key: {'expected': expected.get(key), 'actual': actual.get(key)}
-                   for key in expected.keys() | actual.keys() if expected.get(key) != actual.get(key)}
+        changed = {
+            key: {'expected': expected.get(key), 'actual': actual.get(key)}
+            for key in expected.keys() | actual.keys()
+            if expected.get(key) != actual.get(key)
+        }
         self.assertEqual(changed, {})
 
 

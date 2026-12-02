@@ -23,7 +23,7 @@ DCR_NMEA = '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185
 MARINE_NMEA = '$QZQSM,58,53ADF5A111800283FC5083541042820D5047EA17994309A8622000113240198*7B'
 
 
-GUARDED_CLI = '''
+GUARDED_CLI = """
 import os
 import sqlite3
 from unittest.mock import patch
@@ -51,7 +51,7 @@ with patch.object(main, 'Nostr', side_effect=forbidden), \\
      patch('socket.create_connection', side_effect=forbidden), \\
      patch('socket.socket.connect', side_effect=forbidden):
     raise SystemExit(cli.main())
-'''
+"""
 
 
 class InspectionCliTests(unittest.TestCase):
@@ -59,8 +59,7 @@ class InspectionCliTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix='shirasu-cli-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        shutil.copytree(ROOT / 'shirasu', self.root / 'shirasu',
-                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        shutil.copytree(ROOT / 'shirasu', self.root / 'shirasu', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         (self.root / 'config.py').write_text(
             "raise RuntimeError('INSPECTION_SIDE_EFFECT: config was imported')\n",
             encoding='utf-8',
@@ -82,9 +81,13 @@ class InspectionCliTests(unittest.TestCase):
         self.box.mark_sent('sent', self.now - 599)
         self.enqueue('recent', self.now - 2)
         for name, value in {
-            'running': True, 'gpsd_connected': True, 'relay_connected': True,
-            'heartbeat': self.now, 'last_received': self.now - 2,
-            'last_published': self.now - 599, 'last_delivery_error': 'relay offline',
+            'running': True,
+            'gpsd_connected': True,
+            'relay_connected': True,
+            'heartbeat': self.now,
+            'last_received': self.now - 2,
+            'last_published': self.now - 599,
+            'last_delivery_error': 'relay offline',
         }.items():
             self.box.set_status(name, value, self.now)
 
@@ -97,12 +100,18 @@ class InspectionCliTests(unittest.TestCase):
         before = list(self.box.connection.iterdump())
         snapshot_before = read_status(self.path, now=self.now)
         result = subprocess.run(
-            [sys.executable, '-B', 'guarded_cli.py', *arguments], cwd=self.root,
-            env={'PATH': os.environ.get('PATH', ''), 'PYTHONUNBUFFERED': '1',
-                 'PYTHONDONTWRITEBYTECODE': '1',
-                 'FORBID_DATABASE': '1' if forbid_database else '0',
-                 'SHIRASU_STATE_PATH': str(self.path if path is None else path)},
-            capture_output=True, encoding='utf-8', timeout=10,
+            [sys.executable, '-B', 'guarded_cli.py', *arguments],
+            cwd=self.root,
+            env={
+                'PATH': os.environ.get('PATH', ''),
+                'PYTHONUNBUFFERED': '1',
+                'PYTHONDONTWRITEBYTECODE': '1',
+                'FORBID_DATABASE': '1' if forbid_database else '0',
+                'SHIRASU_STATE_PATH': str(self.path if path is None else path),
+            },
+            capture_output=True,
+            encoding='utf-8',
+            timeout=10,
         )
         self.assertEqual(list(self.box.connection.iterdump()), before)
         self.assertEqual(read_status(self.path, now=self.now), snapshot_before)
@@ -176,9 +185,17 @@ class InspectionCliTests(unittest.TestCase):
         result = self.run_cli('--show', self.events['overdue'])
         self.assert_success(result)
         received = datetime.fromtimestamp(self.now - 1200, timezone(timedelta(hours=9)))
-        for text in (self.events['overdue'], '緊急地震速報', 'JST',
-                     received.strftime('%Y-%m-%d %H:%M:%S'), '送信待ち', '未送信',
-                     '失敗回数', 'relay offline', f'テスト通報: overdue\n---\nNMEA: {DCR_NMEA}'):
+        for text in (
+            self.events['overdue'],
+            '緊急地震速報',
+            'JST',
+            received.strftime('%Y-%m-%d %H:%M:%S'),
+            '送信待ち',
+            '未送信',
+            '失敗回数',
+            'relay offline',
+            f'テスト通報: overdue\n---\nNMEA: {DCR_NMEA}',
+        ):
             self.assertIn(text, result.stdout)
         self.assertRegex(result.stdout, r'失敗回数[^\n]*1')
 
@@ -224,8 +241,7 @@ class InspectionCliTests(unittest.TestCase):
     def test_show_no_match_and_ambiguous_prefix_are_brief_failures(self):
         prefix = 'abcdefabcdef'
         for number in ('1', '2'):
-            self.box.enqueue(f'collision-{number}', '{"content":"collision"}',
-                             prefix + number * 52, self.now)
+            self.box.enqueue(f'collision-{number}', '{"content":"collision"}', prefix + number * 52, self.now)
         for selector in ('0' * 64, prefix):
             with self.subTest(selector=selector):
                 result = self.run_cli('--show', selector)
@@ -261,12 +277,18 @@ class InspectionCliTests(unittest.TestCase):
 
     def test_invalid_option_combinations_fail_before_daemon_or_storage_access(self):
         for arguments in (
-            ('--format', 'text'), ('--health', '--format', 'json'),
-            ('--state', 'pending'), ('--status', '--limit', '1'),
-            ('--history', '--limit', '0'), ('--history', '--limit', '-1'),
-            ('--history', '--limit', '1001'), ('--history', '--limit', '1.5'),
-            ('--history', '--state', 'unknown'), ('--status', '--format', 'xml'),
-            ('--status', '--history'), ('--history', '--health'),
+            ('--format', 'text'),
+            ('--health', '--format', 'json'),
+            ('--state', 'pending'),
+            ('--status', '--limit', '1'),
+            ('--history', '--limit', '0'),
+            ('--history', '--limit', '-1'),
+            ('--history', '--limit', '1001'),
+            ('--history', '--limit', '1.5'),
+            ('--history', '--state', 'unknown'),
+            ('--status', '--format', 'xml'),
+            ('--status', '--history'),
+            ('--history', '--health'),
             ('--show', self.events['recent'], '--status'),
             ('--show', self.events['recent'], '--history'),
             ('--show', self.events['recent'], '--health'),
@@ -276,8 +298,12 @@ class InspectionCliTests(unittest.TestCase):
             ('--show', self.events['recent'], '--input-format', 'nmea'),
             ('--show', self.events['recent'], '--received-at', '2026-11-08T00:00:00Z'),
             ('--show', self.events['recent'], '--format', 'xml'),
-            ('--show',), ('--show', ''), ('--show', 'a' * 11), ('--show', 'a' * 65),
-            ('--show', 'g' * 64), ('--show', 'a' * 11 + '%'),
+            ('--show',),
+            ('--show', ''),
+            ('--show', 'a' * 11),
+            ('--show', 'a' * 65),
+            ('--show', 'g' * 64),
+            ('--show', 'a' * 11 + '%'),
             ('--show', 'a' * 12 + '\n'),
         ):
             with self.subTest(arguments=arguments):
@@ -289,9 +315,14 @@ class InspectionCliTests(unittest.TestCase):
 
     def test_missing_database_produces_a_brief_stderr_error_without_creating_it(self):
         missing = self.root / 'missing' / 'state.sqlite3'
-        for arguments in (('--status',), ('--status', '--format', 'text'), ('--history',), ('--health',),
-                          ('--show', self.events['recent']),
-                          ('--show', self.events['recent'], '--format', 'json')):
+        for arguments in (
+            ('--status',),
+            ('--status', '--format', 'text'),
+            ('--history',),
+            ('--health',),
+            ('--show', self.events['recent']),
+            ('--show', self.events['recent'], '--format', 'json'),
+        ):
             with self.subTest(arguments=arguments):
                 result = self.run_cli(*arguments, path=missing)
                 self.assertEqual(result.returncode, 1)

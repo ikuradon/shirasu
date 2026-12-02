@@ -37,6 +37,7 @@ class GalleryPostTests(unittest.TestCase):
     def test_imports_beside_a_retained_protocol_without_the_public_record_name(self):
         from shirasu.images import protocol
         from tools.preview import gallery_posts
+
         retained = ModuleType(protocol.__name__)
         retained.MAX_TIMESTAMP_MS = protocol.MAX_TIMESTAMP_MS
         retained._records = protocol.image_records
@@ -48,16 +49,21 @@ class GalleryPostTests(unittest.TestCase):
         self.assertIs(loaded.image_records, protocol.image_records)
 
     def test_single_reports_use_the_exact_formatter_and_weather_frames_stay_separate(self):
-        for slug in ('marine', 'weather-many', 'weather-cancel-area', 'tsunami-release',
-                     'dcx-secondary-evacuation', 'dcx-mtinfo-leave'):
+        for slug in (
+            'marine',
+            'weather-many',
+            'weather-cancel-area',
+            'tsunami-release',
+            'dcx-secondary-evacuation',
+            'dcx-mtinfo-leave',
+        ):
             records = self.cases[slug].records
             with self.subTest(slug=slug):
                 posts = plan_posts(records)
                 self.assertEqual(len(posts), len(records))
                 for index, (post, record) in enumerate(zip(posts, records, strict=True)):
                     self.assertEqual(post.text, report_message(decode(record)))
-                    self.assertEqual((post.record_indexes, post.kind, post.image_enabled),
-                                     ((index,), 'single', True))
+                    self.assertEqual((post.record_indexes, post.kind, post.image_enabled), ((index,), 'single', True))
                     self.assertEqual(post.image_record_indexes, (index,))
         self.assertEqual(len(plan_posts(self.cases['weather-many'].records)), 3)
 
@@ -82,7 +88,7 @@ class GalleryPostTests(unittest.TestCase):
     def test_typhoon_batch_retains_forecast_order_and_first_received_provenance(self):
         original = self.cases['typhoon-cancel-reference'].cancel_reference
         records = tuple(reversed(original)) + (original[-1],)
-        post, = plan_posts(records)
+        (post,) = plan_posts(records)
         self.assertEqual((post.kind, post.image_enabled), ('typhoon', True))
         self.assertEqual(post.record_indexes, tuple(reversed(range(6))))
         self.assertEqual(post.image_record_indexes, post.record_indexes)
@@ -92,19 +98,19 @@ class GalleryPostTests(unittest.TestCase):
     def test_typhoon_correction_and_cancellation_replace_pending_points_like_the_collector(self):
         first, second, *_ = self.cases['typhoon-cancel-reference'].cancel_reference
         correction = changed(first, ((41, 2, 1),))
-        post, = plan_posts((first, correction, second))
+        (post,) = plan_posts((first, correction, second))
         self.assertEqual((post.kind, post.record_indexes), ('typhoon', (1,)))
         self.assertEqual(post.text, typhoon_summary((decode(correction),)))
         self.assertIn('【訂正】', post.text)
         cancelled = changed(first, ((41, 2, 2),))
-        post, = plan_posts((first, cancelled, second, cancelled))
+        (post,) = plan_posts((first, cancelled, second, cancelled))
         self.assertEqual((post.kind, post.record_indexes), ('single', (1,)))
         self.assertEqual(post.text, report_message(decode(cancelled)))
 
     def test_unknown_typhoon_metadata_uses_single_text_instead_of_a_fabricated_batch(self):
         original = self.cases['typhoon-cancel-reference'].cancel_reference[0]
         unknown = changed(original, ((87, 7, 0),))
-        post, = plan_posts((unknown, unknown))
+        (post,) = plan_posts((unknown, unknown))
         self.assertEqual((post.kind, post.record_indexes), ('single', (0,)))
         self.assertEqual(post.text, report_message(decode(unknown)))
 
@@ -112,19 +118,24 @@ class GalleryPostTests(unittest.TestCase):
         typhoon = self.cases['typhoon-cancel-reference'].cancel_reference
         marine = self.cases['marine'].records[0]
         posts = plan_posts((typhoon[1], marine, typhoon[0]))
-        self.assertEqual([(post.kind, post.record_indexes) for post in posts],
-                         [('single', (1,)), ('typhoon', (2, 0))])
+        self.assertEqual([(post.kind, post.record_indexes) for post in posts], [('single', (1,)), ('typhoon', (2, 0))])
 
     def nankai_pages(self):
-        return [report for report in decode_reports('dcr_receiver_20260924')
-                if isinstance(report, dcr.NankaiTroughEarthquake)]
+        return [
+            report
+            for report in decode_reports('dcr_receiver_20260924')
+            if isinstance(report, dcr.NankaiTroughEarthquake)
+        ]
 
     def test_nankai_complete_text_uses_every_page_and_has_no_image(self):
         pages = list(reversed(self.nankai_pages()))
         records = tuple((report.nmea, round(report.timestamp.timestamp() * 1000)) for report in pages)
-        with patch.object(dcr.NankaiTroughEarthquake, 'extract_text_information',
-                          side_effect=AssertionError('Do not use decoder-global assembled text')):
-            post, = plan_posts(records)
+        with patch.object(
+            dcr.NankaiTroughEarthquake,
+            'extract_text_information',
+            side_effect=AssertionError('Do not use decoder-global assembled text'),
+        ):
+            (post,) = plan_posts(records)
         self.assertEqual((post.kind, post.image_enabled), ('nankai', False))
         expected_order = tuple(sorted(range(len(pages)), key=lambda index: pages[index].page_number))
         self.assertEqual(post.record_indexes, expected_order)
@@ -137,7 +148,7 @@ class GalleryPostTests(unittest.TestCase):
         record = page.nmea, round(page.timestamp.timestamp() * 1000)
         for nankai_topics in (False, True):
             with self.subTest(nankai_topics=nankai_topics):
-                post, = plan_posts((record, record), nankai_topics=nankai_topics)
+                (post,) = plan_posts((record, record), nankai_topics=nankai_topics)
                 self.assertEqual((post.kind, post.record_indexes, post.image_enabled), ('nankai', (0,), False))
                 self.assertEqual(post.image_record_indexes, ())
                 self.assertIn('【本文未受信】', post.text)
@@ -149,8 +160,8 @@ class GalleryPostTests(unittest.TestCase):
             original = self.cases[slug].records
             for records in (original, tuple(reversed(original))):
                 with self.subTest(slug=slug, reversed=records is not original):
-                    legacy, = plan_posts(records)
-                    topic, = plan_posts(records, nankai_topics=True)
+                    (legacy,) = plan_posts(records)
+                    (topic,) = plan_posts(records, nankai_topics=True)
                     self.assertEqual(topic.text, legacy.text)
                     self.assertEqual(topic.record_indexes, legacy.record_indexes)
                     self.assertEqual(len(topic.record_indexes), len(original))
@@ -169,7 +180,7 @@ class GalleryPostTests(unittest.TestCase):
     def test_unreadable_complete_nankai_body_never_receives_a_topic_image(self):
         original = self.cases['nankai-advisory'].records
         bad = changed(original[0], ((57, 144, 255 << 136),))
-        post, = plan_posts((bad, *original[1:]), nankai_topics=True)
+        (post,) = plan_posts((bad, *original[1:]), nankai_topics=True)
         self.assertIn('本文の文字コードを読み取れません', post.text)
         self.assertEqual(len(post.record_indexes), len(original))
         self.assertFalse(post.image_enabled)
@@ -177,10 +188,9 @@ class GalleryPostTests(unittest.TestCase):
 
     def test_nankai_cancellation_suppresses_pending_pages_and_has_no_image_or_old_body(self):
         pages = self.nankai_pages()
-        first, second = ((report.nmea, round(report.timestamp.timestamp() * 1000))
-                         for report in pages[:2])
+        first, second = ((report.nmea, round(report.timestamp.timestamp() * 1000)) for report in pages[:2])
         cancelled = changed(first, ((41, 2, 2),))
-        post, = plan_posts((first, cancelled, second, cancelled))
+        (post,) = plan_posts((first, cancelled, second, cancelled))
         self.assertEqual((post.kind, post.record_indexes, post.image_enabled), ('nankai', (1,), False))
         self.assertIn('【取消】', post.text)
         self.assertIn('この情報は取り消されました。', post.text)
@@ -188,8 +198,7 @@ class GalleryPostTests(unittest.TestCase):
         self.assertEqual(post.text.partition('\n---\n')[2], 'NMEA: ' + cancelled[0])
 
     def test_null_and_unknown_dcx_are_excluded_and_bad_decoding_is_not_salvaged(self):
-        null = next(report for report in decode_reports('dcr_receiver_20260924')
-                    if isinstance(report, dcx.NullMsg))
+        null = next(report for report in decode_reports('dcr_receiver_20260924') if isinstance(report, dcx.NullMsg))
         record = null.nmea, round(null.timestamp.timestamp() * 1000)
         self.assertEqual(plan_posts((record,)), ())
         with patch('tools.preview.gallery_posts.azarashi.decode', return_value=object.__new__(dcx.Unknown)):
@@ -206,19 +215,22 @@ class GalleryPostTests(unittest.TestCase):
         # These still form one same-issue batch under the stated new-reception
         # scenario, but its original timestamps cannot fit a signed image input.
         delayed = second[0], first[1] + 86_400_001
-        post, = plan_posts((first, delayed))
+        (post,) = plan_posts((first, delayed))
         self.assertEqual((post.kind, post.record_indexes, post.image_enabled), ('typhoon', (0, 1), False))
 
     def test_planning_uses_only_an_isolated_database_and_restores_decoder_state_on_failure(self):
         original_connect = sqlite3.connect
         state = {'sentinel': object()}
         owner = dcr.NankaiTroughEarthquake
-        with patch.object(owner, 'reports', state), patch.object(owner, 'completed', True), \
-                patch.object(owner, 'announcement', 'existing'), \
-                patch('shirasu.outbox.sqlite3.connect', wraps=original_connect) as connect, \
-                patch('shirasu.images.protocol.make_path', side_effect=AssertionError('No signing')), \
-                patch('socket.socket', side_effect=AssertionError('No network')), \
-                patch.object(Path, 'open', side_effect=AssertionError('No files')):
+        with (
+            patch.object(owner, 'reports', state),
+            patch.object(owner, 'completed', True),
+            patch.object(owner, 'announcement', 'existing'),
+            patch('shirasu.outbox.sqlite3.connect', wraps=original_connect) as connect,
+            patch('shirasu.images.protocol.make_path', side_effect=AssertionError('No signing')),
+            patch('socket.socket', side_effect=AssertionError('No network')),
+            patch.object(Path, 'open', side_effect=AssertionError('No files')),
+        ):
             plan_posts(self.cases['marine'].records)
             with self.assertRaises(ValueError):
                 plan_posts((('invalid', 0),))

@@ -12,8 +12,15 @@ from datetime import UTC, datetime
 from shirasu.images.protocol import MAX_TIMESTAMP_MS, validate_nmea
 
 
-_KEYWORDS = {1: '調査中', 2: '調査中', 3: '調査中', 4: '巨大地震警戒',
-             5: '巨大地震注意', 6: '調査終了', 15: 'その他の情報'}
+_KEYWORDS = {
+    1: '調査中',
+    2: '調査中',
+    3: '調査中',
+    4: '巨大地震警戒',
+    5: '巨大地震注意',
+    6: '調査終了',
+    15: 'その他の情報',
+}
 
 
 @dataclass(frozen=True)
@@ -27,8 +34,7 @@ class NankaiHeader:
 
     @property
     def title(self):
-        return ('南海トラフ地震関連情報' if self.information == 2 or self.serial == 15
-                else '南海トラフ地震臨時情報')
+        return '南海トラフ地震関連情報' if self.information == 2 or self.serial == 15 else '南海トラフ地震臨時情報'
 
     @property
     def source_keyword(self):
@@ -41,8 +47,9 @@ class NankaiHeader:
 
     @property
     def markers(self):
-        return (('訓練・試験',) if self.classification == 7 else ()) + {
-            0: (), 1: ('訂正',), 2: ('取消',)}[self.information]
+        return (('訓練・試験',) if self.classification == 7 else ()) + {0: (), 1: ('訂正',), 2: ('取消',)}[
+            self.information
+        ]
 
 
 def _entry(entry):
@@ -81,16 +88,25 @@ def _frame(entry):
     crc = 0
     for bit in range(226):
         carry = ((crc >> 23) & 1) ^ bits(bit, 1)
-        crc = (crc << 1) & 0xffffff
+        crc = (crc << 1) & 0xFFFFFF
         if carry:
-            crc ^= 0x864cfb
-    if (bits(0, 8) not in (0x53, 0x9a, 0xc6) or bits(8, 6) != 43
-            or bits(17, 4) != 4 or bits(214, 6) != 1 or crc != bits(226, 24)):
+            crc ^= 0x864CFB
+    if (
+        bits(0, 8) not in (0x53, 0x9A, 0xC6)
+        or bits(8, 6) != 43
+        or bits(17, 4) != 4
+        or bits(214, 6) != 1
+        or crc != bits(226, 24)
+    ):
         raise ValueError('Invalid Nankai frame, version or CRC')
     classification, information = bits(14, 3), bits(41, 2)
     serial, page, total = bits(53, 4), bits(201, 6), bits(207, 6)
-    if (classification not in (1, 2, 3, 7) or information not in (0, 1, 2)
-            or serial not in _KEYWORDS or not 1 <= page <= total <= 63):
+    if (
+        classification not in (1, 2, 3, 7)
+        or information not in (0, 1, 2)
+        or serial not in _KEYWORDS
+        or not 1 <= page <= total <= 63
+    ):
         raise ValueError('Unknown Nankai metadata or page position')
     month, day, hour, minute = bits(21, 4), bits(25, 5), bits(30, 5), bits(35, 6)
     if not (1 <= month <= 12 and 1 <= day <= 31 and hour <= 23 and minute <= 59):
@@ -98,10 +114,10 @@ def _frame(entry):
     received = datetime.fromtimestamp(original[1] / 1000, UTC)
     year = received.year + (1 if received.month - month > 6 else -1 if month - received.month > 6 else 0)
     if month == 2 and day == 29 and not isleap(year):
-        candidates = [candidate for candidate in range(max(1, year - 8), min(9999, year + 8) + 1)
-                      if isleap(candidate)]
-        year = min(candidates, key=lambda candidate: abs(
-            datetime(candidate, 2, 29, hour, minute, tzinfo=UTC) - received))
+        candidates = [candidate for candidate in range(max(1, year - 8), min(9999, year + 8) + 1) if isleap(candidate)]
+        year = min(
+            candidates, key=lambda candidate: abs(datetime(candidate, 2, 29, hour, minute, tzinfo=UTC) - received)
+        )
     issued = datetime(year, month, day, hour, minute, tzinfo=UTC)
     text = bytes(bits(57 + index * 8, 8) for index in range(18))
     return NankaiHeader(issued, classification, information, serial, page, total), text, original
@@ -126,9 +142,13 @@ def nankai_topic_entries(batch):
     if mode not in ('complete', 'cancelled'):
         raise ValueError('Unknown Nankai batch mode')
     entries, pages = batch.entries, batch.pages
-    if (not isinstance(entries, (list, tuple)) or not 1 <= len(entries) <= 63
-            or not isinstance(pages, (list, tuple)) or len(entries) != len(pages)
-            or any(type(page) is not int for page in pages)):
+    if (
+        not isinstance(entries, (list, tuple))
+        or not 1 <= len(entries) <= 63
+        or not isinstance(pages, (list, tuple))
+        or len(entries) != len(pages)
+        or any(type(page) is not int for page in pages)
+    ):
         raise ValueError('Invalid Nankai batch entries or pages')
     frames = tuple(_frame(entry) for entry in entries)
     first = frames[0][0]
@@ -145,8 +165,7 @@ def nankai_topic_entries(batch):
         if type(getattr(batch, field)) is not int or getattr(batch, field) != getattr(first, field):
             raise ValueError('Nankai batch metadata differs from original pages')
     issued = batch.issued_at
-    if (isinstance(issued, bool) or not isinstance(issued, (int, float))
-            or issued != first.issued_at.timestamp()):
+    if isinstance(issued, bool) or not isinstance(issued, (int, float)) or issued != first.issued_at.timestamp():
         raise ValueError('Nankai batch issue time differs from original pages')
     if (mode == 'cancelled') != (first.information == 2):
         raise ValueError('Nankai batch mode differs from information type')

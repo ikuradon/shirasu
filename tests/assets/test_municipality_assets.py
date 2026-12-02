@@ -68,11 +68,10 @@ class MunicipalityAssetTests(unittest.TestCase):
             self.assertEqual(stats['pre_repair_holes'], stats['source_holes'])
             self.assertEqual(len(polygons), stats['components'])
             self.assertEqual(sum(len(polygon) - 1 for polygon in polygons), stats['holes'])
-            self.assertLessEqual(stats['relative_area_change'], .01)
+            self.assertLessEqual(stats['relative_area_change'], 0.01)
             self.assertGreater(stats['simplification_tolerance_degrees'], 0)
-            self.assertLessEqual(stats['simplification_tolerance_degrees'], .002)
-        self.assertGreater(statistics['1342100']['source_components'], 1,
-                           'Ogasawara must retain disconnected islands')
+            self.assertLessEqual(stats['simplification_tolerance_degrees'], 0.002)
+        self.assertGreater(statistics['1342100']['source_components'], 1, 'Ogasawara must retain disconnected islands')
 
     def test_coordinates_and_anchors_are_finite_geographic_positions(self):
         for feature in self.features.values():
@@ -93,9 +92,15 @@ class MunicipalityAssetTests(unittest.TestCase):
         self.assertEqual(builder.municipality_code('0110000', '北海道札幌市'), 110000)
         self.assertEqual(builder.municipality_code('1340000', '東京都のうち八丈支庁管内'), 1340000)
         self.assertEqual(builder.municipality_code('4620100', '鹿児島県鹿児島市'), 4620100)
-        for code, name in (('0462010', '鹿児島県鹿児島市'), ('46201', '鹿児島県鹿児島市'),
-                           ('4620100', '鹿児島県垂水市'), ('4699999', '鹿児島県のその他の市町村'),
-                           ('', ''), ('９９９９９９９', ''), (4620100, '鹿児島県鹿児島市')):
+        for code, name in (
+            ('0462010', '鹿児島県鹿児島市'),
+            ('46201', '鹿児島県鹿児島市'),
+            ('4620100', '鹿児島県垂水市'),
+            ('4699999', '鹿児島県のその他の市町村'),
+            ('', ''),
+            ('９９９９９９９', ''),
+            (4620100, '鹿児島県鹿児島市'),
+        ):
             with self.subTest(code=code), self.assertRaises(ValueError):
                 builder.municipality_code(code, name)
 
@@ -108,7 +113,10 @@ class MunicipalityAssetTests(unittest.TestCase):
 
     def test_changed_source_is_rejected_before_creating_assets(self):
         versions = {'azarashi': '0.17.1', 'pyshp': '2.3.1', 'shapely': '2.1.2'}
-        with tempfile.TemporaryDirectory() as directory, patch.object(builder, 'version', side_effect=versions.__getitem__):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(builder, 'version', side_effect=versions.__getitem__),
+        ):
             source, output = Path(directory) / 'changed.zip', Path(directory) / 'out'
             source.write_bytes(b'not the reviewed source')
             with self.assertRaisesRegex(ValueError, 'source changed'):
@@ -118,6 +126,7 @@ class MunicipalityAssetTests(unittest.TestCase):
     @unittest.skipUnless(HAS_SHAPELY, 'Optional GIS verification requires the asset-builder environment')
     def test_all_final_polygons_are_valid_and_each_anchor_is_inside_its_main_polygon(self):
         from shapely.geometry import Point, shape
+
         for code, feature in self.features.items():
             with self.subTest(code=code):
                 polygon = shape(feature['geometry'])

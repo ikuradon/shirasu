@@ -83,10 +83,16 @@ class GeometryCache:
 
     def info(self):
         with self._lock:
-            return dict(entries=len(self._items), retained_bytes=self._bytes,
-                        max_entries=self.max_entries, max_bytes=self.max_bytes,
-                        hits=self._hits, misses=self._misses,
-                        evictions=self._evictions, skipped=self._skipped)
+            return dict(
+                entries=len(self._items),
+                retained_bytes=self._bytes,
+                max_entries=self.max_entries,
+                max_bytes=self.max_bytes,
+                hits=self._hits,
+                misses=self._misses,
+                evictions=self._evictions,
+                skipped=self._skipped,
+            )
 
     def _get(self, key, build):
         with self._lock:
@@ -102,8 +108,7 @@ class GeometryCache:
             if key is None or not self.max_entries or size > self.max_bytes:
                 self._skipped += 1
                 return value
-            while self._items and (len(self._items) >= self.max_entries
-                                   or self._bytes + size > self.max_bytes):
+            while self._items and (len(self._items) >= self.max_entries or self._bytes + size > self.max_bytes):
                 _, (_, removed) = self._items.popitem(last=False)
                 self._bytes -= removed
                 self._evictions += 1
@@ -113,13 +118,13 @@ class GeometryCache:
 
     def geometry(self, feature, layer, reference):
         key = None
-        if (isinstance(layer, str) and type(reference) in (int, float)
-                and math.isfinite(reference)):
+        if isinstance(layer, str) and type(reference) in (int, float) and math.isfinite(reference):
             try:
                 source = feature.get('geometry')
                 if _plain_json(source):
-                    raw = json.dumps(source, sort_keys=True, ensure_ascii=True,
-                                     separators=(',', ':'), allow_nan=False).encode('ascii')
+                    raw = json.dumps(
+                        source, sort_keys=True, ensure_ascii=True, separators=(',', ':'), allow_nan=False
+                    ).encode('ascii')
                     key = ('geometry', layer, reference, hashlib.sha256(raw).digest())
             except (AttributeError, TypeError, ValueError, OverflowError, RecursionError):
                 # Malformed input must still reach the original validator,
@@ -137,8 +142,12 @@ class GeometryCache:
             for polygon in polygons:
                 digest.update(struct.pack('>Q', len(polygon)))
                 for ring in polygon:
-                    if (type(ring) is not np.ndarray or ring.ndim != 2
-                            or ring.shape[1] != 2 or ring.dtype != np.dtype('float64')):
+                    if (
+                        type(ring) is not np.ndarray
+                        or ring.ndim != 2
+                        or ring.shape[1] != 2
+                        or ring.dtype != np.dtype('float64')
+                    ):
                         raise TypeError('Nonstandard polygon array')
                     digest.update(struct.pack('>Q', len(ring)))
                     digest.update(ring.tobytes(order='C'))
@@ -174,13 +183,23 @@ def paint_regions(ax, leaves, layer):
         for _, parts in leaf['parts']:
             if layer == 'tsunami':
                 for line in parts:
-                    ax.add_line(Line2D(line[:, 0], line[:, 1], color=leaf['color'], linewidth=4.6,
-                                      solid_capstyle='round', zorder=4, gid=f'region-coast-{code}'))
+                    ax.add_line(
+                        Line2D(
+                            line[:, 0],
+                            line[:, 1],
+                            color=leaf['color'],
+                            linewidth=4.6,
+                            solid_capstyle='round',
+                            zorder=4,
+                            gid=f'region-coast-{code}',
+                        )
+                    )
             else:
                 polygons.extend(parts)
         if polygons:
             path = compound_path(polygons)
-            face = to_rgba(leaf['color'], .18) if layer == 'marine' else to_rgba('#a3b3c2', .035)
+            face = to_rgba(leaf['color'], 0.18) if layer == 'marine' else to_rgba('#a3b3c2', 0.035)
             edge = leaf['color'] if layer == 'marine' else '#8b98a5'
-            ax.add_patch(PathPatch(path, facecolor=face,
-                                   edgecolor=edge, linewidth=1.25, zorder=3, gid=f'region-area-{code}'))
+            ax.add_patch(
+                PathPatch(path, facecolor=face, edgecolor=edge, linewidth=1.25, zorder=3, gid=f'region-area-{code}')
+            )

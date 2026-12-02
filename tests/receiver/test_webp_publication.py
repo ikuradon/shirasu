@@ -23,8 +23,11 @@ from tests.receiver.test_nankai_publication import isolate_assembly, nankai_page
 
 
 KEY = bytes(range(32))
-ENV = {'SHIRASU_IMAGE_BASE_URL': 'https://images.example.test',
-       'SHIRASU_IMAGE_KEY_ID': 'test', 'SHIRASU_IMAGE_SIGNING_KEY': KEY.hex()}
+ENV = {
+    'SHIRASU_IMAGE_BASE_URL': 'https://images.example.test',
+    'SHIRASU_IMAGE_KEY_ID': 'test',
+    'SHIRASU_IMAGE_SIGNING_KEY': KEY.hex(),
+}
 
 
 def candidate(test):
@@ -34,8 +37,9 @@ def candidate(test):
 
 
 def publisher(encoding):
-    return ImagePublisher(ENV['SHIRASU_IMAGE_BASE_URL'], 'test', KEY,
-                          version='v5' if encoding == 'w1' else 'v1', encoding=encoding)
+    return ImagePublisher(
+        ENV['SHIRASU_IMAGE_BASE_URL'], 'test', KEY, version='v5' if encoding == 'w1' else 'v1', encoding=encoding
+    )
 
 
 def nostr():
@@ -43,7 +47,11 @@ def nostr():
     return SimpleNamespace(
         identity=holder.keys.public_key().to_hex(),
         build_event=Mock(side_effect=lambda message, **kwargs: main.Nostr.build_event(holder, message, **kwargs)),
-        send=AsyncMock(), connect=AsyncMock(), connected=AsyncMock(return_value=True), close=AsyncMock())
+        send=AsyncMock(),
+        connect=AsyncMock(),
+        connected=AsyncMock(return_value=True),
+        close=AsyncMock(),
+    )
 
 
 class WebPPublicationConfigTests(unittest.TestCase):
@@ -60,11 +68,9 @@ class WebPPublicationConfigTests(unittest.TestCase):
         self.assertEqual((old.version, old.encoding, old.mime), ('v1', 'png', 'image/png'))
         for version in ('v1', 'v2', 'v3', 'v4', 'v5'):
             with self.subTest(version=version), self.assertRaises(ValueError):
-                ImagePublisher.from_environment(dict(ENV, SHIRASU_IMAGE_VERSION=version,
-                                                       SHIRASU_IMAGE_ENCODING='w1'))
+                ImagePublisher.from_environment(dict(ENV, SHIRASU_IMAGE_VERSION=version, SHIRASU_IMAGE_ENCODING='w1'))
         candidate(self)
-        current = ImagePublisher.from_environment(dict(ENV, SHIRASU_IMAGE_VERSION='v5',
-                                                       SHIRASU_IMAGE_ENCODING='w1'))
+        current = ImagePublisher.from_environment(dict(ENV, SHIRASU_IMAGE_VERSION='v5', SHIRASU_IMAGE_ENCODING='w1'))
         self.assertEqual((current.version, current.encoding, current.mime), ('v5', 'w1', 'image/webp'))
         self.assertTrue(current.supports_nankai_topic)
         self.assertNotIn(KEY.hex(), repr(current))
@@ -77,8 +83,10 @@ class WebPPublicationConfigTests(unittest.TestCase):
         url = 'https://images.example.test/v5/test/payload.signature.w1.webp'
         event = client.build_event('本文\n\n' + url, image_url=url, image_mime='image/webp')
         self.assertTrue(Event.from_json(event.as_json()).verify())
-        self.assertEqual([tag.to_vec() for tag in event.tags()],
-                         [['imeta', 'url ' + url, 'm image/webp', 'alt ' + DEFAULT_IMAGE_ALT]])
+        self.assertEqual(
+            [tag.to_vec() for tag in event.tags()],
+            [['imeta', 'url ' + url, 'm image/webp', 'alt ' + DEFAULT_IMAGE_ALT]],
+        )
         for mime in ('image/jpeg', 'image/webp\ninvalid', '', None, 1):
             with self.subTest(mime=mime), self.assertRaises(ValueError):
                 client.build_event('本文', image_url=url, image_mime=mime)
@@ -107,7 +115,7 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
         tags = image_tags(event)
         self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event) + tags)
         self.assertEqual(len(tags), 1)
-        url, = [value[4:] for value in tags[0] if value.startswith('url ')]
+        (url,) = [value[4:] for value in tags[0] if value.startswith('url ')]
         self.assertTrue(url.endswith('.w1.webp'))
         self.assertEqual(protocol.parse_path(urlsplit(url).path, {'test': KEY}), entries)
         self.assertEqual(tags, [['imeta', 'url ' + url, 'm image/webp', 'alt ' + image_alt_text(entries)]])
@@ -126,8 +134,10 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.send.await_args.args[0].as_json(), record['event_json'])
 
     async def test_collected_typhoon_has_one_webp_for_all_received_points(self):
-        reports = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
-                        for nmea, ms in zip(TYPHOON_NMEA, (1794228531340, 1794228535353)))
+        reports = tuple(
+            azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
+            for nmea, ms in zip(TYPHOON_NMEA, (1794228531340, 1794228535353))
+        )
         for report in reports:
             self.assertEqual(self.service.accept(report), 'buffered')
         self.assertFalse(await self.service.publish_one())
@@ -136,8 +146,9 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
         event = self.client.send.await_args.args[0]
         self.assert_webp(event, tuple(image_entry(report) for report in reports))
         self.assertIn('受信した2時点', event.content())
-        self.assertEqual(event.content().partition('\n---\n')[2].splitlines(),
-                         ['NMEA: ' + report.nmea for report in reports])
+        self.assertEqual(
+            event.content().partition('\n---\n')[2].splitlines(), ['NMEA: ' + report.nmea for report in reports]
+        )
 
     async def test_incomplete_nankai_stays_text_only_then_completed_heading_uses_webp(self):
         pages = (nankai_page(b'A' * 18, number=1, total=2), nankai_page(b'B' * 6, number=2, total=2))
@@ -171,8 +182,9 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.outbox.close()
                 database = self.path.with_name(old_encoding + '.sqlite3')
                 self.outbox = Outbox(database, self.client.identity)
-                self.service = main.Service(self.client, self.outbox, self.stop, clock=self.clock,
-                                            images=publisher(old_encoding))
+                self.service = main.Service(
+                    self.client, self.outbox, self.stop, clock=self.clock, images=publisher(old_encoding)
+                )
                 self.assertEqual(self.service.accept(self.report), 'queued')
                 original = self.outbox.next_due(self.clock())
                 self.client.send.reset_mock(side_effect=True)
@@ -180,12 +192,15 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await self.service.publish_one())
                 self.outbox.close()
                 self.outbox = Outbox(database, self.client.identity)
-                self.service = main.Service(self.client, self.outbox, self.stop, clock=self.clock,
-                                            images=publisher(new_encoding))
+                self.service = main.Service(
+                    self.client, self.outbox, self.stop, clock=self.clock, images=publisher(new_encoding)
+                )
                 self.clock.now += 1
                 self.client.send.side_effect = None
-                with patch.object(ImagePublisher, 'url', side_effect=AssertionError('No new URL on retry')), \
-                        patch.object(main, 'image_alt_text', side_effect=AssertionError('No new ALT on retry')):
+                with (
+                    patch.object(ImagePublisher, 'url', side_effect=AssertionError('No new URL on retry')),
+                    patch.object(main, 'image_alt_text', side_effect=AssertionError('No new ALT on retry')),
+                ):
                     self.assertTrue(await self.service.publish_one())
                 self.assertEqual(self.client.send.await_count, 2)
                 for sent in self.client.send.await_args_list:

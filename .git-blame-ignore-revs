@@ -1,0 +1,5 @@
+# Formatting-only commits, skipped by git blame with:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Apply ruff format to the whole tree (formatting only)
+4f898fb653cee3572e5b5fd3bb498c57d473abc3

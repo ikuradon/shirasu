@@ -54,19 +54,25 @@ class PublicQzqsmImageTests(unittest.TestCase):
             result = original(figure, *args, **kwargs)
             # Observe what was actually saved. In particular, leave clear()
             # intact because renderers use it when replacing a failed map.
-            snapshots.append({
-                'texts': '\n'.join(text.get_text() for text in figure.findobj(Text)),
-                'axes_count': len(figure.axes),
-                'collection_gids': frozenset(artist.get_gid()
-                    for axes in figure.axes for artist in axes.collections
-                    if artist.get_gid()),
-                'ash_cells': [(artist.get_gid(), artist.get_facecolor())
-                    for artist in figure.artists
-                    if (artist.get_gid() or '').startswith('ash-cell-')],
-                'ash_cell_texts': [(text.get_gid(), text.get_text())
-                    for text in figure.texts
-                    if (text.get_gid() or '').startswith('ash-cell-')],
-            })
+            snapshots.append(
+                {
+                    'texts': '\n'.join(text.get_text() for text in figure.findobj(Text)),
+                    'axes_count': len(figure.axes),
+                    'collection_gids': frozenset(
+                        artist.get_gid() for axes in figure.axes for artist in axes.collections if artist.get_gid()
+                    ),
+                    'ash_cells': [
+                        (artist.get_gid(), artist.get_facecolor())
+                        for artist in figure.artists
+                        if (artist.get_gid() or '').startswith('ash-cell-')
+                    ],
+                    'ash_cell_texts': [
+                        (text.get_gid(), text.get_text())
+                        for text in figure.texts
+                        if (text.get_gid() or '').startswith('ash-cell-')
+                    ],
+                }
+            )
             return result
 
         with patch.object(base.Figure, 'savefig', save):
@@ -102,8 +108,7 @@ class PublicQzqsmImageTests(unittest.TestCase):
         records = self.signed_records([report])
         plan = tsunami_map(base._decode(records))
         self.assertEqual({notice.code for notice in plan.notices}, {600, 610, 760})
-        self.assertEqual({notice.title for notice in plan.notices},
-                         {'愛媛県宇和海沿岸', '高知県', '宮崎県'})
+        self.assertEqual({notice.title for notice in plan.notices}, {'愛媛県宇和海沿岸', '高知県', '宮崎県'})
         for notice in plan.notices:
             self.assertEqual(notice.lines, ('予想高 3m', '到達予想 09/24 10:05 JST'))
         image, snapshot = self.capture(published, records)
@@ -116,18 +121,22 @@ class PublicQzqsmImageTests(unittest.TestCase):
             self.assertIn(phrase, text)
 
     def test_typhoon_keeps_all_seven_received_points_and_the_signed_date_context(self):
-        reports = [report for report in self.reports_of('Typhoon')
-                   if report.report_time == datetime(2026, 9, 24, 0, 50, tzinfo=UTC)]
+        reports = [
+            report
+            for report in self.reports_of('Typhoon')
+            if report.report_time == datetime(2026, 9, 24, 0, 50, tzinfo=UTC)
+        ]
         self.assertEqual(len(reports), 7)
         self.assertEqual({report.typhoon_number_raw for report in reports}, {26})
-        self.assertEqual([report.elapsed_time_from_reference_time_raw for report in reports],
-                         [0, 12, 24, 48, 72, 96, 120])
-        self.assertEqual([report.central_pressure_raw for report in reports],
-                         [1002, 998, 994, 985, 975, 965, 965])
+        self.assertEqual(
+            [report.elapsed_time_from_reference_time_raw for report in reports], [0, 12, 24, 48, 72, 96, 120]
+        )
+        self.assertEqual([report.central_pressure_raw for report in reports], [1002, 998, 994, 985, 975, 965, 965])
         records = self.signed_records(reports)
         decoded = base._decode(records)
-        self.assertCountEqual([report.reference_time for report in decoded],
-                              [report.reference_time for report in reports])
+        self.assertCountEqual(
+            [report.reference_time for report in decoded], [report.reference_time for report in reports]
+        )
         image, snapshot = self.capture(published, records)
         self.assertEqual(image.category, 'Typhoon')
         text = snapshot['texts']
@@ -139,35 +148,37 @@ class PublicQzqsmImageTests(unittest.TestCase):
             self.assertIn(str(pressure), text)
 
     def detailed_ash(self):
-        return [report for report in self.reports_of('AshFall')
-                if report.ash_fall_warning_type_raw == 2]
+        return [report for report in self.reports_of('AshFall') if report.ash_fall_warning_type_raw == 2]
 
     def test_five_ash_frames_match_official_eighteen_forecast_entries(self):
         reports = self.detailed_ash()
         expected = official_scenarios()['ash_detail']
         self.assertEqual(len(reports), expected['frame_count'])
-        self.assertEqual([len(report.local_governments_raw) for report in reports],
-                         expected['entries_per_frame'])
+        self.assertEqual([len(report.local_governments_raw) for report in reports], expected['entries_per_frame'])
         actual = []
         for report in reports:
             self.assertEqual(report.report_classification_no, expected['classification'])
             self.assertEqual(report.information_type_no, expected['information_type'])
             self.assertEqual(report.ash_fall_warning_type_raw, expected['warning_type'])
             self.assertEqual(report.volcano_name_raw, expected['volcano_code'])
-            actual.extend(zip(report.expected_ash_fall_times_raw,
-                              report.ash_fall_warning_codes_raw,
-                              report.local_governments_raw, strict=True))
-        self.assertCountEqual(actual,
-            [(entry['hour'], entry['warning_code'], entry['municipality_code'])
-             for entry in expected['entries']])
+            actual.extend(
+                zip(
+                    report.expected_ash_fall_times_raw,
+                    report.ash_fall_warning_codes_raw,
+                    report.local_governments_raw,
+                    strict=True,
+                )
+            )
+        self.assertCountEqual(
+            actual,
+            [(entry['hour'], entry['warning_code'], entry['municipality_code']) for entry in expected['entries']],
+        )
         # The eighteen entries are three municipalities at six forecast hours,
         # not eighteen different municipalities.
-        self.assertEqual(Counter(city for _, _, city in actual),
-                         {4321400: 6, 4342800: 6, 4343300: 6})
+        self.assertEqual(Counter(city for _, _, city in actual), {4321400: 6, 4342800: 6, 4343300: 6})
         plan = ash_plan(reports)
         self.assertEqual(plan.volcano_name, '阿蘇山')
-        self.assertEqual({notice.code for notice in plan.notices},
-                         {4321400, 4342800, 4343300})
+        self.assertEqual({notice.code for notice in plan.notices}, {4321400, 4342800, 4343300})
         for notice in plan.notices:
             self.assertEqual(len(notice.lines), 6)
             for hour, line in enumerate(notice.lines, start=1):
@@ -201,11 +212,10 @@ class PublicQzqsmImageTests(unittest.TestCase):
         self.assertIn('基点からの時間', text)
         self.assertIn('単位：時間', text)
         self.assertNotIn('1〜6時間', text)
-        anchors = {gid for gid in snapshot['collection_gids']
-                   if gid.startswith('municipality-anchor-')}
-        self.assertEqual(anchors, {'municipality-anchor-4321400',
-                                  'municipality-anchor-4342800',
-                                  'municipality-anchor-4343300'})
+        anchors = {gid for gid in snapshot['collection_gids'] if gid.startswith('municipality-anchor-')}
+        self.assertEqual(
+            anchors, {'municipality-anchor-4321400', 'municipality-anchor-4342800', 'municipality-anchor-4343300'}
+        )
 
     def test_recorded_flood_issue_and_release_stay_distinct_in_preview(self):
         reports = self.reports_of('Flood')
