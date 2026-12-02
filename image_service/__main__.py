@@ -34,6 +34,8 @@ def main():
 
         from image_service import preload
         from image_service.app import app
+
+        preload.limit_memory()
         from shirasu.images.versions import RENDERERS
 
         class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
@@ -55,8 +57,8 @@ def main():
             def process_request_thread(self, request, client_address):
                 try:
                     super().process_request_thread(request, client_address)
-                    # After the response: keep the process near its preloaded size.
-                    preload.release_memory()
+                    # After an image response: keep the process near its preloaded size.
+                    preload.release_after_request()
                 finally:
                     self.slots.release()
 

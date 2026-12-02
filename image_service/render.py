@@ -194,13 +194,15 @@ def _figure():
 class FixedMapAxes(Axes):
     """Avoid scanning patch vertices for a map whose view is already fitted.
 
-    Both limits are set before adding geography and aspect adjusts the axes
-    box, so patch data limits cannot affect this view or any pixel. Keep normal
-    add_patch bookkeeping (transforms, clipping and removal) and leave other
-    axes alone. If a caller later needs autoscaling, enable it *before* calling
-    relim() and autoscale_view() to rebuild bounds for the skipped patches.
-    Every map generation (v1-v5) uses it; tests/images/test_image_bytes.py
-    pins their published bytes.
+    The scan only updates data limits, which matter for autoscaling. Callers
+    set both limits before adding geography (turning autoscaling off) and keep
+    adjustable='box', so the view comes from those limits alone; otherwise the
+    scan runs as before. Normal add_patch bookkeeping (transforms, clipping
+    and removal) stays, and other axes are unaffected. If a caller later needs
+    autoscaling, enable it *before* calling relim() and autoscale_view() to
+    rebuild bounds for the skipped patches. That the images stay the same is
+    checked, not assumed: tests/images/test_image_bytes.py compares every map
+    generation (v1-v5) with bytes recorded before this class was used.
     """
 
     def _update_patch_limits(self, patch):

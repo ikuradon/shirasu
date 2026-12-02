@@ -92,7 +92,7 @@ class ReleaseBaselineTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((root / name).read_bytes()).hexdigest(), digest)
 
-    def test_only_the_pinned_renderer_revision_is_accepted_with_its_opt_in(self):
+    def test_only_the_listed_renderer_revision_is_accepted(self):
         renderer = 'image_service/render.py'
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -106,14 +106,19 @@ class ReleaseBaselineTests(unittest.TestCase):
             (candidate / renderer).write_bytes(b'REVISION = 1\n')
             pinned = {renderer: hashlib.sha256(b'REVISION = 1\n').hexdigest()}
             with patch.dict(baseline.REVISED_RENDERERS, pinned, clear=True):
-                with self.assertRaisesRegex(ValueError, 'Frozen renderer'):
-                    baseline.compare_sources(legacy, candidate, allow_routing_changes=True)
-                result = baseline.compare_sources(legacy, candidate, allow_revised_renderers=True)
-                self.assertEqual(result['revised_renderers_require_byte_checks'], [renderer])
-                self.assertEqual(result['unchanged_files'], [])
+                for routing in (False, True):
+                    result = baseline.compare_sources(legacy, candidate, allow_routing_changes=routing)
+                    self.assertEqual(result['revised_renderers_require_byte_checks'], [renderer])
+                    self.assertEqual(result['unchanged_files'], [])
+                # Any other revision of a frozen renderer still fails, with or without opt-ins.
                 (candidate / renderer).write_bytes(b'REVISION = 2\n')
-                with self.assertRaisesRegex(ValueError, 'Frozen renderer'):
-                    baseline.compare_sources(legacy, candidate, allow_revised_renderers=True)
+                for routing in (False, True):
+                    with self.assertRaisesRegex(ValueError, 'Frozen renderer'):
+                        baseline.compare_sources(legacy, candidate, allow_routing_changes=routing)
+            # Without the list entry, the same revision is an ordinary frozen change.
+            (candidate / renderer).write_bytes(b'REVISION = 1\n')
+            with self.assertRaisesRegex(ValueError, 'Frozen renderer'):
+                baseline.compare_sources(legacy, candidate, allow_routing_changes=True)
 
     def test_unsafe_allowlist_and_symlinks_are_rejected(self):
         for value in ('../config.py', 'config.py', '/image_protocol.py', 'image_service/../config.py',

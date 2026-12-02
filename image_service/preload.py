@@ -10,7 +10,9 @@ every kind once already did).
 import ctypes
 import gc
 from importlib import import_module
+import sys
 import threading
+import time
 
 
 # Cached loaders behind each renderer module, as (module, function, arguments).
@@ -43,10 +45,13 @@ _LOADERS = {
 }
 
 try:
-    _malloc_trim = ctypes.CDLL('libc.so.6').malloc_trim
+    _libc = ctypes.CDLL('libc.so.6')
+    _malloc_trim, _mallopt = _libc.malloc_trim, _libc.mallopt
 except (OSError, AttributeError):  # Not glibc: freed memory stays with the allocator.
-    _malloc_trim = None
+    _malloc_trim = _mallopt = None
+_M_ARENA_MAX = -8
 
+_request = threading.local()  # The server runs each request in its own thread.
 _ready = threading.Event()
 _ready.set()  # Only a server that calls start() waits for its preload.
 _failed = False
@@ -100,6 +105,41 @@ def release_memory():
         _malloc_trim(0)
 
 
+# The server keeps fewer projected region shapes than offline tools (32 MiB).
+# It is only a cache: a miss projects the shapes again, with the same bytes.
+SERVER_GEOMETRY_CACHE_BYTES = 8 * 1024 * 1024
+
+
+def limit_memory():
+    """Server memory settings; call before the server starts any thread.
+
+    Each request runs in its own thread, and glibc gives concurrent threads
+    separate arenas. Renders take turns under one lock, but each arena kept
+    the peak of the renders it served, so eight waiting requests multiplied
+    the transient memory and a 1 GiB container was killed. One arena costs
+    nothing here because only one render allocates at a time.
+    """
+    if _mallopt is not None:
+        _mallopt(_M_ARENA_MAX, 1)
+    try:
+        cache = import_module('image_service.preview_geometry_cache')._CACHE
+    except ModuleNotFoundError:  # A package without v5.
+        return
+    cache.max_bytes = SERVER_GEOMETRY_CACHE_BYTES
+
+
+def note_render(rendered=True):
+    """Mark whether this request thread drew an image (a refused bundle did not)."""
+    _request.rendered = rendered
+
+
+def release_after_request():
+    """Release memory only after a request that drew; health checks and refusals skip it."""
+    if getattr(_request, 'rendered', False):
+        _request.rendered = False
+        release_memory()
+
+
 def start(modules):
     """Preload in the background; status() is 'loading' until it finishes."""
     global _failed
@@ -109,12 +149,17 @@ def start(modules):
 
     def run():
         global _failed
+        began = time.monotonic()
         try:
             preload(modules)
-        except Exception:
+        except Exception as error:
             # Requests then fail as they would have without a preload, and
-            # /healthz keeps reporting the renderer as unavailable.
+            # /healthz keeps reporting the renderer as unavailable. Assets and
+            # code only: no request data can appear in this message.
             _failed = True
+            print(f'Image map data failed to load: {type(error).__name__}: {error}', file=sys.stderr, flush=True)
+        else:
+            print(f'Image map data loaded in {time.monotonic() - began:.1f} s', flush=True)
         finally:
             _ready.set()
 

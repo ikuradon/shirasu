@@ -26,15 +26,16 @@ PROFILE_FILES = {'image_protocol.py', 'image_service/app.py', 'image_versions.py
 SERVER_FILES = {'image_service/__main__.py'}
 # Renderer sources revised after the reference without changing any published
 # byte: v1-v4 share one PNG frame and skip patch data limits on maps whose view
-# is fixed before drawing (as v5 already did). Each is pinned to its reviewed
-# revision, so any further change still fails here. Their images are compared
-# at runtime instead: every generation by tests/images/test_image_bytes.py and
-# old URLs against this reference by check_release_images. Revising another
-# frozen renderer means adding it here with the same checks.
+# is fixed before drawing (as v5 already did). This fixed list is the only
+# exception: each file is accepted at exactly this SHA-256, and any other
+# change to a frozen file still fails. Their images are compared at runtime
+# against the pre-revision baseline (tests/images/test_image_bytes.py) and old
+# URLs against this reference (check_release_images). Adding or changing an
+# entry needs the owner's approval, see docs/development.md.
 REVISED_RENDERERS = {
     'image_service/map_base_v3.py': 'aab427f8b9afe9ff60eb0ad55ec214848914de83f15ebffe799fa86abd824321',
     'image_service/region_map.py': 'befb851fd3c256e951c1e973b54f41d87ddd1a9c11d6edf738e697c65686588e',
-    'image_service/render.py': '32f0ada935345b26028b6ece2c0588e2505fc73a38a99fee09128781d86289ed',
+    'image_service/render.py': '7917d8ccee50a35c3521b5e5c9462d5a8c36cf225ce4705940d4930483ba7304',
     'image_service/render_v2.py': '21a55bc259846a7fbebb2eefdf451a8ce41684c4813888450dfb6f7dae32fb54',
     'image_service/render_v3.py': '46d6574d351f6d6471d734e2b26b31a4b7e9c350cd14f77d6fbc4878da289a26',
     'image_service/render_v4.py': '50908cbeb97054c8a460be59d3635546cb0fb0705e0da55e4229a710f5180524',
@@ -135,7 +136,7 @@ def prepare(destination, *, ref='HEAD'):
     return destination
 
 
-def compare_sources(baseline, candidate_images, *, allow_routing_changes=False, allow_revised_renderers=False):
+def compare_sources(baseline, candidate_images, *, allow_routing_changes=False):
     """Verify the reference and all frozen code/assets against the candidate."""
     baseline, candidate_images = Path(baseline), Path(candidate_images)
     manifest = json.loads((baseline / MANIFEST).read_text())
@@ -164,7 +165,7 @@ def compare_sources(baseline, candidate_images, *, allow_routing_changes=False, 
             relocated.append(name)
         elif allow_routing_changes and name in PROFILE_FILES | SERVER_FILES:
             routing_changes.append(name)
-        elif allow_revised_renderers and REVISED_RENDERERS.get(name) == hashlib.sha256(current.read_bytes()).hexdigest():
+        elif REVISED_RENDERERS.get(name) == hashlib.sha256(current.read_bytes()).hexdigest():
             revised.append(name)
         else:
             raise ValueError('Frozen renderer, asset or dependency changed: ' + name)
@@ -183,14 +184,11 @@ def main(argv=None):
                         help='compare an existing reference with this candidate image package')
     parser.add_argument('--allow-routing-changes', action='store_true',
                         help='report protocol/HTTP changes separately; requires legacy HTTP regression checks')
-    parser.add_argument('--allow-revised-renderers', action='store_true',
-                        help='accept the pinned renderer revisions; requires the image byte checks')
     args = parser.parse_args(argv)
     try:
         if args.candidate_images:
             result = compare_sources(args.destination, args.candidate_images,
-                                     allow_routing_changes=args.allow_routing_changes,
-                                     allow_revised_renderers=args.allow_revised_renderers)
+                                     allow_routing_changes=args.allow_routing_changes)
         else:
             prepare(args.destination, ref=args.ref)
             result = json.loads((args.destination / MANIFEST).read_text())

@@ -90,10 +90,13 @@ docker run --rm --network none --platform linux/amd64 --volume "$PWD:/source" --
 
 v1〜v4の描画コードは、公開済みURLの画像を変えないために凍結しています。リリース検証
 （`tools/release/prepare_release_baseline.py`）は`43e0fa4`の描画ファイルと候補を比べ、違えば止まります。
-画像のバイトを変えない改訂（高速化など）だけは、`REVISED_RENDERERS`に改訂後のSHA-256を固定して通します
-（`--allow-revised-renderers`）。そのときは上のバイト比較と、旧URLのHTTP比較（`check_release_images`）が
-同じバイトであることを確かめます。固定したファイルをさらに変えたら、
-`tests/release/test_release_baseline.py`が示す新しいSHA-256に書き換え、バイト比較を通してください。
+例外は`REVISED_RENDERERS`の固定リストだけで、載っているファイルが載っているSHA-256と一致するときに限り通します。
+それ以外の変更や、リストのファイルのさらなる変更は従来どおり止まります。改訂したファイルの出力は、
+改訂前のコードで作った上の基準（バイト比較）と、旧URLのHTTP比較（`check_release_images`）で確かめます。
+
+**改訂リスト（ファイルと新しいSHA-256）と画像の基準（`image_bytes_amd64.json`）の追加・変更は、
+オーナーの承認が要ります。** 承認を受けるときは、変えたファイル、変えない理由（画像のバイトが変わらないこと）、
+改訂前のコードで基準を作ったことを示します。基準は改訂前のコード（`main`）で書き、改訂後のコードで比べます。
 
 全体の検証手順は`.github/actions/check-receiver/`と`check-images/`が基準です。
 公開サンプルは`tests/fixtures/qzqsm/`、合成例は`image_service/examples/`と

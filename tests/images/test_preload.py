@@ -106,6 +106,80 @@ class PreloadTests(unittest.TestCase):
             preload.release_memory()
         self.assertEqual(calls, ['collect', ('trim', 0), 'collect'])
 
+    def test_memory_is_released_only_after_a_request_that_drew(self):
+        with patch.object(preload, 'release_memory') as release:
+            preload.release_after_request()  # e.g. /healthz or a refused URL
+            release.assert_not_called()
+            preload.note_render()
+            preload.release_after_request()
+            release.assert_called_once_with()
+            preload.release_after_request()  # the mark belongs to one request
+            release.assert_called_once_with()
+            preload.note_render()
+            preload.note_render(False)  # a refused bundle
+            preload.release_after_request()
+            release.assert_called_once_with()
+            # Each request thread has its own mark.
+            preload.note_render()
+            other = threading.Thread(target=preload.release_after_request)
+            other.start()
+            other.join()
+            release.assert_called_once_with()
+            preload.release_after_request()
+            self.assertEqual(release.call_count, 2)
+
+    def test_a_render_during_the_preload_waits_for_one_loader_not_all(self):
+        lock = threading.RLock()
+        order, entered, release_first = [], threading.Event(), threading.Event()
+
+        def first():
+            entered.set()
+            release_first.wait(10)
+            order.append('loader 1')
+
+        fake = type('Module', (), {'_LOCK': lock, 'first': staticmethod(first),
+                                   'second': staticmethod(lambda: order.append('loader 2'))})
+        with (patch.object(preload, 'import_module', return_value=fake),
+              patch.object(preload, 'loaders', return_value=(('m', 'first', ()), ('m', 'second', ()))),
+              patch.object(preload.gc, 'freeze'), patch.object(preload, '_malloc_trim', None)):
+            loading = threading.Thread(target=preload.preload, args=(['m'],))
+            loading.start()
+            self.assertTrue(entered.wait(10))
+
+            def render():
+                with lock:
+                    order.append('render')
+
+            request = threading.Thread(target=render)
+            request.start()
+            release_first.set()
+            request.join(10)
+            loading.join(10)
+        # The request may run between loaders; it never runs inside one.
+        self.assertEqual(order[0], 'loader 1')
+        self.assertCountEqual(order, ['loader 1', 'loader 2', 'render'])
+
+    def test_server_memory_settings(self):
+        calls, cache = [], type('Cache', (), {'max_bytes': 32 * 1024 * 1024})()
+        module = type('Module', (), {'_CACHE': cache})
+        with (patch.object(preload, '_mallopt', side_effect=lambda *args: calls.append(args)),
+              patch.object(preload, 'import_module', return_value=module) as imported):
+            preload.limit_memory()
+        self.assertEqual(calls, [(-8, 1)])  # M_ARENA_MAX: one arena
+        imported.assert_called_once_with('image_service.preview_geometry_cache')
+        self.assertEqual(cache.max_bytes, 8 * 1024 * 1024)
+        # Not glibc, or a package without v5: nothing else to set.
+        with (patch.object(preload, '_mallopt', None),
+              patch.object(preload, 'import_module', side_effect=ModuleNotFoundError('v5'))):
+            preload.limit_memory()
+
+    def test_a_failed_preload_is_reported_without_request_data(self):
+        with (patch.object(preload, 'preload', side_effect=RuntimeError('Renderer assets do not match')),
+              patch('sys.stderr') as stderr):
+            preload.start(['image_service.render']).join(10)
+        written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn('Image map data failed to load: RuntimeError: Renderer assets do not match', written)
+
 
 if __name__ == '__main__':
     unittest.main()
