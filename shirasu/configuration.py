@@ -46,15 +46,21 @@ def legacy_config(path=LEGACY_CONFIG):
     spec = importlib.util.spec_from_file_location('config', path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        # A syntax error or traceback would quote the failing line, which may hold a key.
+        raise ValueError(f'{path} could not be read (check it with python -m py_compile)') from None
     return module
 
 
 def _read_secret(path, name):
+    # The path is not secret; the file's content never reaches a message.
     try:
         return Path(path).read_text(encoding='utf-8').strip()
+    except UnicodeDecodeError:
+        raise ValueError(f'Cannot read {name} from {path}: not UTF-8 text') from None
     except OSError as error:
-        # The path is not secret; the file's content never reaches the message.
         raise ValueError(f'Cannot read {name} from {path}: {error.strerror}') from None
 
 
@@ -62,8 +68,13 @@ def _secret(name, env, secrets_dir):
     if env.get(name):
         return env[name], 'environment'
     if env.get(name + '_FILE'):
+        # A file named explicitly must hold the secret: an empty one is a mistake,
+        # not a reason to fall back to another key.
         path = env[name + '_FILE']
-        return _read_secret(path, name), path
+        value = _read_secret(path, name)
+        if not value:
+            raise ValueError(f'{name}_FILE names an empty file: {path}')
+        return value, path
     path = Path(secrets_dir) / SECRET_FILES[name]
     if path.is_file():
         return _read_secret(path, name), str(path)

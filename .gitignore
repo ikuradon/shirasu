@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 config.py
+config.py.*
 secrets/*
 !secrets/README.md
 compose.override.yaml
