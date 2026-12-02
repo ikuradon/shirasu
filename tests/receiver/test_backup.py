@@ -177,6 +177,7 @@ class BackupTests(unittest.TestCase):
 
     def test_nankai_pages_survive_verified_backup_and_finish_after_restore(self):
         from azarashi.reports import dcr
+
         from shirasu.reports.nankai import NankaiCollector, nankai_summary
         from tests.receiver.test_nankai_publication import nankai_page
         for name, value in (('completed', False), ('reports', {}), ('announcement', None)):

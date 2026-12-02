@@ -1,14 +1,14 @@
 """ALT describes received metadata without claiming a particular rendering."""
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 import azarashi
-from azarashi.reports import dcr
 from azarashi.definitions.qzss.dcr.flood_forecast_region import flood_forecast_region
+from azarashi.reports import dcr
 
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, JST, image_alt_text
 from tests.qzqsm_samples import decode_reports
@@ -17,7 +17,7 @@ from tools.preview.gallery_catalog import _field_variant, load_cases
 
 def decode(record):
     sentence, milliseconds = record
-    return azarashi.decode(sentence, timestamp=datetime.fromtimestamp(milliseconds / 1000, timezone.utc))
+    return azarashi.decode(sentence, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
 
 
 def changed(record, fields):
@@ -67,7 +67,7 @@ class ImageAltTests(unittest.TestCase):
     def test_dcx_labels_receipt_instead_of_hazard_onset_as_issue_time(self):
         record = self.record('dcx-mtinfo')
         text = image_alt_text((record,))
-        expected = datetime.fromtimestamp(record[1] / 1000, timezone.utc).astimezone(
+        expected = datetime.fromtimestamp(record[1] / 1000, UTC).astimezone(
             JST).strftime('%Y年%m月%d日%H時%M分')
         self.assertIn('受信基準日時：' + expected + '（JST）', text)
         self.assertNotIn('発表日時', text)

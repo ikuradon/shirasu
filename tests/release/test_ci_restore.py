@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.release.test_release_candidate import PUBLISHED_PATHS_SHA256, paths_sha256
 from tools.release import prepare_release_candidate as candidate
 from tools.release import restore_release_candidate as release
-from tests.release.test_release_candidate import PUBLISHED_PATHS_SHA256, paths_sha256
 
 
 SOURCE = '1' * 40

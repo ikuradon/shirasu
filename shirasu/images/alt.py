@@ -5,15 +5,16 @@ extent. It performs no rendering, signing, configuration or network access.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import azarashi
 from azarashi.definitions.camf.a4_hazard_category_and_type import a4_hazard_type
 from azarashi.definitions.qzss.dcr.marine_warning_code import marine_warning_code
 from azarashi.reports import dcr, dcx
 
+from shirasu.images.nankai import header as nankai_header
+from shirasu.images.nankai import is_nankai_entry
 from shirasu.images.protocol import _records
-from shirasu.images.nankai import header as nankai_header, is_nankai_entry
 
 
 DEFAULT_IMAGE_ALT = 'みちびき受信通報の図'
@@ -64,8 +65,10 @@ def _release(report):
         return ('all' if value == 2 else 'none') if _known(value, range(1, 6)) else 'unknown'
     if isinstance(report, (dcr.Flood, dcr.Marine)):
         flood = isinstance(report, dcr.Flood)
-        values = report.flood_warning_levels_raw if flood else report.marine_warning_codes_raw
-        regions = report.flood_forecast_regions_raw if flood else report.marine_forecast_regions_raw
+        if isinstance(report, dcr.Flood):
+            values, regions = report.flood_warning_levels_raw, report.flood_forecast_regions_raw
+        else:
+            values, regions = report.marine_warning_codes_raw, report.marine_forecast_regions_raw
         known = range(1, 5) if flood else marine_warning_code
         if (not isinstance(values, (list, tuple)) or not isinstance(regions, (list, tuple))
                 or not values or len(values) != len(regions)
@@ -108,10 +111,10 @@ def _facts(report):
         training = camf.a1 == 0 if _known(camf.a1, range(4)) else None
         if _known(camf.a10, (0,)) and _known(camf.a4, a4_hazard_type) and camf.a4 != 0:
             title += '（' + _HAZARDS.get(camf.a4, a4_hazard_type[camf.a4]) + '）'
-            notes = ()
+            hazard_notes: tuple[str, ...] = ()
         else:
-            notes = ('災害種別は確認できません。',)
-        return _Facts(title, 'dcx', training, state, 'none', report.timestamp, notes)
+            hazard_notes = ('災害種別は確認できません。',)
+        return _Facts(title, 'dcx', training, state, 'none', report.timestamp, hazard_notes)
     raise ValueError('No image ALT metadata for this report type')
 
 
@@ -194,7 +197,7 @@ def image_alt_text(entries):
                                     'none', item.issued_at))
             else:
                 nmea, ms = entry
-                facts.append(_facts(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))))
+                facts.append(_facts(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))))
     except azarashi.AzarashiException as error:
         raise ValueError('Unable to decode image ALT metadata') from error
     return _describe(facts)

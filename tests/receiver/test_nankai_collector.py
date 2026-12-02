@@ -1,6 +1,6 @@
 """Durable Nankai assembly, with no partial body publication or shared state."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from azarashi.reports import dcr
 
-from shirasu.reports.nankai import NankaiCollector, nankai_summary, validate_storage
 from shirasu.outbox import Outbox, report_key
+from shirasu.reports.nankai import NankaiCollector, nankai_summary, validate_storage
 from shirasu.reports.typhoon import TyphoonCollector
 from tests.receiver import test_nankai_publication as fixtures
 from tests.receiver import test_typhoon as typhoon_fixtures
@@ -166,7 +166,7 @@ class NankaiCollectorTests(unittest.TestCase):
 
     def test_new_issuance_supersedes_older_pages_and_includes_the_year(self):
         box, collector = self.open()
-        old_time = datetime(2026, 12, 31, 23, tzinfo=timezone.utc)
+        old_time = datetime(2026, 12, 31, 23, tzinfo=UTC)
         old = fixtures.nankai_page(b'old', total=2, issued_at=old_time)
         new = fixtures.nankai_page(b'new', issued_at=old_time + timedelta(hours=2))
         collector.accept(old, 0)
@@ -174,7 +174,7 @@ class NankaiCollectorTests(unittest.TestCase):
         self.assertEqual(collector.pending_count(), 1)
         self.assertEqual(collector.accept(old, 1), 'duplicate')
         batch = self.finish(collector, 1)
-        self.assertEqual(datetime.fromtimestamp(batch.issued_at, timezone.utc).year, 2027)
+        self.assertEqual(datetime.fromtimestamp(batch.issued_at, UTC).year, 2027)
         self.assertIn(f'\n\nnew\n\n{fixtures.NANKAI_FOOTER}\n---\n', nankai_summary(batch))
         validate_storage(box.connection)
 
@@ -209,7 +209,7 @@ class NankaiCollectorTests(unittest.TestCase):
         self.assertEqual(collector.accept(fixtures.nankai_page(b'two', number=2, total=2,
                                                               issued_at=new_time), later), 'buffered')
         batch = self.finish(collector, later)
-        self.assertEqual(datetime.fromtimestamp(batch.issued_at, timezone.utc).year, new_time.year)
+        self.assertEqual(datetime.fromtimestamp(batch.issued_at, UTC).year, new_time.year)
         self.assertIn(f'\n\nonetwo\n\n{fixtures.NANKAI_FOOTER}\n---\n', nankai_summary(batch))
         validate_storage(box.connection)
 

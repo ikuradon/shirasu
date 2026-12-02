@@ -11,13 +11,18 @@ import subprocess
 import sys
 import tempfile
 
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
-from tools.release.prepare_release_candidate import (CANDIDATE_VERSION, MANIFEST_NAME,
-                                                     SUPPORTED_MANIFEST_SCHEMAS,
-                                                     MAX_MANIFEST_BYTES, verify_bundle)
+from tools.release.prepare_release_candidate import (
+    CANDIDATE_VERSION,
+    MANIFEST_NAME,
+    MAX_MANIFEST_BYTES,
+    SUPPORTED_MANIFEST_SCHEMAS,
+    verify_bundle,
+)
 from tools.release.release_identity import RELEASE_PLATFORM, image_platforms, receipt_tag
 
 

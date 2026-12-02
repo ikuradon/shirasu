@@ -6,8 +6,8 @@ preparation are recorded separately. Target decode samples time Image.open and
 load, without file I/O or conversion for the subsequent quality comparison.
 """
 
-from io import BytesIO
 import hashlib
+from io import BytesIO
 import math
 from pathlib import Path
 from statistics import median

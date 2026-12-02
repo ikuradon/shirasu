@@ -10,11 +10,14 @@ import re
 import subprocess
 import sys
 
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
 from tools.release.layout import MODULES, MOVED_FILES, PACKAGE_INITS
+
+
 MANIFEST = 'legacy-manifest.json'
 # Routing changes require an explicit opt-in and separate runtime comparisons.
 # Every renderer, asset and dependency lock remains byte-identical.

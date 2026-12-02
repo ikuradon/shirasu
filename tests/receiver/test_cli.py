@@ -1,7 +1,7 @@
 """Check inspection commands in separate processes without production config."""
 
+from datetime import UTC, datetime, timedelta, timezone
 import json
-from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import shutil
@@ -208,7 +208,7 @@ class InspectionCliTests(unittest.TestCase):
         self.assertNotIn('未送信', text.stdout)
 
     def test_show_preserves_a_marine_post_signed_before_the_formatter_changed(self):
-        report = azarashi.decode(MARINE_NMEA, timestamp=datetime(2026, 11, 8, tzinfo=timezone.utc))
+        report = azarashi.decode(MARINE_NMEA, timestamp=datetime(2026, 11, 8, tzinfo=UTC))
         content = f'{report}\n---\nNMEA: {MARINE_NMEA}'
         event = EventBuilder(Kind(1), content).finalize(self.keys)
         self.box.seed_sent('old-marine', event.as_json(), event.id().to_hex(), self.now - 30, self.now)

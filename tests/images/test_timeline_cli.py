@@ -16,10 +16,10 @@ from unittest.mock import patch
 
 from shirasu.images.alt import image_alt_text
 from shirasu.images.publication import with_image
+from tests.images.test_gallery_html import Document, PostContents
 from tools.preview import render_gallery, render_timeline
 from tools.preview.timeline_catalog import load_scenarios
 from tools.preview.timeline_html import render_html
-from tests.images.test_gallery_html import Document, PostContents
 
 
 ROOT = Path(__file__).resolve().parents[2]

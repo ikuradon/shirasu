@@ -38,7 +38,7 @@ def _marine_text(report):
         raise ValueError('Marine report time must be timezone-aware')
     at = report.report_time.astimezone(JST)
     lines = [_header(report, '海上警報'), f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST']
-    groups = {}
+    groups: dict[tuple, list] = {}
     for code, label, region in zip(report.marine_warning_codes_raw,
                                    report.marine_warning_codes,
                                    report.marine_forecast_regions, strict=True):

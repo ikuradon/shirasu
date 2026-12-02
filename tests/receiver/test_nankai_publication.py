@@ -2,7 +2,7 @@
 
 import asyncio
 import copy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,16 +12,16 @@ import azarashi
 from azarashi.reports import dcr
 
 from shirasu import service as main
-from tests.posting_helpers import hashtag_tags, post_footer
 from shirasu.images.publication import ImagePublisher, image_entry
-from shirasu.reports.format import report_message
 from shirasu.outbox import Outbox
+from shirasu.reports.format import report_message
 from shirasu.reports.nankai import validate_storage
+from tests.posting_helpers import hashtag_tags, post_footer
 from tests.receiver import test_main as service_helpers
 from tests.receiver import test_typhoon as encoded_fixtures
 
 
-ISSUED_AT = datetime(2026, 11, 10, 0, 10, tzinfo=timezone.utc)
+ISSUED_AT = datetime(2026, 11, 10, 0, 10, tzinfo=UTC)
 NANKAI_FOOTER = '#QZSS #南海トラフ #訓練'
 
 
@@ -109,7 +109,7 @@ class NankaiTextTests(unittest.TestCase):
 
     def test_jst_year_boundary_and_formatting_do_not_mutate_assembly(self):
         report = nankai_page(b'original', issued_at=datetime(2026, 12, 31, 16, 5,
-                                                            tzinfo=timezone.utc))
+                                                            tzinfo=UTC))
         before = copy.deepcopy(report.__dict__)
         pages = dict(dcr.NankaiTroughEarthquake.reports)
         announcement = dcr.NankaiTroughEarthquake.announcement
@@ -182,7 +182,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
                 dcr.NankaiTroughEarthquake.announcement = None
                 dcr.NankaiTroughEarthquake.completed = False
                 nankai_page(b'unrelated', number=1, total=2,
-                            issued_at=datetime(2026, 11, 10, 1, tzinfo=timezone.utc))
+                            issued_at=datetime(2026, 11, 10, 1, tzinfo=UTC))
                 self.assertEqual(await self.service.accept(report), 'duplicate')
             else:
                 self.assertTrue(await self.service.publish_one())

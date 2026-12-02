@@ -18,11 +18,13 @@ import tempfile
 import time
 import weakref
 
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
 from tools.preview.benchmark_images import distribution, environment, workloads
+
 
 VARIANTS = ('png', 'png-webp', 'direct-webp')
 TIMING_CASES = ('weather', 'eew', 'nankai-advisory', 'weather-cancel-reference')
@@ -38,6 +40,7 @@ def write(path, value):
 
 def pixels(data):
     from io import BytesIO
+
     from PIL import Image
     with Image.open(BytesIO(data)) as image:
         image.load()
@@ -56,7 +59,9 @@ def rss():
 
 def worker(plan_path, output, *, variant=None, identifier=None, repeats=3):
     from unittest.mock import patch
+
     from matplotlib.backends.backend_agg import FigureCanvasAgg
+
     from tools.preview.webp_encoding_probe import render, transcode_png
 
     plan = json.loads(plan_path.read_text())
@@ -80,7 +85,7 @@ def worker(plan_path, output, *, variant=None, identifier=None, repeats=3):
             _, size, rgba = pixels(png)
             samples = []
             hashes = []
-            for number in range(1 + repeats if variant else 1):
+            for _ in range(1 + repeats if variant else 1):
                 started = time.perf_counter()
                 image = render(item['records'], variant=variant or 'direct-webp',
                                cancel_reference=item['cancel_reference'] or None)

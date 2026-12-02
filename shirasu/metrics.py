@@ -10,7 +10,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from shirasu.backup_worker import _archive_path, _read_status as read_backup_status
+from shirasu.backup_worker import _archive_path
+from shirasu.backup_worker import _read_status as read_backup_status
 from shirasu.health import delivery_error_active, healthy
 from shirasu.outbox import read_status
 
@@ -170,7 +171,7 @@ class Collector:
         return values
 
     def render(self):
-        lines = []
+        lines: list[str] = []
         for name, value in self.collect().items():
             kind, description = METRICS[name]
             name = 'shirasu_' + name
@@ -193,6 +194,8 @@ class MetricsServer(ThreadingHTTPServer):
 
 
 class MetricsHandler(BaseHTTPRequestHandler):
+    server: 'MetricsServer'
+
     def do_GET(self):
         self.respond(include_body=True)
 

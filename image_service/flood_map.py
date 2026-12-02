@@ -15,10 +15,11 @@ import zlib
 import numpy as np
 
 from image_service import map_base_v3 as terrain
+from image_service import preview_context as context
 from image_service import region_map as layout
 from image_service import render as base
 from image_service.preview_labels import draw_labels
-from image_service import preview_context as context
+
 
 ASSETS = Path(__file__).parent / 'assets' / 'preview'
 MAX_GEOMETRY_BYTES = 8 * 1024 * 1024

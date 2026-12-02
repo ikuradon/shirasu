@@ -18,6 +18,7 @@ from image_service import preview_geometry_cache as cached_geometry
 from image_service import region_map as layout
 from image_service import render as base
 
+
 LAYERS = ('weather', 'eew', 'marine', 'prefectures', 'tsunami')
 
 

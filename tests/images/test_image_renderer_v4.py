@@ -8,18 +8,20 @@ from unittest.mock import patch
 
 from shirasu.images.protocol import make_path
 from tests.images import test_image_renderer as helpers
-from tests.images.test_image_renderer_v3 import sample, changed
+from tests.images.test_image_renderer_v3 import changed, sample
+
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from matplotlib.colors import to_rgba
     from matplotlib.offsetbox import PaddedBox
     from matplotlib.text import Text
+
+    from image_service import map_v3, map_v4
     from image_service import render as v1
     from image_service import render_v2 as v2
     from image_service import render_v3 as v3
     from image_service import render_v4 as v4
-    from image_service import map_v3, map_v4
 
 
 @unittest.skipUnless(HAS_RENDERER, 'Install image_service/requirements.txt for v4 PNG tests')

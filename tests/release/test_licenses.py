@@ -1,7 +1,7 @@
 """Missing notices must fail the same built-image check used by CI."""
 
-from email.message import Message
 import base64
+from email.message import Message
 import hashlib
 from importlib.metadata import PackagePath
 from pathlib import Path

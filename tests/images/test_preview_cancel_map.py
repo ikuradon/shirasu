@@ -8,11 +8,12 @@ from unittest.mock import patch
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
-    import numpy as np
     from matplotlib.patches import Polygon
+    import numpy as np
+
     from image_service import preview_cancel_map as backgrounds
-    from image_service import preview_wide_layout as wide
     from image_service import preview_scale as scale
+    from image_service import preview_wide_layout as wide
     from image_service import render as base
 
 

@@ -16,6 +16,7 @@ import urllib.request
 
 from azarashi.definitions.qzss.dcr.volcano_name import volcano_name
 
+
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = 'https://www.jma.go.jp/bosai/volcano/const/volcano_list.json'
 SOURCE_SHA256 = '0dd309cb4d9dc62dc1e9330b945c78e4a58416a55b21535bcd16e5181799eb5a'

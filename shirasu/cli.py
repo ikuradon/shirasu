@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import json
 import logging
 import os
@@ -33,7 +33,7 @@ def received_at(value):
         timestamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
         if timestamp.utcoffset() is None:
             raise ValueError('timezone is required')
-        return timestamp.astimezone(timezone.utc)
+        return timestamp.astimezone(UTC)
     except (ValueError, OverflowError) as error:
         raise argparse.ArgumentTypeError('use an ISO 8601 date/time with a timezone, e.g. 2026-11-08T12:00:00+09:00') from error
 
@@ -41,7 +41,7 @@ def received_at(value):
 def run_preview(args):
     from shirasu.preview import preview_stream
 
-    timestamp = args.received_at or datetime.now(timezone.utc)
+    timestamp = args.received_at or datetime.now(UTC)
     total = dict(decoded=0, shown=0, ignored=0, errors=0)
     for filename in args.preview:
         try:

@@ -1,7 +1,7 @@
 """Regional interpretation tests using CRC-valid, explicitly training fixtures."""
 
 import copy
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 import unittest
@@ -9,6 +9,7 @@ import unittest
 import azarashi
 
 from image_service.regional_reports import seismic_intensity_map, tsunami_map
+
 
 EXAMPLES = Path(__file__).resolve().parents[2] / 'image_service' / 'examples'
 
@@ -33,7 +34,7 @@ def report(name, fields=()):
         for char in body[1:]:
             checksum ^= ord(char)
         nmea = body + f'*{checksum:02X}'
-    return azarashi.decode(nmea, timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, timezone.utc))
+    return azarashi.decode(nmea, timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, UTC))
 
 
 class SeismicIntensityMapTests(unittest.TestCase):
@@ -139,8 +140,8 @@ class TsunamiMapTests(unittest.TestCase):
 
     def test_year_rollover_is_visible(self):
         received = report('tsunami')
-        received.report_time = datetime(2026, 12, 31, 14, 50, tzinfo=timezone.utc)
-        received.expected_tsunami_arrival_times[0] = datetime(2026, 12, 31, 15, 15, tzinfo=timezone.utc)
+        received.report_time = datetime(2026, 12, 31, 14, 50, tzinfo=UTC)
+        received.expected_tsunami_arrival_times[0] = datetime(2026, 12, 31, 15, 15, tzinfo=UTC)
         notice = next(n for n in tsunami_map([received]).notices if n.code == 300)
         self.assertEqual(notice.lines[1], '到達予想 2027/01/01 00:15 JST')
 

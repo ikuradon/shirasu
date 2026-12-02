@@ -8,19 +8,18 @@ retains the complete received scope. The locator stays a plain base map.
 from dataclasses import replace
 import string
 
+from azarashi.definitions.qzss.dcr.seismic_intensity import seismic_intensity
 from matplotlib.colors import to_rgba
 from matplotlib.patches import PathPatch, Rectangle
 from matplotlib.path import Path
 from matplotlib.transforms import Bbox
 import numpy as np
 
-from azarashi.definitions.qzss.dcr.seismic_intensity import seismic_intensity
-
-from image_service import preview_regions as geometry
 from image_service import preview_geometry_cache as cached_geometry
+from image_service import preview_regions as geometry
+from image_service import preview_wide_layout as wide
 from image_service import region_map as regions
 from image_service import render as base
-from image_service import preview_wide_layout as wide
 from image_service.eew_map import eew_plan
 from image_service.marine_regions import marine_map
 from image_service.regional_reports import seismic_intensity_map

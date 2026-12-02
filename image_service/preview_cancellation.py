@@ -8,11 +8,10 @@ relationship was independently confirmed. It never enters a published URL.
 from azarashi.reports import dcr
 import numpy as np
 
-from image_service import ash_map, flood_map, region_map, volcano_map
-from image_service import preview_regions
-from image_service import preview_geometry_cache as cached_geometry
-from image_service import preview_cancel_map as background
+from image_service import ash_map, flood_map, preview_regions, region_map, volcano_map
 from image_service import preview_cancel_card as card
+from image_service import preview_cancel_map as background
+from image_service import preview_geometry_cache as cached_geometry
 from image_service import preview_wide_layout as wide
 from image_service import render as base
 from image_service.preview_cancel_scope import plan_scope, validate_cancellation, validate_reference

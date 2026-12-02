@@ -8,6 +8,7 @@ import zlib
 
 from image_service import ash_map
 
+
 ASSETS = Path(__file__).parent / 'assets' / 'preview'
 MAX_BYTES = 8 * 1024 * 1024
 

@@ -89,7 +89,7 @@ def _format_summary(results):
             if not item.get('error') and _number(item.get('bytes')):
                 groups[item['id']].append((item, original['bytes']))
     rows = []
-    for name, pairs in groups.items():
+    for pairs in groups.values():
         size, baseline = sum(item['bytes'] for item, _ in pairs), sum(base for _, base in pairs)
         encodes = [item.get('encode_ms', {}).get('median') for item, _ in pairs if item.get('encode_ms')]
         encodes = [value for value in encodes if _number(value)]

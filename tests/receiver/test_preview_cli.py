@@ -1,6 +1,6 @@
 """Exercise the preview CLI in isolated processes with side effects forbidden."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import os
 from pathlib import Path
 import shutil
@@ -12,8 +12,8 @@ import unittest
 
 import azarashi
 
-from shirasu.reports.format import report_message
 from shirasu.outbox import Outbox
+from shirasu.reports.format import report_message
 from tests.receiver.test_dcx_instructions import evacuation_report, mtinfo_report
 
 
@@ -22,7 +22,7 @@ DCR_NMEA = '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185
 MARINE_NMEA = '$QZQSM,58,53ADF5A111800283FC5083541042820D5047EA17994309A8622000113240198*7B'
 NULL_NMEA = '$QZQSM,55,53B0000DE000000000000000000000000000000000000000000000000E41D10*04'
 UNKNOWN_NMEA = '$QZQSM,55,53B0000DFF00000000000000000000000000000000000000000000000B82B78*71'
-RECEIVED_AT = datetime(2026, 11, 8, tzinfo=timezone.utc)
+RECEIVED_AT = datetime(2026, 11, 8, tzinfo=UTC)
 
 
 def ubx_frame(sentence):

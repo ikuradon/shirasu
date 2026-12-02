@@ -1,10 +1,9 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import io
 import struct
 import unittest
 from unittest.mock import Mock
 
-import azarashi
 from azarashi.reports import dcx
 
 from shirasu.preview import preview_stream
@@ -14,7 +13,7 @@ DCR = '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC
 MARINE = '$QZQSM,58,53ADF5A111800283FC5083541042820D5047EA17994309A8622000113240198*7B'
 NULL = '$QZQSM,55,53B0000DE000000000000000000000000000000000000000000000000E41D10*04'
 UNKNOWN = '$QZQSM,55,53B0000DFF00000000000000000000000000000000000000000000000B82B78*71'
-RECEIVED_AT = datetime(2026, 11, 8, tzinfo=timezone.utc)
+RECEIVED_AT = datetime(2026, 11, 8, tzinfo=UTC)
 
 
 def ubx_frame(sentence, gnss=5, signal=1):
