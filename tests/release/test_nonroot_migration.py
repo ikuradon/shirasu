@@ -238,6 +238,42 @@ class DeploymentTests(unittest.TestCase):
                 self.assertRaisesRegex(migration.Stop, 'project'):
             migration.check(deployment, quiet=True)
 
+    def test_rollback_stops_nothing_when_settings_or_containers_drifted(self):
+        deployment = self.deployment()
+        (self.deploy / 'config.py').write_text('')
+        good = [container(name) for name in migration.SERVICES]
+        cases = {
+            'current project': (model(), model(project='elsewhere'), good),
+            'current volume': (model(), model(volume='other_shirasu-state'), good),
+            'old image': (model(image=NEW), model(), good),
+            'old user': (model(hardened=True), model(), good),
+            'old bind': (model(backups='/other/backups/auto'), model(), good),
+            'real mount': (model(), model(image=NEW, hardened=True),
+                           [*good[:2], container('backup', backups='/other/backups/auto')]),
+            'real image': (model(), model(), [*good[:2], container('backup', image='sha256:' + '3' * 64)]),
+        }
+        for name, (old_model, current_model, found) in cases.items():
+            with self.subTest(name), \
+                    patch.object(migration, 'image_id', side_effect=lambda image: image), \
+                    patch.object(deployment, 'old_model', return_value=old_model), \
+                    patch.object(deployment, 'model', return_value=current_model), \
+                    patch.object(migration, 'containers', return_value=found), \
+                    patch.object(deployment, 'compose') as compose, \
+                    patch.object(deployment, 'old') as old:
+                with self.assertRaises(migration.Stop):
+                    migration.rollback(deployment)
+                compose.assert_not_called()
+                old.assert_not_called()
+        # When all three agree, it does reach the stop (then the mocked containers still run).
+        with patch.object(migration, 'image_id', side_effect=lambda image: image), \
+                patch.object(deployment, 'old_model', return_value=model()), \
+                patch.object(deployment, 'model', return_value=model(image=NEW, hardened=True)), \
+                patch.object(migration, 'containers', return_value=good), \
+                patch.object(deployment, 'compose') as compose, patch.object(deployment, 'old'), \
+                self.assertRaisesRegex(migration.Stop, '止まっていない'):
+            migration.rollback(deployment)
+        compose.assert_called_once()
+
     def test_main_requires_one_mode(self):
         cwd = os.getcwd()
         os.chdir(self.deploy)

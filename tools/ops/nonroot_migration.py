@@ -413,8 +413,9 @@ def backup_record(deployment, info):
     record = json.loads(path.read_text(encoding='utf-8'))
     require(isinstance(record, dict) and record.get('volume') == info['volume'], 'バックアップが別の volume のもの')
     file = Path(str(record.get('file', '')))
-    require(file.parent == deployment.state / 'db' and file.exists() and not file.is_symlink(),
-            'バックアップのファイルがない')
+    require(file.parent == deployment.state / 'db', 'バックアップのファイルがない')
+    require_private(file.parent, directory=True)
+    require(not file.is_symlink() and file.is_file(), 'バックアップのファイルがない（通常のファイルでない）')
     require(isinstance(record.get('events_verified'), int), 'バックアップの記録が不正')
     require(file_digest(deployment, file) == record.get('sha256'), 'バックアップのファイルが記録と違う')
     return record
@@ -524,8 +525,8 @@ def own(deployment, fresh=False):
                                  capture_output=True, check=False).returncode == 0
         if present:
             listing = run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--pull', 'never',
-                           '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--user', '0:0',
-                           '-v', f'{info["volume"]}:/data:ro',
+                           '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--security-opt',
+                           'no-new-privileges', '--user', '0:0', '-v', f'{info["volume"]}:/data:ro',
                            '--entrypoint', 'ls', info['current_image'], '-A', '/data'], 'volume の確認')
             require(not listing.strip(), '状態の volume にデータがある（新しい設置ではない。移行の手順を使う）')
     else:
@@ -610,7 +611,9 @@ def verify_running(compose, user, minimum):
         require(re.fullmatch(r'[0-9a-f]{12,64}', container), f'{service} のコンテナがない')
         state = json.loads(run(['docker', 'inspect', container], 'コンテナの確認'))[0]
         require(state['State'].get('Health', {}).get('Status') == 'healthy', f'{service} が healthy でない')
-        require(state['Config'].get('User', '') == user, f'{service} のユーザーが {user or "root"} でない')
+        actual = state['Config'].get('User', '')
+        require(actual == user if user == RUNTIME_USER else actual in ROOT_USERS,
+                f'{service} のユーザーが {user or "root"} でない')
         ids = tuple(compose('exec', '-T', service, 'id', flag, label='ユーザーの確認').strip() for flag in ('-u', '-g'))
         expected = (str(RUNTIME_UID), str(RUNTIME_GID)) if user == RUNTIME_USER else ('0', '0')
         require(ids == expected, f'{service} が {":".join(expected)} で動いていない')
@@ -647,15 +650,25 @@ def rollback(deployment):
     env, config = deployment.directory / '.env', deployment.directory / 'config.py'
     for path in (env, config):
         regular_file(path, '戻す先')
-    compare(old, layout(deployment.old_model()), '旧版の設定')
+    # Before stopping anything: the rebuilt old model, the current model and the
+    # real containers must all be the snapshot's project, volume and binds, and
+    # the rebuilt old model its images and users (local overrides or interpolation
+    # may have changed it).
+    rebuilt = layout(deployment.old_model())
+    compare(old, rebuilt, '組み立てた旧版の設定')
+    require(rebuilt['images'] == record['images'], '組み立てた旧版の設定のイメージが控えと違う')
+    require(rebuilt['users'] == record['users'], '組み立てた旧版の設定のユーザーが控えと違う')
+    current = layout(deployment.model())
+    compare(old, current, '今の設定')
+    images = {*record['images'].values(), *current['images'].values()}
+    verify_containers(old, images, stopped=False)
     minimum = 0
     if (deployment.state / 'backup.json').exists():
         minimum = backup_record(deployment, old)['events_verified']
     # 1. Stop whatever runs now (the new version, or a half-started old one).
-    current = layout(deployment.model())
     deployment.compose('stop', *SERVICES, label='停止', timeout=300)
     deployment.old('stop', *SERVICES, label='旧版の停止', timeout=300)
-    verify_containers(old, {*record['images'].values(), *current['images'].values()}, stopped=True)
+    verify_containers(old, images, stopped=True)
     print('停止: ' + ' '.join(SERVICES))
     # 2. Restore the settings, each atomically; a repeated run finds them already restored.
     for path, stored, mode in ((env, 'env.before', 0o600), (config, 'config.py.before', 0o640)):
@@ -667,7 +680,7 @@ def rollback(deployment):
     # 3. Start the old deployment as it ran.
     deployment.old('up', '-d', '--no-build', '--pull', 'never', '--force-recreate', '--wait',
                    '--wait-timeout', str(WAIT_SECONDS), *SERVICES, label='旧版の起動', timeout=WAIT_SECONDS + 120)
-    verify_running(deployment.old, '', minimum)
+    verify_running(deployment.old, 'root', minimum)
 
 
 STEPS = ('snapshot', 'check', 'backup', 'stop', 'own', 'start', 'secrets', 'rollback')
