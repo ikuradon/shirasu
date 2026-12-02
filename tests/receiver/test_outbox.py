@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from shirasu.outbox import MAX_ATTEMPTS, Outbox, event_id_prefix, read_event, read_history, read_status
+from tests.posting_helpers import seed_sent
 
 
 def signed_note(event_id):
@@ -232,6 +233,15 @@ class OutboxTests(unittest.TestCase):
         box.close()
         self.assertEqual(read_status(self.path, now=15), expected)
 
+    def test_status_values_are_saved_together_or_not_at_all(self):
+        box = self.open()
+        box.set_status_many({'running': True, 'heartbeat': 10}, 10)
+        with self.assertRaises(ValueError):
+            box.set_status_many({'running': False, 'heartbeat': float('nan')}, 11)
+        with self.assertRaises(ValueError):
+            box.set_status_many({'running': False, '': 1}, 11)
+        self.assertEqual(box.snapshot(12)['status'], {'running': True, 'heartbeat': 10})
+
     def test_read_status_never_creates_missing_database(self):
         self.path.parent.mkdir()
         with self.assertRaises(sqlite3.OperationalError):
@@ -240,12 +250,12 @@ class OutboxTests(unittest.TestCase):
 
     def test_seeded_history_is_deduplicated_and_does_not_replace_local_queue(self):
         box = self.open(max_age_seconds=10)
-        self.assertTrue(box.seed_sent('published', signed_note('historical'), 'historical', 0, 100))
-        self.assertFalse(box.seed_sent('published', signed_note('replacement'), 'replacement', 50, 100))
+        self.assertTrue(seed_sent(box, 'published', signed_note('historical'), 'historical', 0, 100))
+        self.assertFalse(seed_sent(box, 'published', signed_note('replacement'), 'replacement', 50, 100))
         self.assertEqual(self.enqueue(box, 'published', 101, 'newly-signed'), 'duplicate')
         self.assertIsNone(box.next_due(101))
         self.enqueue(box, 'local', 101)
-        self.assertFalse(box.seed_sent('local', signed_note('remote'), 'remote', 50, 102))
+        self.assertFalse(seed_sent(box, 'local', signed_note('remote'), 'remote', 50, 102))
         self.assertEqual(box.next_due(102)['event_id'], 'local-event')
         box.close()
         restarted = self.open(max_age_seconds=10)

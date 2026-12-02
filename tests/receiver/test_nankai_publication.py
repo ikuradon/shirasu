@@ -151,7 +151,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
                                      issued_at=ISSUED_AT.replace(minute=10 if enabled else 20))
                 with patch.object(main, 'image_entry', side_effect=AssertionError('No image input')), \
                         patch.object(ImagePublisher, 'url', side_effect=AssertionError('No image URL')):
-                    self.assertEqual(await self.service.accept(report), 'buffered')
+                    self.assertEqual(self.service.accept(report), 'buffered')
                     self.assertIsNone(self.outbox.next_due(self.clock()))
                     self.assertTrue(await self.service.publish_one())
                     event = self.nostr.send.await_args.args[0]
@@ -171,7 +171,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         for count, index in enumerate(reversed(range(len(chunks))), start=1):
             report = nankai_page(chunks[index], number=index + 1, total=len(chunks))
             received.append(report)
-            self.assertEqual(await self.service.accept(report), 'buffered')
+            self.assertEqual(self.service.accept(report), 'buffered')
             if count < len(chunks):
                 self.assertFalse(await self.service.publish_one())
                 self.nostr.build_event.assert_not_called()
@@ -183,7 +183,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
                 dcr.NankaiTroughEarthquake.completed = False
                 nankai_page(b'unrelated', number=1, total=2,
                             issued_at=datetime(2026, 11, 10, 1, tzinfo=UTC))
-                self.assertEqual(await self.service.accept(report), 'duplicate')
+                self.assertEqual(self.service.accept(report), 'duplicate')
             else:
                 self.assertTrue(await self.service.publish_one())
                 event = self.nostr.send.await_args.args[0]
@@ -199,7 +199,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         saved = event.as_json()
         self.reopen(images=False)
         for report in received:
-            self.assertEqual(await self.service.accept(report), 'duplicate')
+            self.assertEqual(self.service.accept(report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
         rows = self.outbox.connection.execute('SELECT event_json FROM events').fetchall()
         self.assertEqual([row['event_json'] for row in rows], [saved])
@@ -208,8 +208,8 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.reopen(images=False)
         pages = (nankai_page(b'FIRST', number=1, total=2), nankai_page(b'SECOND', number=2, total=2))
         for page in pages:
-            self.assertEqual(await self.service.accept(page), 'buffered')
-        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+            self.assertEqual(self.service.accept(page), 'buffered')
+        with patch('shirasu.service.nankai_summary', side_effect=ValueError('broken summary')):
             self.assertTrue(await self.service.publish_one())
         self.assertTrue(await self.service.publish_one())
         self.assertFalse(await self.service.publish_one())
@@ -219,20 +219,20 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(content.endswith('NMEA: ' + page.nmea))
         self.assertEqual(self.service.state['text_fallbacks'], 1)
         for page in pages:
-            self.assertEqual(await self.service.accept(page), 'duplicate')
+            self.assertEqual(self.service.accept(page), 'duplicate')
         self.assertFalse(await self.service.publish_one())
 
     async def test_pages_arriving_after_a_failed_summary_are_posted_as_text(self):
         self.reopen(images=False)
         pages = [nankai_page(b'FIRST', number=1, total=3), nankai_page(b'SECOND', number=2, total=3)]
         for page in pages:
-            await self.service.accept(page)
+            self.service.accept(page)
         self.clock.now += 180
-        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+        with patch('shirasu.service.nankai_summary', side_effect=ValueError('broken summary')):
             self.assertTrue(await self.service.publish_one())
         late = nankai_page(b'THIRD', number=3, total=3)
-        self.assertEqual(await self.service.accept(late), 'queued')
-        self.assertEqual(await self.service.accept(pages[0]), 'duplicate')
+        self.assertEqual(self.service.accept(late), 'queued')
+        self.assertEqual(self.service.accept(pages[0]), 'duplicate')
         while await self.service.publish_one():
             pass
         contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
@@ -246,14 +246,14 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_late_page_text_does_not_depend_on_the_decoder_assembly(self):
         self.reopen(images=False)
         first = nankai_page(b'FIRST', number=1, total=2)
-        await self.service.accept(first)
+        self.service.accept(first)
         self.clock.now += 180
-        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+        with patch('shirasu.service.nankai_summary', side_effect=ValueError('broken summary')):
             self.assertTrue(await self.service.publish_one())
         # As after a restart: the decoder no longer holds the first page.
         dcr.NankaiTroughEarthquake.reports = {}
         late = nankai_page(b'SECOND', number=2, total=2)
-        self.assertEqual(await self.service.accept(late), 'queued')
+        self.assertEqual(self.service.accept(late), 'queued')
         while await self.service.publish_one():
             pass
         content = self.nostr.send.await_args.args[0].content()
@@ -264,13 +264,13 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_summary_pages_keep_their_issuance_context(self):
         self.reopen(images=False)
         first = nankai_page('訓練の本文'.encode(), number=1, total=2)
-        await self.service.accept(first)
+        self.service.accept(first)
         self.clock.now += 180
         self.assertTrue(await self.service.publish_one())
         self.assertIn('【本文未受信】', self.nostr.send.await_args.args[0].content())
         second = nankai_page('続きです'.encode(), number=2, total=2)
-        self.assertEqual(await self.service.accept(second), 'buffered')
-        with patch('shirasu.reports.nankai.nankai_summary', side_effect=ValueError('broken summary')):
+        self.assertEqual(self.service.accept(second), 'buffered')
+        with patch('shirasu.service.nankai_summary', side_effect=ValueError('broken summary')):
             self.assertTrue(await self.service.publish_one())
         self.assertFalse(await self.service.publish_one())
         # The first page was already listed by the missing-page notice.
@@ -284,7 +284,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_page_notice_restores_a_damaged_text_column_from_the_frame(self):
         self.reopen(images=False)
         first = nankai_page(b'FIRST', number=1, total=2)
-        await self.service.accept(first)
+        self.service.accept(first)
         with self.outbox.connection:
             self.outbox.connection.execute("UPDATE nankai_reports SET text = 'FIRST'")
         self.clock.now += 180
@@ -297,7 +297,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         first = nankai_page(b'FIRST', number=1, total=3)
         second = nankai_page(b'SECOND', number=2, total=3)
         for page in (first, second):
-            await self.service.accept(page)
+            self.service.accept(page)
         with self.outbox.connection:
             self.outbox.connection.execute("UPDATE nankai_reports SET nmea = '$QZQSM,55,broken*00' WHERE page = 1")
         self.clock.now += 180
@@ -310,10 +310,10 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_corrupt_saved_page_does_not_stop_publication_or_backups(self):
         self.reopen(images=False)
         first, second = nankai_page(b'FIRST', number=1, total=2), nankai_page(b'SECOND', number=2, total=2)
-        await self.service.accept(first)
+        self.service.accept(first)
         with self.outbox.connection:
             self.outbox.connection.execute("UPDATE nankai_reports SET text = 'FIRST' WHERE page = 1")
-        await self.service.accept(second)
+        self.service.accept(second)
         self.assertTrue(await self.service.publish_one())
         self.assertFalse(await self.service.publish_one())
         self.assertIn('NMEA: ' + second.nmea, self.nostr.send.await_args.args[0].content())
@@ -324,7 +324,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         pages = [nankai_page(b'FIRST', number=1, total=3), nankai_page(b'SECOND', number=2, total=3),
                  nankai_page(b'THIRD', number=3, total=3)]
         for page in pages:
-            await self.service.accept(page)
+            self.service.accept(page)
         self.assertTrue(await self.service.publish_one())
         self.assertFalse(await self.service.publish_one())
         with self.outbox.connection:
@@ -340,13 +340,13 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
                          [(1, b'FIRST' + bytes(13)), (3, b'THIRD' + bytes(13))])
         # Including the removed page: a completed issuance is not posted again.
         for page in pages[1:]:
-            self.assertEqual(await self.service.accept(page), 'duplicate')
+            self.assertEqual(self.service.accept(page), 'duplicate')
         self.assertFalse(await self.service.publish_one())
         validate_storage(self.outbox.connection)
 
     async def test_notified_page_damaged_later_does_not_leave_an_empty_collection(self):
         self.reopen(images=False)
-        await self.service.accept(nankai_page(b'FIRST', number=1, total=2))
+        self.service.accept(nankai_page(b'FIRST', number=1, total=2))
         self.clock.now += 180
         self.assertTrue(await self.service.publish_one())
         with self.outbox.connection:
@@ -355,17 +355,17 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         await self.service.monitor()
         validate_storage(self.outbox.connection)
         late = nankai_page(b'SECOND', number=2, total=2)
-        self.assertEqual(await self.service.accept(late), 'queued')
+        self.assertEqual(self.service.accept(late), 'queued')
         self.assertTrue(await self.service.publish_one())
         self.assertIn('SECOND', self.nostr.send.await_args.args[0].content())
 
     async def test_timeout_notifies_once_without_a_fragment_then_late_completion_posts_full_text(self):
         self.reopen(images=False)
         first = nankai_page(b'PARTIAL_TEXT_ONLY', number=1, total=2)
-        self.assertEqual(await self.service.accept(first), 'buffered')
+        self.assertEqual(self.service.accept(first), 'buffered')
         self.assertFalse(await self.service.publish_one())
         self.clock.now += 100
-        self.assertEqual(await self.service.accept(first), 'duplicate')
+        self.assertEqual(self.service.accept(first), 'duplicate')
         self.reopen(images=False)
         self.clock.now = 1179.9
         self.assertFalse(await self.service.publish_one())
@@ -381,10 +381,10 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
 
         self.reopen(images=False)
         self.clock.now += 20
-        self.assertEqual(await self.service.accept(first), 'duplicate')
+        self.assertEqual(self.service.accept(first), 'duplicate')
         self.assertFalse(await self.service.publish_one())
         last = nankai_page(b'COMPLETED', number=2, total=2)
-        self.assertEqual(await self.service.accept(last), 'buffered')
+        self.assertEqual(self.service.accept(last), 'buffered')
         self.assertTrue(await self.service.publish_one())
         completed = self.nostr.send.await_args.args[0]
         self.assertIn('【追加更新】', completed.content())
@@ -392,7 +392,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('【本文未受信】', completed.content())
         for report in (first, last):
             self.assertIn('NMEA: ' + report.nmea, completed.content())
-            self.assertEqual(await self.service.accept(report), 'duplicate')
+            self.assertEqual(self.service.accept(report), 'duplicate')
         self.assertEqual([tag.to_vec() for tag in completed.tags()], hashtag_tags(completed))
         self.assertFalse(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_count, 2)
@@ -401,22 +401,22 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.reopen(max_pending=2)
         page = nankai_page(b'PARTIAL_TEXT_ONLY', number=1, total=2)
         typhoon = encoded_fixtures.report()
-        self.assertEqual(await self.service.accept(page), 'buffered')
-        self.assertEqual(await self.service.accept(typhoon), 'buffered')
+        self.assertEqual(self.service.accept(page), 'buffered')
+        self.assertEqual(self.service.accept(typhoon), 'buffered')
         self.assertEqual(self.outbox.pending_count(), 2)
         immediate = azarashi.decode(service_helpers.MARINE_NMEA, timestamp=ISSUED_AT)
-        self.assertEqual(await self.service.accept(immediate), 'full')
-        self.assertEqual(await self.service.accept(page), 'duplicate')
-        self.assertEqual(await self.service.accept(typhoon), 'duplicate')
+        self.assertEqual(self.service.accept(immediate), 'full')
+        self.assertEqual(self.service.accept(page), 'duplicate')
+        self.assertEqual(self.service.accept(typhoon), 'duplicate')
         self.assertEqual(self.outbox.pending_count(), 2)
         self.assertEqual(self.service.state['dropped_full'], 1)
 
     async def test_cancellation_is_immediate_and_suppresses_unfinished_original_text(self):
         original = nankai_page(b'UNFINISHED_TEXT', number=1, total=2)
-        self.assertEqual(await self.service.accept(original), 'buffered')
+        self.assertEqual(self.service.accept(original), 'buffered')
         self.assertFalse(await self.service.publish_one())
         cancelled = nankai_page(b'CANCEL_FRAGMENT', number=1, total=2, information=2)
-        self.assertEqual(await self.service.accept(cancelled), 'buffered')
+        self.assertEqual(self.service.accept(cancelled), 'buffered')
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
         self.assertIn('【取消】', event.content())
@@ -437,16 +437,16 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.outbox.enqueue(main.report_key(report), old_json, old_event.id().to_hex(), self.clock())
         self.assertNotEqual(old_content, report_message(report))
         with patch.object(ImagePublisher, 'url', side_effect=AssertionError('Keep saved image URL')):
-            self.assertEqual(await self.service.accept(report), 'duplicate')
+            self.assertEqual(self.service.accept(report), 'duplicate')
             self.assertEqual(self.outbox.next_due(self.clock())['event_json'], old_json)
             self.nostr.send.side_effect = main.DeliveryError('relay unavailable')
             self.assertTrue(await self.service.publish_one())
             self.reopen()
             self.clock.now += 2
             self.nostr.send.side_effect = None
-            self.assertEqual(await self.service.accept(report), 'duplicate')
+            self.assertEqual(self.service.accept(report), 'duplicate')
             self.assertTrue(await self.service.publish_one())
-            self.assertEqual(await self.service.accept(report), 'duplicate')
+            self.assertEqual(self.service.accept(report), 'duplicate')
             self.assertFalse(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_count, 2)
         for call in self.nostr.send.await_args_list:

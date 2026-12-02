@@ -1,5 +1,6 @@
 """Blocking gpsd reader intended to run in a dedicated worker thread."""
 
+import contextlib
 import logging
 import socket
 import threading
@@ -114,8 +115,6 @@ class GpsdReceiver:
         with self._socket_lock:
             sock = self._socket
         if sock is not None:
-            try:
+            # The read thread may have closed the socket in the meantime.
+            with contextlib.suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                # The read thread may have closed the socket in the meantime.
-                pass

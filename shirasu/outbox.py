@@ -17,6 +17,8 @@ import time
 
 SCHEMA_VERSION = 2
 DEFAULT_RETRY_MAX_AGE_SECONDS = 3600
+DEFAULT_DEDUP_SECONDS = 86400
+DEFAULT_MAX_PENDING = 1000
 # A failed event is retried until RETRY_MAX_AGE_SECONDS or this many failed
 # attempts, whichever comes first, so the FIFO head is never held forever.
 # With the backoff the 66th attempt comes 3603 seconds after the first when
@@ -97,7 +99,7 @@ def _snapshot(connection, identity, now):
 
 
 @contextmanager
-def _read_connection(path, identity):
+def read_connection(path, identity):
     """Open one read-only snapshot shared by all queries in an inspection."""
     uri = Path(path).resolve().as_uri() + '?mode=ro'
     connection = sqlite3.connect(uri, uri=True, timeout=5)
@@ -124,7 +126,7 @@ def _read_connection(path, identity):
 def read_status(path, now=None, identity=None):
     """Read saved state without creating a database or changing any records."""
     now = _timestamp(time.time() if now is None else now)
-    with _read_connection(path, identity) as (connection, identity):
+    with read_connection(path, identity) as (connection, identity):
         return _snapshot(connection, identity, now)
 
 
@@ -138,7 +140,7 @@ def read_history(path, *, state=None, limit=20, identity=None):
         raise ValueError('state must be pending, sent, expired, rejected, corrupt, or None')
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
         raise ValueError('limit must be an integer between 1 and 1000')
-    with _read_connection(path, identity) as (connection, identity):
+    with read_connection(path, identity) as (connection, identity):
         condition = 'identity = ?'
         parameters = [identity]
         if state is not None:
@@ -166,7 +168,7 @@ def event_id_prefix(value):
 def read_event(path, event_id, *, identity=None):
     """Read one saved event without changing delivery or retention state."""
     prefix = event_id_prefix(event_id)
-    with _read_connection(path, identity) as (connection, identity):
+    with read_connection(path, identity) as (connection, identity):
         # Prefixes are validated as hexadecimal, so LIKE has no caller-supplied
         # wildcard characters. A full ID always uses an exact comparison.
         comparison = 'event_id = ?' if len(prefix) == 64 else 'event_id LIKE ?'
@@ -184,8 +186,8 @@ def read_event(path, event_id, *, identity=None):
 
 
 class Outbox:
-    def __init__(self, path, identity, dedup_seconds=86400, max_age_seconds=DEFAULT_RETRY_MAX_AGE_SECONDS,
-                 max_pending=1000):
+    def __init__(self, path, identity, dedup_seconds=DEFAULT_DEDUP_SECONDS,
+                 max_age_seconds=DEFAULT_RETRY_MAX_AGE_SECONDS, max_pending=DEFAULT_MAX_PENDING):
         if not isinstance(identity, str) or not identity:
             raise ValueError('An identity is required')
         self.identity = identity
@@ -322,22 +324,6 @@ class Outbox:
                 ''', (self.identity,)).fetchone()[0]
         return pending
 
-    def seed_sent(self, key, event_json, event_id, created_at, now):
-        """Import a published event without replacing locally queued delivery state."""
-        now = _timestamp(now)
-        created_at = _timestamp(created_at)
-        if not all(isinstance(value, str) and value for value in (key, event_json, event_id)):
-            raise ValueError('key, event_json and event_id must be nonempty strings')
-        with self.connection:
-            cursor = self.connection.execute('''
-                INSERT OR IGNORE INTO events
-                    (identity, key, event_json, event_id, state,
-                     created_at, last_seen, next_attempt_at, sent_at)
-                VALUES (?, ?, ?, ?, 'sent', ?, ?, ?, ?)
-            ''', (self.identity, key, event_json, event_id, created_at, now,
-                  created_at, created_at))
-            return bool(cursor.rowcount)
-
     def next_due(self, now):
         """Return the FIFO head only when due, so updates never overtake warnings."""
         now = _timestamp(now)
@@ -418,16 +404,22 @@ class Outbox:
             ''', (now, self.identity, key))
 
     def set_status(self, name, value, now):
+        self.set_status_many({name: value}, now)
+
+    def set_status_many(self, values, now):
+        """Save several status values in one transaction: all of them or, on error, none."""
         now = _timestamp(now)
-        if not isinstance(name, str) or not name:
-            raise ValueError('A status name is required')
-        value_json = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        rows = []
+        for name, value in values.items():
+            if not isinstance(name, str) or not name:
+                raise ValueError('A status name is required')
+            rows.append((self.identity, name, json.dumps(value, ensure_ascii=False, allow_nan=False), now))
         with self.connection:
-            self.connection.execute('''
+            self.connection.executemany('''
                 INSERT INTO status (identity, name, value, updated_at) VALUES (?, ?, ?, ?)
                 ON CONFLICT(identity, name) DO UPDATE
                 SET value = excluded.value, updated_at = excluded.updated_at
-            ''', (self.identity, name, value_json, now))
+            ''', rows)
 
     def snapshot(self, now):
         # Only this connection writes the database, so queries cannot interleave

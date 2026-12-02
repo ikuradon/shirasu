@@ -58,7 +58,7 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
             delivered.append((clock.now, event))
 
         nostr.send.side_effect = send
-        images = SimpleNamespace(url=Mock(side_effect=image_url),
+        images = SimpleNamespace(url=Mock(side_effect=image_url), mime='image/png',
                                  supports_nankai_topic=nankai_topics)
         with Outbox(':memory:', nostr.identity) as outbox:
             self.assertEqual(outbox.connection.execute('PRAGMA database_list').fetchone()[2], '')
@@ -84,7 +84,7 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
                     nmea, milliseconds = records[next_input]
                     report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(
                         milliseconds / 1000, UTC))
-                    result = await service.accept(report)
+                    result = service.accept(report)
                     receipts.append((next_input, result))
                     next_input += 1
                     if service.wake.is_set():

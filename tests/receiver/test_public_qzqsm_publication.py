@@ -70,8 +70,8 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(dcr.NankaiTroughEarthquake, 'extract_text_information',
                                   side_effect=AssertionError('Decoder assembly is not durable')):
                     for index, page in enumerate(order):
-                        self.assertEqual(await self.service.accept(page), 'buffered')
-                        self.assertEqual(await self.service.accept(page), 'duplicate')
+                        self.assertEqual(self.service.accept(page), 'buffered')
+                        self.assertEqual(self.service.accept(page), 'duplicate')
                         self.assertEqual(await self.service.publish_one(), index == len(order) - 1)
                         if index == 12:
                             self.reopen(images=not reverse)
@@ -82,7 +82,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                     saved = event.as_json()
                     self.reopen(images=not reverse)
                     for page in pages:
-                        self.assertEqual(await self.service.accept(page), 'duplicate')
+                        self.assertEqual(self.service.accept(page), 'duplicate')
                     self.assertFalse(await self.service.publish_one())
                     self.assertEqual(self.nostr.send.await_count, sent_before + 1)
                     row = self.outbox.connection.execute(
@@ -98,9 +98,9 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         missing = next(report for report in pages if report.page_number == 17)
         received = [report for report in pages if report.page_number != 17]
         for page in received:
-            self.assertEqual(await self.service.accept(page), 'buffered')
+            self.assertEqual(self.service.accept(page), 'buffered')
         self.clock.now = 1179.9
-        self.assertEqual(await self.service.accept(received[0]), 'duplicate')
+        self.assertEqual(self.service.accept(received[0]), 'duplicate')
         self.assertFalse(await self.service.publish_one())
         self.reopen(images=False)
         self.clock.now = 1180
@@ -117,7 +117,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.reopen(images=False)
         self.clock.now += 20
         self.assertFalse(await self.service.publish_one())
-        self.assertEqual(await self.service.accept(missing), 'buffered')
+        self.assertEqual(self.service.accept(missing), 'buffered')
         self.assertTrue(await self.service.publish_one())
         completed = self.nostr.send.await_args.args[0]
         self.assert_complete_body(completed, name, pages)
@@ -135,7 +135,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         for report in reports:
             with self.subTest(kind=type(report).__name__, nmea=report.nmea):
                 self.assertTrue(main.is_publishable(report))
-                self.assertEqual(await self.service.accept(report), 'queued')
+                self.assertEqual(self.service.accept(report), 'queued')
                 self.assertTrue(await self.service.publish_one())
                 event = self.nostr.send.await_args.args[0]
                 self.assertEqual(event.content(), f'{report}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
@@ -144,7 +144,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.nostr.send.await_count, 211)
         self.reopen(images=False)
         for report in reports:
-            self.assertEqual(await self.service.accept(report), 'duplicate')
+            self.assertEqual(self.service.accept(report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_count, 211)
 
@@ -182,7 +182,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                 nostr = service_helpers.fake_nostr()
                 with Outbox(Path(self.directory.name) / f'evacuation-{name}-{index}.sqlite3', nostr.identity) as box:
                     service = main.Service(nostr, box, asyncio.Event(), clock=self.clock, images=images)
-                    self.assertEqual(await service.accept(report), 'queued')
+                    self.assertEqual(service.accept(report), 'queued')
                     self.assertTrue(await service.publish_one())
                     event = nostr.send.await_args.args[0]
                     expected_content = (with_image(expected, images.url((image_entry(report),)))
@@ -193,7 +193,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                     if images is not self.images:
                         self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
                     saved = box.connection.execute('SELECT event_json FROM events').fetchone()['event_json']
-                    self.assertEqual(await service.accept(report), 'duplicate')
+                    self.assertEqual(service.accept(report), 'duplicate')
                     self.assertEqual(box.connection.execute('SELECT event_json FROM events').fetchone()['event_json'], saved)
                     self.assertFalse(await service.publish_one())
                     self.assertEqual(nostr.send.await_count, 1)
@@ -205,7 +205,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(legacy.content(), report_message(report))
         self.assertEqual(self.outbox.enqueue(main.report_key(report), legacy.as_json(),
                                             legacy.id().to_hex(), self.clock()), 'queued')
-        self.assertEqual(await self.service.accept(report), 'duplicate')
+        self.assertEqual(self.service.accept(report), 'duplicate')
         self.assertTrue(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_args.args[0].as_json(), legacy.as_json())
 

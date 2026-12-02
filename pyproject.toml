@@ -60,19 +60,14 @@ max-complexity = 10
 "image_service/render_preview.py" = ["C901"]
 "shirasu/backup.py" = ["C901"]
 "shirasu/backup_worker.py" = ["C901"]
-"shirasu/cli.py" = ["E501", "SIM115", "C901"]
+"shirasu/cli.py" = ["C901"]
 "shirasu/images/alt.py" = ["C901"]
-"shirasu/images/nankai.py" = ["E731", "C901"]
-"shirasu/images/protocol.py" = ["E501"]
-"shirasu/images/publication.py" = ["B904"]
-"shirasu/inspection.py" = ["B905"]
-"shirasu/metrics.py" = ["E501", "SIM105"]
+"shirasu/images/nankai.py" = ["C901"]
 "shirasu/preview.py" = ["C901"]
-"shirasu/receiver.py" = ["SIM105"]
 "shirasu/reports/dcx.py" = ["C901"]
-"shirasu/reports/nankai.py" = ["E501", "E731", "C901"]
-"shirasu/reports/typhoon.py" = ["E501", "C901"]
-"shirasu/service.py" = ["SIM105", "C901"]
+"shirasu/reports/nankai.py" = ["E501", "C901"]
+"shirasu/reports/typhoon.py" = ["C901"]
+"shirasu/service.py" = ["C901"]
 "tests/assets/test_dcx_ward_assets.py" = ["E501", "SIM117"]
 "tests/assets/test_flood_assets.py" = ["E501", "B905"]
 "tests/assets/test_municipality_assets.py" = ["E501"]
@@ -170,5 +165,9 @@ quote-style = "single"
 [tool.mypy]
 python_version = "3.12"
 files = ["shirasu"]
-ignore_missing_imports = true
 check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+# The only receiver dependency without type hints; azarashi ships its own.
+module = ["nostr_sdk", "nostr_sdk.*"]
+ignore_missing_imports = true

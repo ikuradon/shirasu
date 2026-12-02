@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
 import json
-import math
 from types import SimpleNamespace
 
 from azarashi.definitions.qzss.dcr.information_serial_code import information_serial_code
@@ -18,9 +17,10 @@ from azarashi.definitions.qzss.dcr.information_type import information_type
 from azarashi.definitions.qzss.dcr.report_classification import report_classification
 from azarashi.reports.dcr import NankaiTroughEarthquake
 
-from shirasu.images.protocol import _nmea
+from shirasu.common import DEFAULT_COLLECTION_WAIT_SECONDS, JST, finite_timestamp
+from shirasu.images.protocol import validate_nmea
 from shirasu.outbox import report_key
-from shirasu.reports.format import JST, _header
+from shirasu.reports.format import report_header
 from shirasu.reports.publication import post_message
 
 
@@ -43,12 +43,6 @@ GROUPS_TABLE = '''
     )
 '''
 REPORT_STATES = ('pending', 'done', 'superseded', 'expired')
-
-
-def _finite(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError('A finite timestamp is required')
-    return float(value)
 
 
 def _group_key(issued, classification, information, serial, total):
@@ -95,9 +89,9 @@ class NankaiBatch:
 
 
 class NankaiCollector:
-    def __init__(self, outbox, wait_seconds=180):
+    def __init__(self, outbox, wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS):
         self.outbox, self.connection, self.identity = outbox, outbox.connection, outbox.identity
-        self.wait_seconds = _finite(wait_seconds)
+        self.wait_seconds = finite_timestamp(wait_seconds)
         if not 0 < self.wait_seconds <= 300:
             raise ValueError('Nankai collection wait must be in (0, 300] seconds')
         if outbox.max_age_seconds and self.wait_seconds >= outbox.max_age_seconds:
@@ -159,14 +153,11 @@ class NankaiCollector:
 
     def maintain(self, now):
         with self.connection:
-            self._maintain(_finite(now))
+            self._maintain(finite_timestamp(now))
 
     def pending_count(self):
         return self.connection.execute("SELECT COUNT(*) FROM nankai_reports WHERE identity=? AND state='pending'",
                                        (self.identity,)).fetchone()[0]
-
-    def has_pending(self):
-        return bool(self.pending_count())
 
     def waiting_count(self):
         return self.connection.execute('''SELECT COUNT(*) FROM nankai_reports r JOIN nankai_groups g
@@ -186,7 +177,7 @@ class NankaiCollector:
             (self.identity, classification, issued, issued, information))
 
     def accept(self, report, now):
-        now = _finite(now)
+        now = finite_timestamp(now)
         try:
             group, issued, classification, information, serial, page, total, received_ms = _metadata(report)
         except (AttributeError, TypeError, ValueError, OverflowError):
@@ -324,7 +315,7 @@ class NankaiCollector:
         return removed
 
     def due(self, now):
-        now = _finite(now)
+        now = finite_timestamp(now)
         with self.connection:
             self._maintain(now)
             groups = self.connection.execute('''SELECT g.* FROM nankai_groups g WHERE identity=? AND state='active'
@@ -364,7 +355,7 @@ class NankaiCollector:
         return None
 
     def complete(self, batch, event_json, event_id, now):
-        now = _finite(now)
+        now = finite_timestamp(now)
         if not all(isinstance(value, str) and value for value in (event_json, event_id)):
             raise ValueError('A signed event and its ID are required')
         with self.connection:
@@ -407,7 +398,7 @@ class NankaiCollector:
         whose frame is damaged is removed so backups still verify.
         Returns how many unpublished pages were removed.
         """
-        now = _finite(now)
+        now = finite_timestamp(now)
         removed = 0
         with self.connection:
             group = self.connection.execute('SELECT * FROM nankai_groups WHERE identity=? AND group_key=?',
@@ -443,7 +434,7 @@ def _heading(batch, marker=''):
                                information_type_no=batch.information,
                                information_type=information_type[batch.information])
     at = datetime.fromtimestamp(batch.issued_at, UTC).astimezone(JST)
-    return [marker + _header(metadata, '南海トラフ地震関連情報'),
+    return [marker + report_header(metadata, '南海トラフ地震関連情報'),
             f'情報種別：{information_serial_code[batch.serial]}',
             f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST', '']
 
@@ -497,10 +488,13 @@ def nankai_summary(batch):
 
 def _stored_frame(sentence, received_ms):
     """Validate stored raw fields without instantiating the global assembler."""
-    _nmea(sentence)
+    validate_nmea(sentence)
     data = bytes.fromhex(sentence.split(',')[2].split('*')[0] + '0')
     value = int.from_bytes(data, 'big')
-    bits = lambda offset, width: (value >> (256 - offset - width)) & ((1 << width) - 1)
+
+    def bits(offset, width):
+        return (value >> (256 - offset - width)) & ((1 << width) - 1)
+
     crc = 0
     for bit in range(226):
         carry = (crc >> 23) ^ bits(bit, 1)
@@ -570,7 +564,7 @@ def validate_storage(connection):
                 or any(not isinstance(row[name], int) or row[name] < 0 for name in ('generation','batches'))):
             raise ValueError('Invalid Nankai group')
         for name in ('issued_at','first_at','last_seen'):
-            _finite(row[name])
+            finite_timestamp(row[name])
         try:
             issued = datetime.fromtimestamp(row['issued_at'], UTC)
         except (ValueError, OverflowError, OSError) as error:
@@ -578,7 +572,7 @@ def validate_storage(connection):
         if row['group_key'] != _group_key(issued,row['classification'],row['information_type'],row['serial'],row['total']):
             raise ValueError('Invalid Nankai group identity')
         if row['deadline'] is not None:
-            _finite(row['deadline'])
+            finite_timestamp(row['deadline'])
         if ((row['state'] != 'active' and row['deadline'] is not None)
                 or (row['state'] == 'active' and not row['notified'] and row['deadline'] is None)
                 or (row['deadline'] is not None and row['deadline'] < row['first_at'])):
@@ -592,7 +586,7 @@ def validate_storage(connection):
                 or not isinstance(row['generation'], int) or not 0 <= row['generation'] <= group['generation']):
             raise ValueError('Invalid stored Nankai report')
         for name in ('created_at','last_seen'):
-            _finite(row[name])
+            finite_timestamp(row[name])
         _check_stored(row, group)
         if row['state'] in ('pending','done'):
             slot = (row['identity'],row['group_key'],row['page'])

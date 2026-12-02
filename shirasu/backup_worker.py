@@ -19,6 +19,8 @@ import time
 import uuid
 
 from shirasu.backup import create_backup, verify_backup
+from shirasu.common import DEFAULT_BACKUP_DIR, DEFAULT_STATE_PATH, backup_dir, clean_text, state_path
+from shirasu.health import HEARTBEAT_STALE_SECONDS
 
 
 logger = logging.getLogger('shirasu.backup')
@@ -28,8 +30,8 @@ HEARTBEAT_SECONDS = 30
 
 @dataclass(frozen=True)
 class Settings:
-    state_path: str = 'state/shirasu.sqlite3'
-    backup_dir: str = 'backups/auto'
+    state_path: str = DEFAULT_STATE_PATH
+    backup_dir: str = DEFAULT_BACKUP_DIR
     interval_seconds: int = 3600
     keep_count: int = 168
     retry_seconds: int = 60
@@ -45,8 +47,8 @@ class Settings:
     def load(cls, environ=None):
         env = os.environ if environ is None else environ
         return cls(
-            state_path=env.get('SHIRASU_STATE_PATH', 'state/shirasu.sqlite3'),
-            backup_dir=env.get('SHIRASU_BACKUP_DIR', 'backups/auto'),
+            state_path=state_path(env),
+            backup_dir=backup_dir(env),
             interval_seconds=int(env.get('SHIRASU_BACKUP_INTERVAL_SECONDS', '3600')),
             keep_count=int(env.get('SHIRASU_BACKUP_KEEP_COUNT', '168')),
         )
@@ -60,7 +62,7 @@ def _timestamp(value):
         return False
 
 
-def _read_status(directory):
+def read_status(directory):
     try:
         with (Path(directory) / 'status.json').open(encoding='utf-8') as handle:
             raw = handle.read(65537)
@@ -85,7 +87,7 @@ def _read_status(directory):
         return None
 
 
-def _archive_path(directory, name):
+def archive_path(directory, name):
     if not isinstance(name, str) or ARCHIVE_NAME.fullmatch(name) is None:
         return None
     path = Path(directory) / name
@@ -95,20 +97,25 @@ def _archive_path(directory, name):
         return None
 
 
+def state_healthy(state, now, directory, interval_seconds):
+    """Judge one saved status (from read_status) at now; shared with the metrics exporter."""
+    success = state.get('last_success')
+    return bool(
+        state['running'] and 0 <= now - state['heartbeat'] <= HEARTBEAT_STALE_SECONDS
+        and _timestamp(success) and 0 <= now - success <= interval_seconds + 120
+        and (state.get('last_attempt') is None or state['last_attempt'] <= now)
+        and not state.get('last_error') and not state.get('retention_error')
+        and archive_path(directory, state.get('last_file')) is not None
+    )
+
+
 def healthy(settings, now=None):
     """Check saved worker state without creating files or taking a writer lock."""
     now = time.time() if now is None else now
-    state = _read_status(settings.backup_dir)
+    state = read_status(settings.backup_dir)
     if state is None or not _timestamp(now):
         return False
-    success = state.get('last_success')
-    return bool(
-        state['running'] and 0 <= now - state['heartbeat'] <= 90
-        and _timestamp(success) and 0 <= now - success <= settings.interval_seconds + 120
-        and (state.get('last_attempt') is None or state['last_attempt'] <= now)
-        and not state.get('last_error') and not state.get('retention_error')
-        and _archive_path(settings.backup_dir, state.get('last_file')) is not None
-    )
+    return state_healthy(state, now, settings.backup_dir, settings.interval_seconds)
 
 
 @contextmanager
@@ -125,8 +132,7 @@ def worker_lock(directory):
 
 
 def _error_text(error):
-    message = ' '.join(''.join(char if char.isprintable() else ' ' for char in str(error)).split())
-    return f'{type(error).__name__}: {message}'[:1000]
+    return f'{type(error).__name__}: {clean_text(error)}'[:1000]
 
 
 class Worker:
@@ -164,7 +170,7 @@ class Worker:
 
     def recover_schedule(self):
         """Only a verified recent success may defer the first backup after restart."""
-        previous = _read_status(self.directory)
+        previous = read_status(self.directory)
         now = self.clock()
         self.schedule(0)
         if previous is None:
@@ -176,7 +182,7 @@ class Worker:
         for name in ('last_attempt', 'last_success', 'last_file', 'last_error', 'retention_error'):
             self.state[name] = previous.get(name)
         success = self.state['last_success']
-        path = _archive_path(self.directory, self.state['last_file'])
+        path = archive_path(self.directory, self.state['last_file'])
         if not _timestamp(success) or path is None:
             self.state['last_success'] = None
             return
@@ -195,12 +201,12 @@ class Worker:
         # The just-verified archive is always retained, even after clock rollback.
         source = Path(self.settings.state_path).resolve()
         candidates = [path for path in self.directory.iterdir()
-                      if path != current and _archive_path(self.directory, path.name) is not None
+                      if path != current and archive_path(self.directory, path.name) is not None
                       and path.resolve() != source]
         candidates.sort(key=lambda path: path.name, reverse=True)
         removed = 0
         for path in candidates[max(0, self.settings.keep_count - 1):]:
-            if _archive_path(self.directory, path.name) is not None:
+            if archive_path(self.directory, path.name) is not None:
                 path.unlink()
                 removed += 1
         return removed

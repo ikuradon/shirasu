@@ -1,6 +1,11 @@
 """Pure health evaluation shared by the receiver CLI and metrics exporter."""
 
 
+# A heartbeat, receipt or pending report older than this is stale. The receiver
+# compares with <, the backup worker with <=; keep each comparison as it is.
+HEARTBEAT_STALE_SECONDS = 90
+
+
 def delivery_error_active(snapshot):
     """Whether the last delivery error still stands.
 
@@ -20,7 +25,7 @@ def healthy(snapshot, now):
     heartbeat = state.get('heartbeat', 0)
     pending_age = snapshot.get('oldest_pending_age_seconds')
     return bool(state.get('running') and state.get('gpsd_connected')
-                and state.get('relay_connected') and 0 <= now - heartbeat < 90
-                and 0 <= now - state.get('last_received', 0) < 90
+                and state.get('relay_connected') and 0 <= now - heartbeat < HEARTBEAT_STALE_SECONDS
+                and 0 <= now - state.get('last_received', 0) < HEARTBEAT_STALE_SECONDS
                 and not delivery_error_active(snapshot)
-                and (pending_age is None or pending_age < 90))
+                and (pending_age is None or pending_age < HEARTBEAT_STALE_SECONDS))

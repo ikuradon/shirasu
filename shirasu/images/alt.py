@@ -5,20 +5,20 @@ extent. It performs no rendering, signing, configuration or network access.
 """
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 
 import azarashi
 from azarashi.definitions.camf.a4_hazard_category_and_type import a4_hazard_type
 from azarashi.definitions.qzss.dcr.marine_warning_code import marine_warning_code
 from azarashi.reports import dcr, dcx
 
+from shirasu.common import JST
 from shirasu.images.nankai import header as nankai_header
 from shirasu.images.nankai import is_nankai_entry
-from shirasu.images.protocol import _records
+from shirasu.images.protocol import image_records
 
 
 DEFAULT_IMAGE_ALT = 'みちびき受信通報の図'
-JST = timezone(timedelta(hours=9))
 _DCR_TITLES = {
     dcr.EarthquakeEarlyWarning: '緊急地震速報', dcr.Hypocenter: '震源情報',
     dcr.SeismicIntensity: '震度情報', dcr.Tsunami: '津波情報',
@@ -64,10 +64,11 @@ def _release(report):
         value = report.tsunami_warning_code_raw
         return ('all' if value == 2 else 'none') if _known(value, range(1, 6)) else 'unknown'
     if isinstance(report, (dcr.Flood, dcr.Marine)):
-        flood = isinstance(report, dcr.Flood)
         if isinstance(report, dcr.Flood):
+            flood = True
             values, regions = report.flood_warning_levels_raw, report.flood_forecast_regions_raw
         else:
+            flood = False
             values, regions = report.marine_warning_codes_raw, report.marine_forecast_regions_raw
         known = range(1, 5) if flood else marine_warning_code
         if (not isinstance(values, (list, tuple)) or not isinstance(regions, (list, tuple))
@@ -185,7 +186,7 @@ def image_alt_text(entries):
     Nankai uses validated raw headers, so this extra decode never touches
     azarashi's process-wide, concurrently used Nankai text assembly.
     """
-    records = _records(entries)
+    records = image_records(entries)
     facts = []
     try:
         for entry in records:

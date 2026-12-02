@@ -55,7 +55,8 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
             image_inputs[url] = tuple(entries)
             return url
 
-        images = SimpleNamespace(url=Mock(side_effect=image_url), supports_nankai_topic=nankai_topics)
+        images = SimpleNamespace(url=Mock(side_effect=image_url), mime='image/png',
+                                 supports_nankai_topic=nankai_topics)
         with Outbox(':memory:', nostr.identity) as outbox:
             self.assertEqual(outbox.connection.execute('PRAGMA database_list').fetchone()[2], '')
             service = main.Service(nostr, outbox, asyncio.Event(), clock=clock, images=images,
@@ -70,7 +71,7 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
             for nmea, milliseconds in records:
                 report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(
                     milliseconds / 1000, UTC))
-                result = await service.accept(report)
+                result = service.accept(report)
                 self.assertIn(result, ('queued', 'buffered', 'duplicate', 'ignored'))
                 await drain()
             clock.now = 180.
