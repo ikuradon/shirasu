@@ -1,5 +1,5 @@
 import copy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
@@ -58,7 +58,7 @@ def report(index=0, changes=(), received_ms=None, satellite=None):
         for char in body:
             checksum ^= ord(char)
         nmea = f'${body}*{checksum:02X}'
-    return azarashi.decode(nmea, timestamp=datetime.fromtimestamp((ms if received_ms is None else received_ms) / 1000, timezone.utc))
+    return azarashi.decode(nmea, timestamp=datetime.fromtimestamp((ms if received_ms is None else received_ms) / 1000, UTC))
 
 
 def signed_note(event_id='summary-event'):
@@ -250,8 +250,8 @@ class TyphoonCollectorTests(unittest.TestCase):
 
     def test_new_year_cancellation_supersedes_previous_year_issue(self):
         box, collector = self.open()
-        december = int(datetime(2026, 12, 31, 23, 55, tzinfo=timezone.utc).timestamp() * 1000)
-        january = int(datetime(2027, 1, 1, 0, 5, tzinfo=timezone.utc).timestamp() * 1000)
+        december = int(datetime(2026, 12, 31, 23, 55, tzinfo=UTC).timestamp() * 1000)
+        january = int(datetime(2027, 1, 1, 0, 5, tzinfo=UTC).timestamp() * 1000)
         original = report(changes=((21, 4, 12), (25, 5, 31), (30, 5, 23),
                                    (53, 5, 31), (58, 5, 23)), received_ms=december)
         cancel = report(changes=((21, 4, 1), (25, 5, 1), (30, 5, 0),

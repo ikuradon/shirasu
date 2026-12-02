@@ -21,6 +21,7 @@ import zlib
 
 from azarashi.definitions.qzss.dcr.flood_forecast_region import flood_forecast_region
 
+
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = 'https://www.jmbsc.or.jp/jp/online/joho-sample/tech-sira_20260520/tech-sira_20260520_flood_risk_map_all.zip'
 SOURCE_SHA256 = 'bad789ae3413787d709b74896ed74da88f2416f3f352ca9a37877e8c9130e220'

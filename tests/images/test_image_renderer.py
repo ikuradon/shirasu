@@ -1,6 +1,6 @@
 """Renderer contract tests, also runnable outside the lightweight daemon image."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 import importlib.util
 import json
@@ -10,13 +10,15 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from shirasu.images.protocol import make_path
 from image_service.app import app
+from shirasu.images.protocol import make_path
+
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
-    from image_service import render as renderer
     from azarashi.reports import dcr
+
+    from image_service import render as renderer
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = json.loads((ROOT / 'image_service/examples/typhoon.json').read_text())
@@ -293,7 +295,7 @@ class RendererTests(unittest.TestCase):
             renderer.render([TYPHOON[0], (changed, TYPHOON[0][1] + 1)])
 
     def test_month_year_rollover_uses_receipt_context(self):
-        receipt = int(datetime(2026, 12, 31, 12, 55, tzinfo=timezone.utc).timestamp() * 1000)
+        receipt = int(datetime(2026, 12, 31, 12, 55, tzinfo=UTC).timestamp() * 1000)
         # report 12/31 12:50 UTC, forecast 1/1 12:00 UTC
         sentence = change_fields(TYPHOON[1][0], [(21, 4, 12), (25, 5, 31),
                                                 (53, 5, 1), (58, 5, 12), (63, 6, 0)])

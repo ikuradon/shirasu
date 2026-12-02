@@ -8,7 +8,9 @@ import tempfile
 import unittest
 
 from azarashi.definitions.qzss.dcr.coastal_region import coastal_region_en
+
 from tools.assets.prepare_nwp_assets import coordinate, parse_points, prepare
+
 
 ASSETS = Path(__file__).resolve().parents[2] / 'image_service/assets/preview'
 

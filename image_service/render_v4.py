@@ -6,10 +6,10 @@ from azarashi.reports import dcr
 from matplotlib import patheffects
 from matplotlib.text import Text
 
+from image_service import map_v4
 from image_service import render as v1
 from image_service import render_v2 as v2
 from image_service import render_v3 as v3
-from image_service import map_v4
 from image_service.weather_map_v4 import weather_plan
 
 

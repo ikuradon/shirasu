@@ -1,17 +1,20 @@
 """Point-map previews preserve received details around the shared locator."""
 
+from datetime import UTC
 import importlib.util
 import unittest
 from unittest.mock import patch
 
 from tests.images import test_image_renderer as helpers
-from tests.images.test_image_renderer_v3 import sample, changed
+from tests.images.test_image_renderer_v3 import changed, sample
+
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from matplotlib.text import Text
     from matplotlib.transforms import Bbox
     import numpy as np
+
     from image_service import preview_context as context
     from image_service import preview_points as points
     from image_service import render as base
@@ -111,8 +114,8 @@ class PreviewPointTests(unittest.TestCase):
                 points.draw_typhoon(self.figure(), base._decode(helpers.TYPHOON))
 
     def test_typhoon_year_rollover_keeps_the_received_year(self):
-        from datetime import datetime, timezone
-        receipt = int(datetime(2026, 12, 31, 12, 55, tzinfo=timezone.utc).timestamp() * 1000)
+        from datetime import datetime
+        receipt = int(datetime(2026, 12, 31, 12, 55, tzinfo=UTC).timestamp() * 1000)
         sentence = helpers.change_fields(helpers.TYPHOON[1][0], [(21, 4, 12), (25, 5, 31),
                                             (53, 5, 1), (58, 5, 12), (63, 6, 0)])
         figure = self.figure()

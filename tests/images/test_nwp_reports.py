@@ -1,7 +1,7 @@
 """NWP forecast semantics from protocol-valid training frames, without maps."""
 
 import copy
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 import unittest
 
 from image_service.nwp_reports import nwp_plan
@@ -55,7 +55,7 @@ class NorthwestPacificReportTests(unittest.TestCase):
 
     def test_arrival_day_is_relative_to_utc_not_the_japanese_calendar_day(self):
         value = received()
-        self.assertEqual(value.report_time, datetime(2026, 11, 9, 23, 50, tzinfo=timezone.utc))
+        self.assertEqual(value.report_time, datetime(2026, 11, 9, 23, 50, tzinfo=UTC))
         self.assertEqual(value.report_time.astimezone(timezone(timedelta(hours=9))).day, 10)
         self.assertEqual(first_notice(value).lines[1], '到達予想 11/10 00:20 UTC')
         same_day = received((56, 1, 0))
@@ -64,11 +64,11 @@ class NorthwestPacificReportTests(unittest.TestCase):
     def test_day_carry_handles_month_and_year_boundaries(self):
         month_end = received((25, 5, 30))
         self.assertEqual(month_end.expected_tsunami_arrival_times[0],
-                         datetime(2026, 12, 1, 0, 20, tzinfo=timezone.utc))
+                         datetime(2026, 12, 1, 0, 20, tzinfo=UTC))
         self.assertEqual(first_notice(month_end).lines[1], '到達予想 12/01 00:20 UTC')
         year_end = received((21, 4, 12), (25, 5, 31))
         self.assertEqual(year_end.expected_tsunami_arrival_times[0],
-                         datetime(2027, 1, 1, 0, 20, tzinfo=timezone.utc))
+                         datetime(2027, 1, 1, 0, 20, tzinfo=UTC))
         self.assertEqual(first_notice(year_end).lines[1], '到達予想 01/01 00:20 UTC')
 
     def test_actual_midnight_is_not_the_domestic_release_placeholder(self):
@@ -80,7 +80,7 @@ class NorthwestPacificReportTests(unittest.TestCase):
             with self.subTest(hour=hour, minute=minute), self.assertRaises(ValueError):
                 nwp_plan([received((57, 5, hour), (62, 6, minute))])
         for value in (None, datetime(2026, 11, 10, 0, 20),
-                      datetime(2026, 11, 11, 0, 20, tzinfo=timezone.utc)):
+                      datetime(2026, 11, 11, 0, 20, tzinfo=UTC)):
             inconsistent = received()
             inconsistent.expected_tsunami_arrival_times[0] = value
             with self.subTest(value=value), self.assertRaises(ValueError):

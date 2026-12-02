@@ -6,7 +6,7 @@ in-memory outbox; transport and image URL creation never fetch anything.
 """
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -15,14 +15,14 @@ import azarashi
 from azarashi.reports import dcr
 
 from shirasu import service as main
-from tests.posting_helpers import hashtag_tags
 from shirasu.images.alt import image_alt_text
 from shirasu.images.publication import ImagePublisher
 from shirasu.outbox import Outbox
+from tests.posting_helpers import hashtag_tags
+from tests.receiver import test_main as service_helpers
 from tools.preview.gallery_catalog import _field_variant, load_cases
 from tools.preview.gallery_timeline import plan_timeline
 from tools.preview.timeline_catalog import load_scenarios
-from tests.receiver import test_main as service_helpers
 
 
 class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
@@ -83,7 +83,7 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
                 while next_input < len(records) and arrivals[next_input] == second:
                     nmea, milliseconds = records[next_input]
                     report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(
-                        milliseconds / 1000, timezone.utc))
+                        milliseconds / 1000, UTC))
                     result = await service.accept(report)
                     receipts.append((next_input, result))
                     next_input += 1

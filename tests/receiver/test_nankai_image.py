@@ -1,7 +1,7 @@
 """Nankai topic selection preserves raw provenance and complete-text gating."""
 
 from dataclasses import FrozenInstanceError, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -11,9 +11,9 @@ from unittest.mock import patch
 import azarashi
 from azarashi.reports import dcr
 
-from shirasu.reports.nankai import NankaiCollector, _stored_frame
 from shirasu.images.nankai import header, is_nankai_entry, nankai_topic_entries
 from shirasu.outbox import Outbox
+from shirasu.reports.nankai import NankaiCollector, _stored_frame
 from tests.qzqsm_samples import decode_reports
 from tools.preview.gallery_catalog import _field_variant
 
@@ -23,7 +23,7 @@ def changed(entry, fields):
 
 
 def decode(entry):
-    return azarashi.decode(entry[0], timestamp=datetime.fromtimestamp(entry[1] / 1000, timezone.utc))
+    return azarashi.decode(entry[0], timestamp=datetime.fromtimestamp(entry[1] / 1000, UTC))
 
 
 class NankaiImageTests(unittest.TestCase):
@@ -201,9 +201,9 @@ class NankaiImageTests(unittest.TestCase):
             header((f'${body}*{checksum:02X}', ms))
 
     def test_year_context_matches_existing_storage_for_year_rollover_and_leap_day(self):
-        for received, fields in ((datetime(2026, 1, 1, tzinfo=timezone.utc), ((21, 4, 12), (25, 5, 31))),
-                                 (datetime(2026, 12, 31, tzinfo=timezone.utc), ((21, 4, 1), (25, 5, 1))),
-                                 (datetime(2026, 2, 28, tzinfo=timezone.utc), ((21, 4, 2), (25, 5, 29)))):
+        for received, fields in ((datetime(2026, 1, 1, tzinfo=UTC), ((21, 4, 12), (25, 5, 31))),
+                                 (datetime(2026, 12, 31, tzinfo=UTC), ((21, 4, 1), (25, 5, 1))),
+                                 (datetime(2026, 2, 28, tzinfo=UTC), ((21, 4, 2), (25, 5, 29)))):
             sentence, _ = changed(self.entries[0], fields)
             entry = (sentence, round(received.timestamp() * 1000))
             self.assertEqual(header(entry).issued_at.timestamp(), _stored_frame(*entry)[2])

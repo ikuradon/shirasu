@@ -3,7 +3,7 @@
 
 import argparse
 import csv
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 import importlib
 import json
@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+
 
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
@@ -82,6 +83,7 @@ def workloads(selected_cases=None):
 
 def environment():
     from importlib.metadata import version
+
     from PIL import features
     data = {'python': platform.python_version(), 'system': platform.system(),
             'machine': platform.machine(), 'logical_cpus': os.cpu_count(),
@@ -159,8 +161,8 @@ def generate(output, *, selected_cases=None, warm_repeats=3, encoding_repeats=3,
     if output.exists() or output.is_symlink():
         raise FileExistsError(f'既存の出力は上書きしません: {output}')
     inputs = workloads(selected_cases)
-    from tools.preview.render_gallery import _source_info
     from tools.preview.benchmark_html import render_html
+    from tools.preview.render_gallery import _source_info
     source = _source_info()
     output.mkdir(parents=True, exist_ok=False)
     (output / 'records').mkdir()
@@ -168,7 +170,7 @@ def generate(output, *, selected_cases=None, warm_repeats=3, encoding_repeats=3,
     (output / 'LICENSE.azarashi').write_bytes((ROOT / 'tests/fixtures/qzqsm/LICENSE.azarashi').read_bytes())
     manifest = {
         'schema_version': 1, 'kind': 'render-benchmark', 'source': source,
-        'created_at': datetime.now(timezone.utc).isoformat(), 'environment': {}, 'error_count': 0,
+        'created_at': datetime.now(UTC).isoformat(), 'environment': {}, 'error_count': 0,
         'codec_error_count': 0,
         'settings': {'renderer': 'preview', 'warm_repeats': warm_repeats,
                      'encoding_repeats': encoding_repeats, 'units': 'ms',

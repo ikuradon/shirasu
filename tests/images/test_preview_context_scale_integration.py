@@ -7,14 +7,15 @@ from tests.images import test_flood_renderer as flood_helpers
 from tests.images import test_image_renderer as image_helpers
 from tests.images.test_image_renderer_v3 import changed, sample
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
-    import numpy as np
     from matplotlib.transforms import Bbox
+    import numpy as np
+
+    from image_service import flood_map, region_map
     from image_service import preview_wide_layout as wide
-    from image_service import region_map
     from image_service import render as base
-    from image_service import flood_map
     from tools.preview.gallery_catalog import load_cases
 
 

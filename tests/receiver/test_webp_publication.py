@@ -1,7 +1,7 @@
 """WebP publication preserves signed text and old queued events without I/O."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -12,15 +12,14 @@ from urllib.parse import urlsplit
 import azarashi
 from nostr_sdk import Event, Keys
 
-from shirasu.images import protocol
-from shirasu.images import publication
+from shirasu import service as main
+from shirasu.images import protocol, publication
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
-from shirasu import service as main
-from tests.posting_helpers import hashtag_tags, image_tags
 from shirasu.outbox import Outbox
+from tests.posting_helpers import hashtag_tags, image_tags
+from tests.receiver.test_main import DCR_NMEA, RECEIVED_AT, TYPHOON_NMEA, Clock
 from tests.receiver.test_nankai_publication import isolate_assembly, nankai_page
-from tests.receiver.test_main import Clock, DCR_NMEA, RECEIVED_AT, TYPHOON_NMEA
 
 
 KEY = bytes(range(32))
@@ -127,7 +126,7 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.send.await_args.args[0].as_json(), record['event_json'])
 
     async def test_collected_typhoon_has_one_webp_for_all_received_points(self):
-        reports = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+        reports = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
                         for nmea, ms in zip(TYPHOON_NMEA, (1794228531340, 1794228535353)))
         for report in reports:
             self.assertEqual(await self.service.accept(report), 'buffered')

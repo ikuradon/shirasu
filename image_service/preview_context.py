@@ -13,6 +13,7 @@ import numpy as np
 from image_service import region_map as layout
 from image_service import render as base
 
+
 LOCATOR_POSITION = (.755, .19, .205, .22)
 LOCATOR_OBSTACLE = (.745, .18, .975, .45)
 ASSETS = Path(__file__).parent / 'assets' / 'preview'

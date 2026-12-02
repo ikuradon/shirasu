@@ -1,7 +1,7 @@
 """Offline posting plans preserve collector decisions and formatter output."""
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 import sqlite3
 import unittest
@@ -11,16 +11,16 @@ import azarashi
 from azarashi.reports import dcr, dcx
 
 from shirasu.reports.format import report_message
+from shirasu.reports.typhoon import typhoon_summary
 from tests.posting_helpers import post_footer
 from tests.qzqsm_samples import decode_reports, expected_nankai_text
 from tools.preview.gallery_catalog import _field_variant, load_cases
 from tools.preview.gallery_posts import plan_posts
-from shirasu.reports.typhoon import typhoon_summary
 
 
 def decode(record):
     sentence, milliseconds = record
-    return azarashi.decode(sentence, timestamp=datetime.fromtimestamp(milliseconds / 1000, timezone.utc))
+    return azarashi.decode(sentence, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
 
 
 def changed(record, fields):

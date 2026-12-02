@@ -3,9 +3,11 @@
 import importlib.util
 import unittest
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'numpy', 'matplotlib'))
 if HAS_RENDERER:
     import numpy as np
+
     from image_service import preview_scale as scale
     from image_service import render as base
 

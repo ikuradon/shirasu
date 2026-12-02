@@ -1,10 +1,11 @@
 """Preserve every marine warning attached to each received forecast area."""
 
-from azarashi.reports import dcr
 from azarashi.definitions.qzss.dcr.marine_forecast_region import marine_forecast_region
 from azarashi.definitions.qzss.dcr.marine_warning_code import marine_warning_code
+from azarashi.reports import dcr
 
 from image_service.regional_reports import RegionMap, RegionNotice, _reports
+
 
 WARNING_COLOR, CLEAR_COLOR = '#ffce6c', '#6ce2ec'
 KNOWN_WARNINGS = {0, 10, 11, 12, 20, 21, 22, 23}

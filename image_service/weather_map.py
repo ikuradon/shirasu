@@ -4,11 +4,12 @@ The received prefectural forecast region is not a municipal warning polygon:
 https://www.jma.go.jp/jma/kishou/know/saibun/
 """
 
-from azarashi.reports import dcr
 from azarashi.definitions.qzss.dcr.weather_forecast_region import weather_forecast_region
 from azarashi.definitions.qzss.dcr.weather_related_disaster_sub_category import weather_related_disaster_sub_category
+from azarashi.reports import dcr
 
 from image_service.regional_reports import RegionMap, RegionNotice, _reports
+
 
 EMERGENCY, INFORMATION, RELEASE = '#ca91e8', '#ffce6c', '#6ce2ec'
 KNOWN_HAZARDS = frozenset(range(1, 8)) | {21, 22, 23}

@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+
 from tools.release.prepare_image_service import FILES, prepare
 
 

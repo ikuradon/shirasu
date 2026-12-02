@@ -7,9 +7,8 @@ parent regions are never used as geographic authority here.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from azarashi.reports import dcr
 from azarashi.definitions.qzss.dcr.eew_forecast_region import eew_forecast_region
 from azarashi.definitions.qzss.dcr.flood_forecast_region import flood_forecast_region
 from azarashi.definitions.qzss.dcr.local_government import local_government
@@ -19,6 +18,7 @@ from azarashi.definitions.qzss.dcr.tsunami_height import tsunami_height
 from azarashi.definitions.qzss.dcr.volcanic_warning_code import volcanic_warning_code
 from azarashi.definitions.qzss.dcr.volcano_name import volcano_name
 from azarashi.definitions.qzss.dcr.weather_forecast_region import weather_forecast_region
+from azarashi.reports import dcr
 
 from image_service.preview_diagnostics import PreviewFallback
 
@@ -76,7 +76,7 @@ def _wire(report, *, information=(2,)):
     at = getattr(report, 'report_time', None)
     if not isinstance(at, datetime) or at.utcoffset() is None:
         _fail('invalid_fields', 'At')
-    at = at.astimezone(timezone.utc)
+    at = at.astimezone(UTC)
     if ((at.month, at.day, at.hour, at.minute) !=
             (bits(21, 4), bits(25, 5), bits(30, 5), bits(35, 6)) or at.second or at.microsecond):
         _fail('invalid_fields', 'At')

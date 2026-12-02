@@ -1,6 +1,6 @@
 """One-shot, human-readable views of saved state and delivery history."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 import json
 import math
 import unicodedata
@@ -131,7 +131,7 @@ def _report_description(record):
         event = json.loads(record['event_json'])
         content = event['content']
         sentence = content.rsplit('\nNMEA: ', 1)[1].strip()
-        received_at = datetime.fromtimestamp(record['created_at'], timezone.utc)
+        received_at = datetime.fromtimestamp(record['created_at'], UTC)
         report = azarashi.decode(sentence, timestamp=received_at)
         report_type = type(report).__name__
         label = getattr(report, 'disaster_category', None)

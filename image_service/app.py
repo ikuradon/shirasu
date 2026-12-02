@@ -4,7 +4,14 @@ import hashlib
 from importlib import import_module
 import os
 
-from shirasu.images.protocol import MAX_PATH_LENGTH, SUPPORTED_VERSIONS, load_keys, parse_path, path_encoding, path_version
+from shirasu.images.protocol import (
+    MAX_PATH_LENGTH,
+    SUPPORTED_VERSIONS,
+    load_keys,
+    parse_path,
+    path_encoding,
+    path_version,
+)
 from shirasu.images.versions import RENDERERS, WEBP_VERSIONS
 
 

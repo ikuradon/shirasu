@@ -1,7 +1,7 @@
 """Replay received broadcasts without network access or production keys."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,10 +11,10 @@ import azarashi
 from azarashi.reports import dcr
 
 from shirasu import service as main
-from tests.posting_helpers import hashtag_tags, post_footer
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
-from shirasu.reports.format import report_message
 from shirasu.outbox import Outbox
+from shirasu.reports.format import report_message
+from tests.posting_helpers import hashtag_tags, post_footer
 from tests.qzqsm_samples import decode_reports, expected_nankai_text
 from tests.receiver import test_main as service_helpers
 from tools.preview.gallery_catalog import load_cases
@@ -151,7 +151,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
     def evacuation_report(self, slug='dcx-secondary-evacuation'):
         case = next(c for c in load_cases() if c.slug == slug)
         sentence, milliseconds = case.records[0]
-        return azarashi.decode(sentence, timestamp=datetime.fromtimestamp(milliseconds / 1000, timezone.utc))
+        return azarashi.decode(sentence, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
 
     async def test_evacuation_default_guidance_is_saved_with_or_without_an_image(self):
         report = self.evacuation_report()

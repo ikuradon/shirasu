@@ -6,10 +6,11 @@ failure nor a missing boundary turns a municipality into its parent prefecture.
 
 from dataclasses import replace
 
-import numpy as np
 from azarashi.reports import dcx
-from matplotlib.patches import Ellipse as SymbolEllipse, PathPatch, Polygon
+from matplotlib.patches import Ellipse as SymbolEllipse
+from matplotlib.patches import PathPatch, Polygon
 from matplotlib.path import Path
+import numpy as np
 
 from image_service import preview_dcx_areas, region_map
 from image_service import preview_geometry_cache as cached_geometry

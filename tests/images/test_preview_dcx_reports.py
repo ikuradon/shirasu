@@ -5,9 +5,11 @@ import importlib.util
 import unittest
 from unittest.mock import Mock, patch
 
+
 HAS_DECODER = importlib.util.find_spec('azarashi') is not None
 if HAS_DECODER:
     import azarashi
+
     from image_service import preview_dcx_reports as dcx_reports
     from image_service.preview_dcx_reports import Area, Ellipse, Point, SecondaryEllipse, dcx_plan
     from image_service.preview_diagnostics import reason
@@ -18,8 +20,8 @@ if HAS_DECODER:
 
 HAS_RENDERER = HAS_DECODER and all(importlib.util.find_spec(name) for name in ('numpy', 'matplotlib'))
 if HAS_RENDERER:
-    from image_service import preview_wide_dcx as dcx_images
     from image_service import preview_dcx_areas as dcx_areas
+    from image_service import preview_wide_dcx as dcx_images
     from image_service.preview_diagnostics import PreviewFallback, error_reasons
 
 

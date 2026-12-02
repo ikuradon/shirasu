@@ -9,7 +9,7 @@ settings, deployment key, existing SQLite database or transport is used.
 import argparse
 import asyncio
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import importlib
 import json
 from pathlib import Path
@@ -18,9 +18,8 @@ import tempfile
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-
-from tools.release.layout import MODULES
 from tools.release.check_release_images import posting_tags
+from tools.release.layout import MODULES
 
 
 KEY = bytes(range(32))  # Public rehearsal key, never a deployment credential.
@@ -122,7 +121,7 @@ def publisher(modules, version):
 
 def decode(entry):
     import azarashi
-    return azarashi.decode(entry[0], timestamp=datetime.fromtimestamp(entry[1] / 1000, timezone.utc))
+    return azarashi.decode(entry[0], timestamp=datetime.fromtimestamp(entry[1] / 1000, UTC))
 
 
 async def drain(service):

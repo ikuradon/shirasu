@@ -11,13 +11,15 @@ from unittest.mock import patch
 from shirasu.images.protocol import make_path
 from tests.images import test_image_renderer as helpers
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from matplotlib.text import Text
+
+    from image_service import map_v3
     from image_service import render as v1
     from image_service import render_v2 as v2
     from image_service import render_v3 as v3
-    from image_service import map_v3
 
 EXAMPLES = Path(__file__).resolve().parents[2] / 'image_service' / 'examples'
 

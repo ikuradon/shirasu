@@ -9,16 +9,17 @@ No keys, configuration, existing database, image URL or network are used.
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import azarashi
 from azarashi.reports import dcr, dcx
 
-from shirasu.images.protocol import MAX_TIMESTAMP_MS, _records as image_records
+from shirasu.images.nankai import nankai_topic_entries
+from shirasu.images.protocol import MAX_TIMESTAMP_MS
+from shirasu.images.protocol import _records as image_records
+from shirasu.outbox import Outbox, report_key
 from shirasu.reports.format import report_message
 from shirasu.reports.nankai import NankaiCollector, nankai_summary
-from shirasu.images.nankai import nankai_topic_entries
-from shirasu.outbox import Outbox, report_key
 from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 
 
@@ -134,7 +135,7 @@ def plan_posts(records, *, nankai_topics=False):
         for index, (sentence, milliseconds) in enumerate(records):
             try:
                 report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(
-                    milliseconds / 1000, timezone.utc))
+                    milliseconds / 1000, UTC))
             except azarashi.AzarashiException as error:
                 raise ValueError(f'Cannot decode posting input {index}') from error
             if isinstance(report, (dcx.NullMsg, dcx.Unknown)):

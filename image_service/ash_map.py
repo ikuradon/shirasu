@@ -10,12 +10,13 @@ from matplotlib.patches import Rectangle
 import numpy as np
 
 from image_service import map_base_v3 as terrain
+from image_service import preview_context as context
 from image_service import region_map as layout
 from image_service import render as base
 from image_service import volcano_map
-from image_service import preview_context as context
 from image_service.ash_reports import AshNotice
 from image_service.preview_labels import draw_labels
+
 
 ASSETS = Path(__file__).parent / 'assets' / 'preview'
 

@@ -9,9 +9,10 @@ from pathlib import Path
 import numpy as np
 
 from image_service import map_base_v3 as terrain
+from image_service import preview_context as context
 from image_service import region_map as layout
 from image_service import render as base
-from image_service import preview_context as context
+
 
 ASSETS = Path(__file__).parent / 'assets' / 'preview'
 POINT_CODES = frozenset(range(1, 42)) | (frozenset(range(66, 87)) - {73})

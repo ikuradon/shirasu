@@ -7,18 +7,20 @@ newly inferred hazard footprints. All distinct received forecasts are retained.
 
 import re
 
-import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
+import numpy as np
 
 from image_service import ash_map, volcano_map
 from image_service import preview_geometry_cache as cached_geometry
 from image_service import preview_wide_layout as wide
 from image_service import region_map as geometry
 from image_service import render as base
-from image_service.ash_reports import ash_plan, STYLES as ASH_STYLES
-from image_service.preview_wide_flood import draw_flood
-from image_service.preview_wide_tsunami import draw_nwp
+from image_service.ash_reports import STYLES as ASH_STYLES
+from image_service.ash_reports import ash_plan
+from image_service.preview_wide_flood import draw_flood  # noqa: F401  re-exported for render_preview
+from image_service.preview_wide_tsunami import draw_nwp  # noqa: F401  re-exported for render_preview
+
 
 def _numbered_markers(fig, view, points, notices, *, prefix):
     """Use bounded numeric labels to associate real map anchors with rows.

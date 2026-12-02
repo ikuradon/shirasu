@@ -3,7 +3,7 @@
 
 import argparse
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 import importlib
 import json
@@ -13,15 +13,16 @@ import struct
 import subprocess
 import sys
 
+
 # Support both `python tools/preview/render_gallery.py` and module imports in tests.
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
-from tools.preview.gallery_catalog import load_cases
-from tools.preview.gallery_html import render_html
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.nankai import is_nankai_entry
+from tools.preview.gallery_catalog import load_cases
+from tools.preview.gallery_html import render_html
 
 
 VERSIONS = ('v1', 'v2', 'v3', 'v4')
@@ -43,6 +44,7 @@ def _preflight(published_version, *, preview_only=False):
 def _render_with_decision(records, version, *, cancel_reference=None):
     """Observe the actual saved figure without changing frozen renderer output."""
     from unittest.mock import patch
+
     from image_service import render as base
 
     renderer = importlib.import_module(MODULES[version])
@@ -85,7 +87,7 @@ def _decoded_text(records):
         return '\n\n'.join(post.text.partition('\n---\n')[0] for post in plan_posts(records))
     import azarashi
     return '\n\n'.join(str(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(
-        milliseconds / 1000, timezone.utc))) for nmea, milliseconds in records)
+        milliseconds / 1000, UTC))) for nmea, milliseconds in records)
 
 
 def _post_text(records):
@@ -95,11 +97,12 @@ def _post_text(records):
     if is_nankai_entry(records[0]):
         return None
     import azarashi
+
     from shirasu.reports.dcx import MtInfoEvacuationError, is_evacuation_destination, mtinfo_evacuation
     from shirasu.reports.format import report_message
 
     nmea, milliseconds = records[0]
-    report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(milliseconds / 1000, timezone.utc))
+    report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
     try:
         additional = mtinfo_evacuation(report)
     except MtInfoEvacuationError:
@@ -236,7 +239,7 @@ def generate(output, *, published_version='v4', selected_cases=None, preview_onl
         row.pop('cancel_reference', None)
         row['tags'] = list(case.tags)
         row.update(record_count=len(case.records), records_path=f'records/{case.slug}.json',
-                   reference_times=sorted({datetime.fromtimestamp(milliseconds / 1000, timezone.utc)
+                   reference_times=sorted({datetime.fromtimestamp(milliseconds / 1000, UTC)
                                            .isoformat() for _, milliseconds in case.records}),
                    report_text=texts[case.slug], images={})
         row['preview_record_indexes'] = list(preview_indexes[case.slug])

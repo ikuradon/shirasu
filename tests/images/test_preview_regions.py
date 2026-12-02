@@ -8,6 +8,7 @@ from unittest.mock import patch
 from tests.images import test_image_renderer as helpers
 from tests.images.test_image_renderer_v3 import sample
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from matplotlib.colors import to_rgba
@@ -15,6 +16,7 @@ if HAS_RENDERER:
     from matplotlib.text import Text
     from matplotlib.transforms import Bbox
     import numpy as np
+
     from image_service import map_v3 as geography
     from image_service import preview_context as context
     from image_service import preview_regions as maps

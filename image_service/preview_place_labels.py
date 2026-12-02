@@ -4,11 +4,11 @@ These names explain the base map only. They never identify a warning area,
 move a received observation, or displace a forecast label to make room.
 """
 
-import numpy as np
 from matplotlib.collections import PathCollection
 from matplotlib.offsetbox import AnnotationBbox
 from matplotlib.path import Path
 from matplotlib.transforms import Bbox
+import numpy as np
 
 from image_service import preview_wide_layout as wide
 from image_service import render as base

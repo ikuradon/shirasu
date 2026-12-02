@@ -9,10 +9,11 @@ import re
 import sys
 from urllib.parse import urlsplit
 
+
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.preview.gallery_compare import _Reader, _parse, _png, load_baseline
+from tools.preview.gallery_compare import _parse, _png, _Reader, load_baseline
 from tools.release.check_release_images import posting_content_matches, posting_tags
 
 

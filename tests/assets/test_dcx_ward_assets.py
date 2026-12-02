@@ -13,7 +13,9 @@ from unittest.mock import patch
 import zlib
 
 from azarashi.definitions.qzss.dcx.ex1_target_area_code import ex1_target_area_code_ja as NAMES
+
 from tools.assets import prepare_dcx_ward_assets as builder
+
 
 ASSETS = Path(__file__).resolve().parents[2] / 'image_service/assets/preview'
 HAS_SHAPELY = importlib.util.find_spec('shapely') is not None

@@ -10,16 +10,17 @@ import json
 import math
 from pathlib import Path
 
-from matplotlib.colors import to_rgba
 from matplotlib.backends.backend_agg import RendererAgg
+from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
 from matplotlib.offsetbox import AnnotationBbox, TextArea, VPacker
-from matplotlib.path import Path as ShapePath
 from matplotlib.patches import PathPatch, Polygon, Rectangle
+from matplotlib.path import Path as ShapePath
 from matplotlib.transforms import IdentityTransform
 import numpy as np
 
 from image_service import render as base
+
 
 ASSETS = Path(__file__).parent / 'assets' / 'v2'
 LAYERS = ('marine', 'tsunami', 'prefectures')
@@ -339,7 +340,7 @@ def _annotations(fig, ax, anchors, notices, *, obstacles=()):
             rectangles = _place_labels(points, sizes, boundaries=boundaries, obstacles=obstacles)
         except ValueError:
             continue
-        for point, projected, box, rectangle, notice in zip(anchors, points, boxes, rectangles, notices, strict=True):
+        for point, projected, box, rectangle, _notice in zip(anchors, points, boxes, rectangles, notices, strict=True):
             centre = ((rectangle[0] + rectangle[2]) / 2, (rectangle[1] + rectangle[3]) / 2)
             start, end = base._leader_segment(projected, rectangle)
             ax.add_line(Line2D(*zip(start, end), transform=fig.transFigure, color='#899cac', linewidth=1,

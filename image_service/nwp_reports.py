@@ -8,13 +8,14 @@ The arrival day is relative to the UTC issue date; 31:63 means either already
 arrived or unknown, never a confirmed observation or a fabricated time.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from azarashi.reports import dcr
 from azarashi.definitions.qzss.dcr.coastal_region import coastal_region_en
 from azarashi.definitions.qzss.dcr.tsunamigenic_potential import tsunamigenic_potential_en
+from azarashi.reports import dcr
 
 from image_service.regional_reports import RegionMap, RegionNotice, _reports
+
 
 POINT_CODES = frozenset(range(1, 42)) | (frozenset(range(66, 87)) - {73})
 FORECAST_COLOR = '#6ce2ec'
@@ -36,7 +37,7 @@ def _arrival(raw, value, report_time):
     if (not 0 <= raw['hour'] <= 23 or not 0 <= raw['minute'] <= 59
             or not isinstance(value, datetime) or value.utcoffset() is None):
         raise ValueError('Undefined Northwest Pacific arrival time')
-    expected = (report_time.astimezone(timezone.utc) + timedelta(days=raw['day'])).replace(
+    expected = (report_time.astimezone(UTC) + timedelta(days=raw['day'])).replace(
         hour=raw['hour'], minute=raw['minute'], second=0, microsecond=0)
     if value != expected:
         raise ValueError('Arrival time disagrees with its UTC issue date and fields')

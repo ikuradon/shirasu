@@ -11,12 +11,13 @@ https://qzss.go.jp/info/information/dcr_260428.html
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from azarashi.reports import dcr
 from azarashi.definitions.qzss.dcr.prefecture import prefecture
 from azarashi.definitions.qzss.dcr.seismic_intensity import seismic_intensity
 from azarashi.definitions.qzss.dcr.tsunami_forecast_region import tsunami_forecast_region
 from azarashi.definitions.qzss.dcr.tsunami_height import tsunami_height
 from azarashi.definitions.qzss.dcr.tsunami_warning_code import tsunami_warning_code
+from azarashi.reports import dcr
+
 
 JST = timezone(timedelta(hours=9))
 INTENSITY_COLORS = {

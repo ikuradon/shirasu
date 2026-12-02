@@ -9,8 +9,8 @@ import sys
 import tempfile
 import unittest
 
-from tools.release.prepare_release_candidate import prepare, verify_bundle
 from tools.release.check_release_images import posting_tags
+from tools.release.prepare_release_candidate import prepare, verify_bundle
 
 
 ROOT = Path(__file__).resolve().parents[2]

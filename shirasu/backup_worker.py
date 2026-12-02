@@ -3,7 +3,7 @@
 import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import fcntl
 import json
 import logging
@@ -208,7 +208,7 @@ class Worker:
     def run_backup(self):
         self.state['last_attempt'] = self.clock()
         self.save_status()
-        stamp = datetime.fromtimestamp(self.clock(), timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+        stamp = datetime.fromtimestamp(self.clock(), UTC).strftime('%Y%m%dT%H%M%S%fZ')
         destination = self.directory / f'auto-{stamp}-{uuid.uuid4().hex}.sqlite3'
         try:
             summary = create_backup(self.settings.state_path, destination)

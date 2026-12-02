@@ -15,6 +15,7 @@ from pathlib import Path
 import platform
 import unittest
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from image_service import render, render_preview, render_v2, render_v3, render_v4

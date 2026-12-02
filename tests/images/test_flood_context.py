@@ -1,7 +1,7 @@
 """Background geography and a locator must not conceal received flood reaches."""
 
-import importlib.util
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import tempfile
@@ -12,12 +12,14 @@ import zlib
 from tests.images import test_flood_renderer as flood_helpers
 from tests.images.test_image_renderer_v3 import sample
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from matplotlib.collections import LineCollection
     from matplotlib.text import Text
     from matplotlib.transforms import Bbox
     import numpy as np
+
     from image_service import flood_map
     from image_service import preview_context as context
     from image_service import preview_wide_layout as wide
