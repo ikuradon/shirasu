@@ -32,7 +32,11 @@ def main():
         from threading import BoundedSemaphore
         from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
+        from image_service import preload
         from image_service.app import app
+
+        preload.limit_memory()
+        from shirasu.images.versions import RENDERERS
 
         class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
             # Renderers share one lock (conditional GETs render too), so threads
@@ -53,6 +57,8 @@ def main():
             def process_request_thread(self, request, client_address):
                 try:
                     super().process_request_thread(request, client_address)
+                    # After an image response: keep the process near its preloaded size.
+                    preload.release_after_request()
                 finally:
                     self.slots.release()
 
@@ -71,6 +77,9 @@ def main():
         with make_server(args.host, args.port, app, server_class=ThreadingWSGIServer,
                          handler_class=QuietHandler) as server:
             print(f'Image service listening on http://{args.host}:{server.server_port}', flush=True)
+            # Load map data now rather than in the first requests; /healthz
+            # answers 503 until it is loaded.
+            preload.start(RENDERERS.values())
             server.serve_forever()
     else:
         if not args.output:

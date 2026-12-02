@@ -24,6 +24,22 @@ MANIFEST = 'legacy-manifest.json'
 PROFILE_FILES = {'image_protocol.py', 'image_service/app.py', 'image_versions.py'}
 # The HTTP server entry point does not draw; the release checks start it.
 SERVER_FILES = {'image_service/__main__.py'}
+# Renderer sources revised after the reference without changing any published
+# byte: v1-v4 share one PNG frame and skip patch data limits on maps whose view
+# is fixed before drawing (as v5 already did). This fixed list is the only
+# exception: each file is accepted at exactly this SHA-256, and any other
+# change to a frozen file still fails. Their images are compared at runtime
+# against the pre-revision baseline (tests/images/test_image_bytes.py) and old
+# URLs against this reference (check_release_images). Adding or changing an
+# entry needs the owner's approval, see docs/development.md.
+REVISED_RENDERERS = {
+    'image_service/map_base_v3.py': 'aab427f8b9afe9ff60eb0ad55ec214848914de83f15ebffe799fa86abd824321',
+    'image_service/region_map.py': 'befb851fd3c256e951c1e973b54f41d87ddd1a9c11d6edf738e697c65686588e',
+    'image_service/render.py': '7917d8ccee50a35c3521b5e5c9462d5a8c36cf225ce4705940d4930483ba7304',
+    'image_service/render_v2.py': '21a55bc259846a7fbebb2eefdf451a8ce41684c4813888450dfb6f7dae32fb54',
+    'image_service/render_v3.py': '46d6574d351f6d6471d734e2b26b31a4b7e9c350cd14f77d6fbc4878da289a26',
+    'image_service/render_v4.py': '50908cbeb97054c8a460be59d3635546cb0fb0705e0da55e4229a710f5180524',
+}
 
 
 def _logic(data, *, profile=None):
@@ -131,7 +147,7 @@ def compare_sources(baseline, candidate_images, *, allow_routing_changes=False):
     actual = {str(path.relative_to(baseline)) for path in baseline.rglob('*') if path.is_file()}
     if actual != set(files) | {MANIFEST} or any(p.is_symlink() for p in baseline.rglob('*')):
         raise ValueError('Legacy reference contents differ from its manifest')
-    unchanged, profile_changes, routing_changes, relocated = [], [], [], []
+    unchanged, profile_changes, routing_changes, relocated, revised = [], [], [], [], []
     for name, digest in files.items():
         old = hashlib.sha256((baseline / name).read_bytes()).hexdigest()
         if old != digest:
@@ -149,12 +165,15 @@ def compare_sources(baseline, candidate_images, *, allow_routing_changes=False):
             relocated.append(name)
         elif allow_routing_changes and name in PROFILE_FILES | SERVER_FILES:
             routing_changes.append(name)
+        elif REVISED_RENDERERS.get(name) == hashlib.sha256(current.read_bytes()).hexdigest():
+            revised.append(name)
         else:
             raise ValueError('Frozen renderer, asset or dependency changed: ' + name)
     return {'commit': manifest['commit'], 'unchanged_files': sorted(unchanged),
             'profile_changes_verified': sorted(profile_changes),
             'relocated_imports_verified': sorted(relocated),
-            'routing_changes_require_runtime_checks': sorted(routing_changes)}
+            'routing_changes_require_runtime_checks': sorted(routing_changes),
+            'revised_renderers_require_byte_checks': sorted(revised)}
 
 
 def main(argv=None):
