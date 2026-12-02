@@ -1,5 +1,9 @@
 name: Check image service and release candidate
 description: Verify renderers, public artifacts, HTTP and receiver compatibility.
+inputs:
+  compare-image-bytes:
+    description: Fail unless published images match the amd64 SHA-256 baseline. Only arm64 runners turn it off.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -28,8 +32,10 @@ runs:
     - name: Check renderer, assets and release tooling
       shell: bash
       run: |
+        require_bytes=${{ inputs.compare-image-bytes == 'true' && '1' || '0' }}
         for group in images assets release; do
           docker run --rm --network none --volume "$PWD:/source:ro" --workdir /source \
+            --env SHIRASU_REQUIRE_IMAGE_BYTES="$require_bytes" \
             shirasu-images:preview python -B -m unittest discover -s "tests/$group" -v
         done
         docker run --rm --network none --volume "$PWD:/source:ro" --workdir /source \
