@@ -1,7 +1,5 @@
 """Version 3: weather regions, earthquake early warnings and volcano locations."""
 
-import io
-
 from azarashi.reports import dcr
 from matplotlib import patheffects
 from matplotlib.text import Text
@@ -78,38 +76,28 @@ def _footer(fig, plan):
 
 def render(records):
     records = tuple(records)
-    with v1._LOCK:
-        verify_assets()
-        v1._reset_assembly()
-        fig = None
+
+    def draw(fig, reports):
+        first = reports[0]
+        if (type(first) not in (*ADAPTERS, dcr.Volcano)
+                or first.information_type_no == 2):
+            return v2.render(records)
         try:
-            reports = v1._decode(records)
-            first = reports[0]
-            if (type(first) not in (*ADAPTERS, dcr.Volcano)
-                    or first.information_type_no == 2):
-                return v2.render(records)
-            try:
-                fig = v1._figure()
-                if type(first) is dcr.Volcano:
-                    plan = draw_volcano(fig, reports)
-                else:
-                    plan = ADAPTERS[type(first)](reports)
-                    map_v3.draw_map(fig, plan)
-                _header(fig, first, plan)
-                _footer(fig, plan)
-            except ValueError:
-                # Preserve the complete source bundle when a map cannot retain
-                # every value or the geography is not supported.
-                return v2.render(records)
-            # Detailed coastlines remain visible around the labels, while a
-            # narrow halo keeps them from cutting through individual glyphs.
-            for label in fig.findobj(Text):
-                label.set_path_effects([patheffects.withStroke(linewidth=1.2, foreground=v1.SEA)])
-            output = io.BytesIO()
-            fig.savefig(output, format='png', dpi=v1.DPI, facecolor=v1.SEA,
-                        metadata={'Software': 'shirasu-image-v3'})
-            return v1.RenderedImage(output.getvalue(), type(first).__name__)
-        finally:
-            if fig is not None:
-                fig.clear()
-            v1._reset_assembly()
+            if type(first) is dcr.Volcano:
+                plan = draw_volcano(fig, reports)
+            else:
+                plan = ADAPTERS[type(first)](reports)
+                map_v3.draw_map(fig, plan)
+            _header(fig, first, plan)
+            _footer(fig, plan)
+        except ValueError:
+            # Preserve the complete source bundle when a map cannot retain
+            # every value or the geography is not supported.
+            return v2.render(records)
+        # Detailed coastlines remain visible around the labels, while a
+        # narrow halo keeps them from cutting through individual glyphs.
+        for label in fig.findobj(Text):
+            label.set_path_effects([patheffects.withStroke(linewidth=1.2, foreground=v1.SEA)])
+        return None
+
+    return v1.render_frame(records, 'shirasu-image-v3', verify_assets, draw)

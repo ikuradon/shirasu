@@ -86,6 +86,35 @@ class ReleaseBaselineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'modified'):
                 baseline.compare_sources(legacy, candidate)
 
+    def test_revised_renderers_are_pinned_to_the_checkout(self):
+        root = Path(__file__).resolve().parents[2]
+        for name, digest in baseline.REVISED_RENDERERS.items():
+            with self.subTest(name=name):
+                self.assertEqual(hashlib.sha256((root / name).read_bytes()).hexdigest(), digest)
+
+    def test_only_the_pinned_renderer_revision_is_accepted_with_its_opt_in(self):
+        renderer = 'image_service/render.py'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy, candidate = root / 'legacy', root / 'candidate'
+            for folder in (legacy / 'image_service', candidate / 'image_service'):
+                folder.mkdir(parents=True)
+            (legacy / renderer).write_bytes(b'REVISION = 0\n')
+            (legacy / baseline.MANIFEST).write_text(json.dumps({
+                'schema_version': 1, 'commit': 'a' * 40,
+                'files': {renderer: hashlib.sha256(b'REVISION = 0\n').hexdigest()}}))
+            (candidate / renderer).write_bytes(b'REVISION = 1\n')
+            pinned = {renderer: hashlib.sha256(b'REVISION = 1\n').hexdigest()}
+            with patch.dict(baseline.REVISED_RENDERERS, pinned, clear=True):
+                with self.assertRaisesRegex(ValueError, 'Frozen renderer'):
+                    baseline.compare_sources(legacy, candidate, allow_routing_changes=True)
+                result = baseline.compare_sources(legacy, candidate, allow_revised_renderers=True)
+                self.assertEqual(result['revised_renderers_require_byte_checks'], [renderer])
+                self.assertEqual(result['unchanged_files'], [])
+                (candidate / renderer).write_bytes(b'REVISION = 2\n')
+                with self.assertRaisesRegex(ValueError, 'Frozen renderer'):
+                    baseline.compare_sources(legacy, candidate, allow_revised_renderers=True)
+
     def test_unsafe_allowlist_and_symlinks_are_rejected(self):
         for value in ('../config.py', 'config.py', '/image_protocol.py', 'image_service/../config.py',
                       'licenses/other.txt', 'licenses/../config.py'):

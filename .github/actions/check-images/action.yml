@@ -48,7 +48,8 @@ runs:
         python3 -B -m tools.release.prepare_release_candidate dist/release-check/candidate
         python3 -B -m tools.release.prepare_release_baseline dist/release-check/legacy --ref 43e0fa4
         python3 -B -m tools.release.prepare_release_baseline dist/release-check/legacy \
-          --candidate-images dist/release-check/candidate/images --allow-routing-changes > dist/release-check/source-comparison.json
+          --candidate-images dist/release-check/candidate/images --allow-routing-changes \
+          --allow-revised-renderers > dist/release-check/source-comparison.json
         mkdir dist/release-check/results
         docker build --pull=false -t shirasu-images:rehearsal dist/release-check/candidate/images
         docker build --pull=false -t shirasu:rehearsal dist/release-check/candidate/receiver

@@ -88,6 +88,13 @@ docker run --rm --network none --platform linux/amd64 --volume "$PWD:/source" --
   --env PYTHONPATH=/source shirasu-images:preview python -B -m tests.images.test_image_bytes
 ```
 
+v1〜v4の描画コードは、公開済みURLの画像を変えないために凍結しています。リリース検証
+（`tools/release/prepare_release_baseline.py`）は`43e0fa4`の描画ファイルと候補を比べ、違えば止まります。
+画像のバイトを変えない改訂（高速化など）だけは、`REVISED_RENDERERS`に改訂後のSHA-256を固定して通します
+（`--allow-revised-renderers`）。そのときは上のバイト比較と、旧URLのHTTP比較（`check_release_images`）が
+同じバイトであることを確かめます。固定したファイルをさらに変えたら、
+`tests/release/test_release_baseline.py`が示す新しいSHA-256に書き換え、バイト比較を通してください。
+
 全体の検証手順は`.github/actions/check-receiver/`と`check-images/`が基準です。
 公開サンプルは`tests/fixtures/qzqsm/`、合成例は`image_service/examples/`と
 `tools/preview/gallery_catalog.py`にあります。実受信例と合成訓練例を区別して追加してください。

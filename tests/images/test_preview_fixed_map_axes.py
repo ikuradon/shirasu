@@ -50,7 +50,7 @@ class FixedMapAxesTests(unittest.TestCase):
         return stream.getvalue()
 
     def test_fixed_map_does_not_walk_patch_bezier_segments(self):
-        _, fixed = self.axes(wide._FixedMapAxes)
+        _, fixed = self.axes(wide.base.FixedMapAxes)
         _, ordinary = self.axes(Axes)
         fixed_patch, ordinary_patch = self.complex_patch(), self.complex_patch()
         with patch.object(Path, 'iter_bezier', side_effect=AssertionError('expensive path scan')):
@@ -61,7 +61,7 @@ class FixedMapAxesTests(unittest.TestCase):
                 ordinary.add_patch(ordinary_patch)
 
     def test_png_clipping_transforms_and_patch_lifecycle_match_ordinary_axes(self):
-        fixed_figure, fixed = self.axes(wide._FixedMapAxes)
+        fixed_figure, fixed = self.axes(wide.base.FixedMapAxes)
         ordinary_figure, ordinary = self.axes(Axes)
         for ax in (fixed, ordinary):
             ax.add_patch(self.complex_patch())
@@ -87,7 +87,7 @@ class FixedMapAxesTests(unittest.TestCase):
     def test_enabling_either_autoscale_axis_uses_normal_patch_bounds(self):
         for axis in ('x', 'y'):
             with self.subTest(axis=axis):
-                _, fixed = self.axes(wide._FixedMapAxes)
+                _, fixed = self.axes(wide.base.FixedMapAxes)
                 _, ordinary = self.axes(Axes)
                 for ax in (fixed, ordinary):
                     getattr(ax, f'set_autoscale{axis}_on')(True)
@@ -98,7 +98,7 @@ class FixedMapAxesTests(unittest.TestCase):
                 self.assertEqual(fixed.get_ylim(), ordinary.get_ylim())
 
     def test_relim_after_enabling_autoscale_recovers_earlier_patches(self):
-        _, fixed = self.axes(wide._FixedMapAxes)
+        _, fixed = self.axes(wide.base.FixedMapAxes)
         _, ordinary = self.axes(Axes)
         for ax in (fixed, ordinary):
             ax.add_patch(self.complex_patch())
@@ -113,7 +113,7 @@ class FixedMapAxesTests(unittest.TestCase):
         self.assertEqual(fixed.get_ylim(), ordinary.get_ylim())
 
     def test_adjustable_datalim_keeps_normal_bounds_even_with_autoscale_off(self):
-        fixed_figure, fixed = self.axes(wide._FixedMapAxes)
+        fixed_figure, fixed = self.axes(wide.base.FixedMapAxes)
         ordinary_figure, ordinary = self.axes(Axes)
         for ax in (fixed, ordinary):
             ax.set_adjustable('datalim')
@@ -135,11 +135,11 @@ class FixedMapAxesTests(unittest.TestCase):
               patch.object(wide.scale, 'context_for', return_value=ScaleContext((), 4., ())),
               patch.object(wide, 'text')):
             views.append(wide.map_axes(figures[0], sequences, force_locator=True))
-            with patch.object(wide, '_FixedMapAxes', Axes):
+            with patch.object(wide.base, 'FixedMapAxes', Axes):
                 views.append(wide.map_axes(figures[1], sequences, force_locator=True))
         fixed, ordinary = views
-        self.assertIsInstance(fixed.ax, wide._FixedMapAxes)
-        self.assertIsInstance(fixed.locator, wide._FixedMapAxes)
+        self.assertIsInstance(fixed.ax, wide.base.FixedMapAxes)
+        self.assertIsInstance(fixed.locator, wide.base.FixedMapAxes)
         self.assertEqual(type(ordinary.ax), Axes)
         self.assertEqual(fixed.limits, ordinary.limits)
         self.assertEqual(fixed.visible_limits, ordinary.visible_limits)
