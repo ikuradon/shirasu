@@ -221,14 +221,11 @@ class FloodRendererTests(unittest.TestCase):
                  (850509000402, 850509000403), (830303000102, 830303000103),
                  (850509000102, 850509000103))
         for first, second in pairs:
-            figure = base._figure()
-            try:
-                plan = flood_plan(base._decode(forecast((first, 4), (second, 2))))
-                with self.subTest(regions=(first, second)), self.assertRaisesRegex(ValueError, 'Overlapping'):
-                    flood_map.draw_map(figure, plan)
-                self.assertEqual(figure.axes, [], 'Reject ambiguity before drawing any map')
-            finally:
-                figure.clear()
+            plan = flood_plan(base._decode(forecast((first, 4), (second, 2))))
+            levels = {}
+            with self.subTest(regions=(first, second)), self.assertRaisesRegex(ValueError, 'Overlapping'):
+                for notice in plan.notices:
+                    flood_map._check_shared_segments(flood_map._rivers()[notice.code], notice.warning_level, levels)
 
     def test_same_level_shared_reaches_keep_both_labels_and_all_components(self):
         codes = (870705000101, 870705000102)

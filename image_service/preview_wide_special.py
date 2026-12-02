@@ -18,8 +18,10 @@ from image_service import region_map as geometry
 from image_service import render as base
 from image_service.ash_reports import STYLES as ASH_STYLES
 from image_service.ash_reports import ash_plan
-from image_service.preview_wide_flood import draw_flood  # noqa: F401  re-exported for render_preview
-from image_service.preview_wide_tsunami import draw_nwp  # noqa: F401  re-exported for render_preview
+
+# Re-exported: render_preview draws these through this module.
+from image_service.preview_wide_flood import draw_flood as draw_flood
+from image_service.preview_wide_tsunami import draw_nwp as draw_nwp
 
 
 def _numbered_markers(fig, view, points, notices, *, prefix):
