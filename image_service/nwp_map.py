@@ -6,12 +6,8 @@ import json
 import math
 from pathlib import Path
 
-import numpy as np
-
 from image_service import map_base_v3 as terrain
 from image_service import preview_context as context
-from image_service import region_map as layout
-from image_service import render as base
 
 
 ASSETS = Path(__file__).parent / 'assets' / 'preview'
@@ -47,32 +43,3 @@ def _positions():
     if set(points) != POINT_CODES:
         raise RuntimeError('Incomplete NWPTAC forecast catalogue')
     return points
-
-
-def draw_map(fig, plan):
-    if plan.layer != 'northwest_pacific_tsunami' or not 1 <= len(plan.notices) <= 16:
-        raise ValueError('Unsupported NWPTAC map')
-    catalogue, positions, seen = _positions(), [], set()
-    reference = None
-    for notice in plan.notices:
-        if notice.code not in catalogue or notice.code in seen:
-            raise ValueError('Unknown or repeated NWPTAC forecast point')
-        seen.add(notice.code)
-        row = catalogue[notice.code]
-        lon, lat = row['longitude'], row['latitude']
-        if reference is None:
-            reference = lon
-        positions.append((lon + round((reference - lon) / 360) * 360, float(base._my(lat))))
-    limits, locator = context.limits([np.asarray(positions)], minimum=14.)
-    ax = terrain.axes(fig, limits)
-    context.draw_prefecture_boundaries(ax)
-    for point, notice in zip(positions, plan.notices, strict=True):
-        ax.scatter(*point, s=65, facecolor=notice.color, edgecolor=base.WHITE,
-                   linewidth=1.1, zorder=8, gid=f'nwp-point-{notice.code}')
-    # There is no earthquake location, propagation path, coastal extent or
-    # domestic warning class in these received point forecasts.
-    if locator:
-        context.draw_locator(fig, limits, extent_sequences=(np.asarray(positions),))
-    layout._annotations(fig, ax, positions, plan.notices,
-                        obstacles=(context.LOCATOR_OBSTACLE,) if locator else ())
-    return ax
