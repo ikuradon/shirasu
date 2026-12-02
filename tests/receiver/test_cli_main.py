@@ -61,9 +61,12 @@ class CliTestCase(unittest.TestCase):
         self.enterContext(patch.object(cli.logging, 'basicConfig'))
 
     def run_cli(self, *argv, stdin=b''):
+        """Run main() with argv; stdin is bytes or an already prepared text stream."""
+        if isinstance(stdin, bytes):
+            stdin = io.TextIOWrapper(io.BytesIO(stdin))
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch.object(sys, 'stdout', stdout), patch.object(sys, 'stderr', stderr), \
-                patch.object(sys, 'stdin', io.TextIOWrapper(io.BytesIO(stdin))):
+                patch.object(sys, 'stdin', stdin):
             try:
                 code = cli.main(list(argv))
             except SystemExit as exit:
@@ -232,9 +235,7 @@ class PreviewTests(CliTestCase):
 
     def test_standard_input_is_not_closed(self):
         stdin = io.TextIOWrapper(io.BytesIO((DCR_NMEA + '\n').encode()))
-        with patch.object(sys, 'stdin', stdin), patch.object(sys, 'stdout', io.StringIO()), \
-                patch.object(sys, 'stderr', io.StringIO()):
-            self.assertEqual(cli.main(['--preview', '-']), 0)
+        self.assertEqual(self.run_cli('--preview', '-', stdin=stdin)[0], 0)
         self.assertFalse(stdin.closed)
 
 

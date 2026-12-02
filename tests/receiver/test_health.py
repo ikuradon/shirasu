@@ -20,7 +20,6 @@ def snapshot(pending_age=None, **status):
 
 class ReceiverHealthTests(unittest.TestCase):
     def test_fresh_state_is_healthy(self):
-        self.assertTrue(healthy(snapshot(), NOW))
         self.assertIs(healthy(snapshot(), NOW), True)
 
     def test_heartbeat_and_receipt_are_stale_exactly_at_the_limit(self):

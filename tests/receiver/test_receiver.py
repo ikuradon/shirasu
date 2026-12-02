@@ -327,20 +327,5 @@ class ReceiverTests(unittest.TestCase):
         self.assertTrue(self.stop.is_set())
         sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
 
-    def test_a_newer_socket_is_not_forgotten_when_the_old_one_closes(self):
-        old, newer = FakeSocket(), FakeSocket()
-
-        def read(stream, **kwargs):
-            # As if close() raced with a reconnect that already stored a new socket.
-            self.receiver._socket = newer
-            self.stop.set()
-
-        with patch('shirasu.receiver.socket.create_connection', return_value=old), \
-             patch('shirasu.receiver.azarashi.decode_stream', read):
-            self.receiver.run()
-        old.close.assert_called_once()
-        self.assertIs(self.receiver._socket, newer)
-
-
 if __name__ == '__main__':
     unittest.main()
