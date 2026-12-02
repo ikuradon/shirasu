@@ -18,6 +18,16 @@ from tools.release import prepare_release_candidate as candidate
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = {'commit': 'a' * 40, 'working_tree': True}
+# SHA-256 of the sorted, newline-joined file paths in published candidate
+# manifests: flat schema 1 from images-v5-r1/r2, schema 3 from images-v5-r3 to r6.
+PUBLISHED_PATHS_SHA256 = {
+    'flat': 'c14966a72d52e8008c2d425a55f4df011fca796184d2cdcb389a2d1da800dad2',
+    3: '875c45e146ab1d2602ec2c0baa9e4136623dd548114fa1414b745ec35d7cc7a8',
+}
+
+
+def paths_sha256(names):
+    return hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest()
 ENTRY = ('$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05',
          1794092400123)
 
@@ -101,13 +111,17 @@ class ReleaseCandidateTests(unittest.TestCase):
                     target.write_bytes(content)
                     files[name] = hashlib.sha256(content).hexdigest()
                 self.assertEqual(len(files), count)
+                published = PUBLISHED_PATHS_SHA256.get('flat' if legacy else schema)
+                if published is not None:
+                    self.assertEqual(paths_sha256(files), published)
                 manifest = {'schema_version': schema, 'candidate_version': 'v5', 'rollback_version': 'v4',
                             'source': SOURCE, 'files': files}
                 (output / candidate.MANIFEST_NAME).write_text(json.dumps(manifest))
                 checked = candidate.verify_bundle(output)
                 self.assertEqual(checked['files'], files)
                 # New package inputs cannot change a historical allowlist.
-                with patch.object(images, 'FILES', (*images.FILES, 'image_service/new.py')):
+                with patch.object(images, 'FILES', (*images.FILES, 'image_service/new.py')), \
+                        patch.object(candidate, 'RECEIVER_FILES', (*candidate.RECEIVER_FILES, 'shirasu/new.py')):
                     self.assertEqual(candidate.verify_bundle(output), checked)
                 (output / 'receiver/unexpected.py').write_text('unexpected historical addition')
                 with self.assertRaises(ValueError):

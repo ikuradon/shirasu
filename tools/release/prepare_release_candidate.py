@@ -23,7 +23,8 @@ if __package__ in (None, ''):
 from tools.release import prepare_image_service as images
 from tools.release.layout import (LEGACY_IMAGE_FILES, LEGACY_RECEIVER_FILES,
                                   LEGACY_PACKAGED_IMAGE_FILES, LEGACY_PACKAGED_RECEIVER_FILES,
-                                  SCHEMA2_IMAGE_FILES, SCHEMA2_RECEIVER_FILES, SCHEMA3_IMAGE_FILES,
+                                  SCHEMA2_IMAGE_FILES, SCHEMA2_RECEIVER_FILES,
+                                  SCHEMA3_IMAGE_FILES, SCHEMA3_RECEIVER_FILES,
                                   MOVED_FILES, PACKAGE_INITS, PROFILE_PATH, profile_path)
 
 
@@ -73,6 +74,7 @@ def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
         receiver_names = SCHEMA2_RECEIVER_FILES
     elif schema_version == 3:
         image_names = SCHEMA3_IMAGE_FILES
+        receiver_names = SCHEMA3_RECEIVER_FILES
     return {*(f'images/{name}' for name in image_names),
             *(f'receiver/{name}' for name in receiver_names)}
 

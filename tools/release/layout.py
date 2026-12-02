@@ -160,8 +160,9 @@ SCHEMA2_IMAGE_FILES = (*LEGACY_PACKAGED_IMAGE_FILES, 'LICENSE',
 SCHEMA2_RECEIVER_FILES = (*LEGACY_PACKAGED_RECEIVER_FILES, 'LICENSE',
                           'licenses/README.md', 'licenses/ACKNOWLEDGEMENTS.txt')
 
-# Schema 3 images were the last to carry the generated Vercel entrypoint and
-# settings. Freeze the exact paths so later package changes cannot alter them.
+# Schema 3 (images-v5-r3 to r6, first built from ab36119) is frozen as published:
+# its images were the last to carry the generated Vercel entrypoint and settings,
+# and later package changes must not alter which paths can be restored.
 SCHEMA3_IMAGE_FILES = (
     '.python-version',
     'Dockerfile',
@@ -269,6 +270,40 @@ SCHEMA3_IMAGE_FILES = (
     'shirasu/reports/dcx.py',
     'shirasu/reports/publication.py',
     'vercel.json',
+)
+SCHEMA3_RECEIVER_FILES = (
+    '.dockerignore',
+    'Dockerfile',
+    'LICENSE',
+    'licenses/ACKNOWLEDGEMENTS.txt',
+    'licenses/README.md',
+    'licenses/pyserial-3.5-LICENSE.txt',
+    'requirements/receiver.txt',
+    'requirements/test.txt',
+    'shirasu/__init__.py',
+    'shirasu/__main__.py',
+    'shirasu/backup.py',
+    'shirasu/backup_worker.py',
+    'shirasu/cli.py',
+    'shirasu/health.py',
+    'shirasu/images/__init__.py',
+    'shirasu/images/alt.py',
+    'shirasu/images/nankai.py',
+    'shirasu/images/protocol.py',
+    'shirasu/images/publication.py',
+    'shirasu/images/versions.py',
+    'shirasu/inspection.py',
+    'shirasu/metrics.py',
+    'shirasu/outbox.py',
+    'shirasu/preview.py',
+    'shirasu/receiver.py',
+    'shirasu/reports/__init__.py',
+    'shirasu/reports/dcx.py',
+    'shirasu/reports/format.py',
+    'shirasu/reports/nankai.py',
+    'shirasu/reports/publication.py',
+    'shirasu/reports/typhoon.py',
+    'shirasu/service.py',
 )
 
 
