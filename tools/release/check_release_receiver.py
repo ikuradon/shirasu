@@ -98,8 +98,10 @@ class LocalTransport:
         self.attempts, self.sent = [], []
         self.fail = False
 
-    def build_event(self, message, image_url=None, image_alt=None):
-        return self.main.Nostr.build_event(self, message, image_url=image_url, image_alt=image_alt)
+    def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png'):
+        # Retained receivers before WebP have no image_mime and sign PNG only.
+        options = {} if image_mime == 'image/png' else {'image_mime': image_mime}
+        return self.main.Nostr.build_event(self, message, image_url=image_url, image_alt=image_alt, **options)
 
     async def send(self, event):
         self.attempts.append(event)
@@ -155,6 +157,12 @@ def event_details(modules, event, text, entries, images):
     return {'event': json.loads(event.as_json()), 'url': url, 'alt': alt}
 
 
+async def accept(service, report):
+    # Receivers before the shared defaults cleanup made accept a coroutine.
+    result = service.accept(report)
+    return await result if asyncio.iscoroutine(result) else result
+
+
 async def replay_case(modules, case, version):
     from tools.preview.gallery_posts import _isolated_decoder, plan_posts
     images = publisher(modules, version)
@@ -164,7 +172,7 @@ async def replay_case(modules, case, version):
     with _isolated_decoder(), modules['outbox'].Outbox(':memory:', transport.identity) as box:
         service = modules['main'].Service(transport, box, asyncio.Event(), clock=clock, images=images)
         for entry in case.records:
-            result = await service.accept(decode(entry))
+            result = await accept(service, decode(entry))
             require(result in ('queued', 'buffered', 'duplicate', 'ignored'), 'input was not accepted')
             await drain(service)
         clock.now = 180.
@@ -209,7 +217,7 @@ async def receive_edges(modules, cases, candidate, rollback):
         clock, transport = Clock(), LocalTransport(modules['main'])
         with _isolated_decoder(), modules['outbox'].Outbox(':memory:', transport.identity) as box:
             service = modules['main'].Service(transport, box, asyncio.Event(), clock=clock, images=images)
-            require(await service.accept(decode(advisory.records[0])) == 'buffered', 'first page not buffered')
+            require(await accept(service, decode(advisory.records[0])) == 'buffered', 'first page not buffered')
             require(not await service.publish_one(), 'incomplete text was posted before its deadline')
             clock.now = 180.
             require(await service.publish_one(), 'missing-text notice was not posted')
@@ -220,7 +228,7 @@ async def receive_edges(modules, cases, candidate, rollback):
             saved = notice.as_json()
             clock.now = 181.
             for entry in advisory.records[1:]:
-                require(await service.accept(decode(entry)) == 'buffered', 'late page not buffered')
+                require(await accept(service, decode(entry)) == 'buffered', 'late page not buffered')
             require(await service.publish_one(), 'late completion was not posted')
             complete, = plan_posts(advisory.records, nankai_topics=topics)
             entries = tuple(advisory.records[index] for index in complete.image_record_indexes)
@@ -233,10 +241,10 @@ async def receive_edges(modules, cases, candidate, rollback):
         clock, transport = Clock(), LocalTransport(modules['main'])
         with _isolated_decoder(), modules['outbox'].Outbox(':memory:', transport.identity) as box:
             service = modules['main'].Service(transport, box, asyncio.Event(), clock=clock, images=images)
-            await service.accept(decode(advisory.records[0]))
+            await accept(service, decode(advisory.records[0]))
             require(not await service.publish_one(), 'partial original was posted')
             for entry in cancelled.records:
-                require(await service.accept(decode(entry)) == 'buffered', 'cancellation not buffered')
+                require(await accept(service, decode(entry)) == 'buffered', 'cancellation not buffered')
             require(await service.publish_one() and clock() == 0., 'cancellation was not immediate')
             post, = plan_posts(cancelled.records, nankai_topics=topics)
             entries = tuple(cancelled.records[index] for index in post.image_record_indexes)
@@ -273,7 +281,7 @@ async def switch_and_retry(modules, cases, candidate, rollback):
                 post, = plan_posts(case.records, nankai_topics=topics)
                 entries = tuple(case.records[index] for index in post.image_record_indexes) if images else ()
                 for entry in case.records:
-                    require(await service.accept(decode(entry)) in ('queued', 'buffered'), 'new stage was not queued')
+                    require(await accept(service, decode(entry)) in ('queued', 'buffered'), 'new stage was not queued')
                 transport.fail = True
                 require(await service.publish_one(), 'simulated delivery failure did not attempt a post')
                 event = transport.attempts[-1]

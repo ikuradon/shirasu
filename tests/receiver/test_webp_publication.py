@@ -115,7 +115,7 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
         return url
 
     async def test_real_service_signs_matching_url_mime_alt_and_unchanged_text(self):
-        self.assertEqual(await self.service.accept(self.report), 'queued')
+        self.assertEqual(self.service.accept(self.report), 'queued')
         record = self.outbox.next_due(self.clock())
         event = Event.from_json(record['event_json'])
         entries = (image_entry(self.report),)
@@ -129,7 +129,7 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
         reports = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
                         for nmea, ms in zip(TYPHOON_NMEA, (1794228531340, 1794228535353)))
         for report in reports:
-            self.assertEqual(await self.service.accept(report), 'buffered')
+            self.assertEqual(self.service.accept(report), 'buffered')
         self.assertFalse(await self.service.publish_one())
         self.clock.now += 180
         self.assertTrue(await self.service.publish_one())
@@ -141,13 +141,13 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_incomplete_nankai_stays_text_only_then_completed_heading_uses_webp(self):
         pages = (nankai_page(b'A' * 18, number=1, total=2), nankai_page(b'B' * 6, number=2, total=2))
-        self.assertEqual(await self.service.accept(pages[0]), 'buffered')
+        self.assertEqual(self.service.accept(pages[0]), 'buffered')
         self.clock.now += 180
         self.assertTrue(await self.service.publish_one())
         notice = self.client.send.await_args.args[0]
         self.assertIn('【本文未受信】', notice.content())
         self.assertEqual([tag.to_vec() for tag in notice.tags()], hashtag_tags(notice))
-        self.assertEqual(await self.service.accept(pages[1]), 'buffered')
+        self.assertEqual(self.service.accept(pages[1]), 'buffered')
         self.assertTrue(await self.service.publish_one())
         completed = self.client.send.await_args.args[0]
         self.assert_webp(completed, (image_entry(pages[0]),))
@@ -173,7 +173,7 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.outbox = Outbox(database, self.client.identity)
                 self.service = main.Service(self.client, self.outbox, self.stop, clock=self.clock,
                                             images=publisher(old_encoding))
-                self.assertEqual(await self.service.accept(self.report), 'queued')
+                self.assertEqual(self.service.accept(self.report), 'queued')
                 original = self.outbox.next_due(self.clock())
                 self.client.send.reset_mock(side_effect=True)
                 self.client.send.side_effect = main.DeliveryError('synthetic relay failure')

@@ -16,7 +16,14 @@ from azarashi.reports import dcr, dcx
 
 from shirasu.images.nankai import nankai_topic_entries
 from shirasu.images.protocol import MAX_TIMESTAMP_MS
-from shirasu.images.protocol import _records as image_records
+
+
+# Release rehearsals import this tool beside a retained packaged receiver,
+# whose protocol still names the record validator _records.
+try:
+    from shirasu.images.protocol import image_records
+except ImportError:
+    from shirasu.images.protocol import _records as image_records
 from shirasu.outbox import Outbox, report_key
 from shirasu.reports.format import report_message
 from shirasu.reports.nankai import NankaiCollector, nankai_summary

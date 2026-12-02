@@ -9,7 +9,7 @@ from calendar import isleap
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from shirasu.images.protocol import MAX_TIMESTAMP_MS, _nmea
+from shirasu.images.protocol import MAX_TIMESTAMP_MS, validate_nmea
 
 
 _KEYWORDS = {1: '調査中', 2: '調査中', 3: '調査中', 4: '巨大地震警戒',
@@ -49,7 +49,7 @@ def _entry(entry):
     if not isinstance(entry, (list, tuple)) or len(entry) != 2:
         raise ValueError('Nankai image input requires a (NMEA, received_ms) pair')
     sentence, milliseconds = entry
-    _nmea(sentence)
+    validate_nmea(sentence)
     if type(milliseconds) is not int or not 0 <= milliseconds <= MAX_TIMESTAMP_MS:
         raise ValueError('Invalid Nankai receipt timestamp')
     value = int(sentence.split(',')[2].split('*')[0] + '0', 16)
@@ -72,7 +72,10 @@ def is_nankai_entry(entry):
 
 def _frame(entry):
     original, value = _entry(entry)
-    bits = lambda offset, width: _bits(value, offset, width)
+
+    def bits(offset, width):
+        return _bits(value, offset, width)
+
     # The same CRC/header/date rules used by nankai._stored_frame and azarashi,
     # kept independent of their receiver imports and process-wide assembler.
     crc = 0
@@ -117,29 +120,31 @@ def nankai_topic_entries(batch):
     The collector remains responsible for committing the batch's generation
     atomically, so this helper cannot authorize a stale batch for publication.
     """
-    mode = getattr(batch, 'mode', None)
+    mode = batch.mode
     if mode == 'missing':
         return ()
     if mode not in ('complete', 'cancelled'):
         raise ValueError('Unknown Nankai batch mode')
-    entries = getattr(batch, 'entries', None)
-    pages = getattr(batch, 'pages', None)
+    entries, pages = batch.entries, batch.pages
     if (not isinstance(entries, (list, tuple)) or not 1 <= len(entries) <= 63
             or not isinstance(pages, (list, tuple)) or len(entries) != len(pages)
             or any(type(page) is not int for page in pages)):
         raise ValueError('Invalid Nankai batch entries or pages')
     frames = tuple(_frame(entry) for entry in entries)
     first = frames[0][0]
-    identity = lambda item: (item.issued_at, item.classification, item.information, item.serial, item.total)
+
+    def identity(item):
+        return item.issued_at, item.classification, item.information, item.serial, item.total
+
     if any(identity(item) != identity(first) for item, _, _ in frames):
         raise ValueError('Mixed Nankai announcement headers')
     actual_pages = tuple(item.page for item, _, _ in frames)
     if tuple(pages) != actual_pages or len(set(pages)) != len(pages):
         raise ValueError('Inconsistent or repeated Nankai pages')
     for field in ('classification', 'information', 'serial', 'total'):
-        if type(getattr(batch, field, None)) is not int or getattr(batch, field) != getattr(first, field):
+        if type(getattr(batch, field)) is not int or getattr(batch, field) != getattr(first, field):
             raise ValueError('Nankai batch metadata differs from original pages')
-    issued = getattr(batch, 'issued_at', None)
+    issued = batch.issued_at
     if (isinstance(issued, bool) or not isinstance(issued, (int, float))
             or issued != first.issued_at.timestamp()):
         raise ValueError('Nankai batch issue time differs from original pages')
@@ -150,7 +155,7 @@ def nankai_topic_entries(batch):
         if tuple(frame[0].page for frame in frames) != tuple(range(1, first.total + 1)):
             raise ValueError('Complete Nankai image requires all pages')
         body = b''.join(text for _, text, _ in frames)
-        if not isinstance(getattr(batch, 'body', None), bytes) or batch.body != body:
+        if not isinstance(batch.body, bytes) or batch.body != body:
             raise ValueError('Nankai assembled body differs from original pages')
         try:
             body.replace(b'\0', b'').decode('utf-8')

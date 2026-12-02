@@ -4,13 +4,11 @@ from datetime import datetime
 
 import azarashi
 
+from shirasu.common import clean_text
+
 
 _UBX_HEADER = b'\xb5\x62\x02\x13'  # RXM-SFRBX
 _UBX_SYNC = _UBX_HEADER[:2]
-
-
-def _safe_text(value):
-    return ' '.join(''.join(c if c.isprintable() else ' ' for c in str(value)).split())
 
 
 def _ubx_frames(stream):
@@ -128,7 +126,7 @@ def preview_stream(stream, *, input_format, received_at, message_formatter,
     if not isinstance(received_at, datetime) or received_at.utcoffset() is None:
         raise ValueError('received_at must be a timezone-aware datetime')
     counts = {'decoded': 0, 'shown': 0, 'ignored': 0, 'errors': 0}
-    source = _safe_text(source_name)
+    source = clean_text(source_name)
     reports = iter(_reports(stream, input_format, received_at))
     while True:
         try:
@@ -137,11 +135,11 @@ def preview_stream(stream, *, input_format, received_at, message_formatter,
             break
         except OSError as error:
             counts['errors'] += 1
-            print(f'{source}: {_safe_text(error)}', file=stderr)
+            print(f'{source}: {clean_text(error)}', file=stderr)
             break
         if isinstance(report, str):
             counts['errors'] += 1
-            print(f'{source}: {_safe_text(report)}', file=stderr)
+            print(f'{source}: {clean_text(report)}', file=stderr)
             continue
         counts['decoded'] += 1
         if not report_filter(report):

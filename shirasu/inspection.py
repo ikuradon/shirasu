@@ -1,23 +1,17 @@
 """One-shot, human-readable views of saved state and delivery history."""
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 import json
 import math
 import unicodedata
 
 import azarashi
 
-from shirasu.health import delivery_error_active
+from shirasu.common import JST, clean_text
+from shirasu.health import HEARTBEAT_STALE_SECONDS, delivery_error_active
 
 
-JST = timezone(timedelta(hours=9), 'JST')
 STATES = {'pending': '送信待ち', 'sent': '送信済み', 'expired': '期限切れ', 'rejected': '拒否', 'corrupt': '破損'}
-
-
-def _clean(value):
-    # Relay errors may contain newlines, terminal controls or bidi controls.
-    return ' '.join(''.join(char if char.isprintable() else ' '
-                            for char in str(value)).split())
 
 
 def _width(text):
@@ -27,7 +21,7 @@ def _width(text):
 
 
 def _clip(text, width):
-    text = _clean(text)
+    text = clean_text(text)
     if _width(text) <= width:
         return text
     result = ''
@@ -85,7 +79,7 @@ def format_status(snapshot, now):
     state = snapshot['status']
     counts = snapshot['counts']
     heartbeat = _number(state.get('heartbeat'))
-    fresh = heartbeat is not None and 0 <= now - heartbeat < 90
+    fresh = heartbeat is not None and 0 <= now - heartbeat < HEARTBEAT_STALE_SECONDS
     running = state.get('running')
     process = '未記録' if running is None else ('稼働' if running else '停止') + '（最終記録）'
     pending_age = _number(snapshot.get('oldest_pending_age_seconds'))
@@ -122,7 +116,7 @@ def format_status(snapshot, now):
     lines = [label + ' ' * (width - _width(label) + 2) + _clip(value, 100)
              for label, value in rows]
     if not fresh:
-        lines.append('状態更新が未記録・90秒以上前・未来のいずれかです。接続表示は現在の状態を保証しません。')
+        lines.append(f'状態更新が未記録・{HEARTBEAT_STALE_SECONDS}秒以上前・未来のいずれかです。接続表示は現在の状態を保証しません。')
     return '\n'.join(lines)
 
 
@@ -198,7 +192,7 @@ def format_backup(summary, *, created=False):
     ]
     width = max(_width(label) for label, _ in rows)
     lines = ['バックアップを作成しました。' if created else 'バックアップを検証しました。']
-    lines.extend(label + ' ' * (width - _width(label) + 2) + _clean(value)
+    lines.extend(label + ' ' * (width - _width(label) + 2) + clean_text(value)
                  for label, value in rows)
     lines.append('復元時は、バックアップ取得後の送信履歴を照合してから公開投稿を再開してください。')
     return '\n'.join(lines)
@@ -227,12 +221,12 @@ def format_event(detail):
         ('最終失敗理由', record.get('last_error') or 'なし'),
     ]
     width = max(_width(label) for label, _ in rows)
-    lines = [label + ' ' * (width - _width(label) + 2) + _clean(value)
+    lines = [label + ' ' * (width - _width(label) + 2) + clean_text(value)
              for label, value in rows]
     lines.extend(('', '投稿本文（保存当時）'))
     content = record['content']
     if content is None:
-        lines.append(_clean(record['content_error']))
+        lines.append(clean_text(record['content_error']))
     elif content == '':
         lines.append('（本文は空です）')
     else:
@@ -255,13 +249,13 @@ def format_history(history):
              str(record['event_id'])[:12], record.get('last_error') or '-']
             for record in records]
     limits = (19, 28, 8, 8, 12, 48)
-    table = [[_clip(value, limit) for value, limit in zip(row, limits)]
+    table = [[_clip(value, limit) for value, limit in zip(row, limits, strict=True)]
              for row in [headings, *rows]]
     widths = [max(_width(row[column]) for row in table) for column in range(len(headings))]
 
     def line(row):
         return '  '.join(value + ' ' * (width - _width(value))
-                         for value, width in zip(row, widths)).rstrip()
+                         for value, width in zip(row, widths, strict=True)).rstrip()
 
     lines = [summary, line(table[0]), '  '.join('-' * width for width in widths)]
     lines.extend(line(row) for row in table[1:])

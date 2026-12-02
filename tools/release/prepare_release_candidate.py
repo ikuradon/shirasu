@@ -50,7 +50,7 @@ MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 # Keep this explicit: config.py, .env files, live state, signing keys and user
 # overrides must never be discovered by a glob or copied into either artifact.
 RECEIVER_FILES = (
-    *PACKAGE_INITS, 'shirasu/__main__.py', 'shirasu/cli.py', 'shirasu/health.py',
+    *PACKAGE_INITS, 'shirasu/__main__.py', 'shirasu/cli.py', 'shirasu/common.py', 'shirasu/health.py',
     *MOVED_FILES.values(),
     'shirasu/reports/publication.py',
     'requirements/receiver.txt', 'requirements/test.txt', 'Dockerfile', '.dockerignore',

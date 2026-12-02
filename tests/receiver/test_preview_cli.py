@@ -12,6 +12,7 @@ import unittest
 
 import azarashi
 
+from shirasu.cli import input_error_text
 from shirasu.outbox import Outbox
 from shirasu.reports.format import report_message
 from tests.receiver.test_dcx_instructions import evacuation_report, mtinfo_report
@@ -185,6 +186,9 @@ class PreviewCliTests(unittest.TestCase):
         self.assertNotIn(self.expected(DCR_NMEA), result.stdout)
         self.assertIn('表示 1件', result.stderr)
         self.assertIn('エラー 1件', result.stderr)
+
+    def test_input_errors_drop_controls_inside_words_and_collapse_whitespace(self):
+        self.assertEqual(input_error_text(OSError('a\x1bb\n\tc\u202e')), 'ab c')
 
     def test_missing_file_does_not_prevent_processing_later_file(self):
         source = self.source('valid.nmea', DCR_NMEA + '\n')

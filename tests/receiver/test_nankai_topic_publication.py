@@ -41,7 +41,8 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.clock = service_helpers.Clock()
         self.nostr = service_helpers.fake_nostr()
         self.publisher = ImagePublisher('https://images.example.test', 'topic', KEY)
-        self.images = SimpleNamespace(url=Mock(side_effect=self.publisher.url), supports_nankai_topic=True)
+        self.images = SimpleNamespace(url=Mock(side_effect=self.publisher.url), mime='image/png',
+                                      supports_nankai_topic=True)
         self.outbox = Outbox(self.path, self.nostr.identity)
         self.addCleanup(lambda: self.outbox.close())
         self.stop = asyncio.Event()
@@ -54,9 +55,9 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.outbox = Outbox(self.path, self.nostr.identity)
         self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock, images=images)
 
-    async def accept(self, reports):
+    def accept(self, reports):
         for report in reports:
-            self.assertEqual(await self.service.accept(report), 'buffered')
+            self.assertEqual(self.service.accept(report), 'buffered')
 
     def assert_image(self, event, representative):
         self.assertTrue(event.verify())
@@ -84,10 +85,10 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UnicodeDecodeError):
             reports[0].text_information.decode('utf-8')
         for report in reversed(reports[1:]):
-            await self.accept((report,))
+            self.accept((report,))
             self.assertFalse(await self.service.publish_one())
         self.images.url.assert_not_called()
-        await self.accept(reports[:1])
+        self.accept(reports[:1])
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
         text = self.assert_image(event, reports[0])
@@ -101,7 +102,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_investigation_ended_remains_an_issued_result_instead_of_release(self):
         body = '訓練用B：調査終了の表示を確認する架空の本文です。'
         reports = pages_for(body, serial=6)
-        await self.accept(reports)
+        self.accept(reports)
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
         text = self.assert_image(event, reports[0])
@@ -114,7 +115,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         body = 'A訓練用の本文です。'
         reports = pages_for(body)
         self.assertEqual(len(reports), 2)
-        await self.accept(reports[:1])
+        self.accept(reports[:1])
         self.clock.now += 180
         self.assertTrue(await self.service.publish_one())
         notice = self.nostr.send.await_args.args[0]
@@ -123,7 +124,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('【本文未受信】', notice.content())
         self.assertNotIn(body, notice.content())
         self.images.url.assert_not_called()
-        await self.accept(reports[1:])
+        self.accept(reports[1:])
         self.assertTrue(await self.service.publish_one())
         completed = self.nostr.send.await_args.args[0]
         text = self.assert_image(completed, reports[0])
@@ -138,9 +139,9 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancellation_attaches_immediately_without_waiting_for_missing_pages(self):
         original = nankai_page(b'ORIGINAL_FRAGMENT', number=1, total=2)
         cancelled = nankai_page(b'CANCEL_FRAGMENT', number=1, total=2, information=2)
-        await self.accept((original,))
+        self.accept((original,))
         self.assertFalse(await self.service.publish_one())
-        await self.accept((cancelled,))
+        self.accept((cancelled,))
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
         text = self.assert_image(event, cancelled)
@@ -161,7 +162,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         chunks = tuple(f'Training page {page:02d}.'.encode().ljust(18, b' ') for page in range(1, 64))
         reports = tuple(nankai_page(chunk, number=page, total=63)
                         for page, chunk in enumerate(chunks, 1))
-        await self.accept(reports)
+        self.accept(reports)
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
         text = self.assert_image(event, reports[0])
@@ -172,7 +173,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_complete_utf8_stays_text_only_with_original_pages(self):
         reports = (nankai_page(b'\xff', number=1, total=2),
                    nankai_page(b'TEST', number=2, total=2))
-        await self.accept(reports)
+        self.accept(reports)
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
         self.assertTrue(event.verify())
@@ -185,7 +186,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         body = '訓練です。'
         reports = pages_for(body)
         self.images.url.side_effect = ProtocolError('test URL encoding failure')
-        await self.accept(reports)
+        self.accept(reports)
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
         self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
@@ -196,7 +197,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_metadata_selection_failure_preserves_readable_text(self):
         body = '訓練です。'
         reports = pages_for(body)
-        await self.accept(reports)
+        self.accept(reports)
         with patch.object(main, 'nankai_topic_entries', side_effect=ValueError('metadata mismatch')):
             self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
@@ -212,14 +213,14 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         reports = pages_for('訓練です。')
         with patch.object(main, 'nankai_topic_entries', side_effect=AssertionError('Public topic disabled')), \
                 patch.object(ImagePublisher, 'url', side_effect=AssertionError('No topic URL')):
-            await self.accept(reports)
+            self.accept(reports)
             self.assertTrue(await self.service.publish_one())
         self.assertEqual([tag.to_vec() for tag in self.nostr.send.await_args.args[0].tags()],
                          hashtag_tags(self.nostr.send.await_args.args[0]))
 
     async def test_restart_and_capability_change_reuse_the_saved_signed_image_event(self):
         reports = pages_for('訓練です。')
-        await self.accept(reports)
+        self.accept(reports)
         self.nostr.send.side_effect = main.DeliveryError('test relay unavailable')
         self.assertTrue(await self.service.publish_one())
         original = self.nostr.send.await_args.args[0]
@@ -232,7 +233,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main, 'nankai_topic_entries', side_effect=AssertionError('No image selection on retry')), \
                 patch.object(main, 'image_alt_text', side_effect=AssertionError('No ALT regeneration')), \
                 patch.object(ImagePublisher, 'url', side_effect=AssertionError('No URL regeneration')):
-            self.assertEqual(await self.service.accept(reports[0]), 'duplicate')
+            self.assertEqual(self.service.accept(reports[0]), 'duplicate')
             self.assertTrue(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_count, 2)
         for call in self.nostr.send.await_args_list:

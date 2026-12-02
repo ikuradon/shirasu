@@ -117,7 +117,7 @@ class BackupTests(unittest.TestCase):
 
     def test_snapshot_remains_consistent_when_writer_commits_during_copy(self):
         self.enqueue('before', content='large report ' * 200000)
-        original_reader = backup._read_connection
+        original_reader = backup.read_connection
         committed = []
 
         @contextmanager
@@ -141,7 +141,7 @@ class BackupTests(unittest.TestCase):
 
                 yield Source(), account
 
-        with patch('shirasu.backup._read_connection', side_effect=reader):
+        with patch('shirasu.backup.read_connection', side_effect=reader):
             result = backup.create_backup(self.source, self.destination)
         self.assertTrue(committed)
         self.assertEqual(result['events_verified'], 1)
