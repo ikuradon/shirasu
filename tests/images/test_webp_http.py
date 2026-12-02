@@ -58,7 +58,6 @@ class WebPHTTPTests(unittest.TestCase):
         self.assertEqual(get['headers']['ETag'], '"' + hashlib.sha256(WEBP).hexdigest() + '"')
         self.assertEqual(get['headers']['X-Content-Type-Options'], 'nosniff')
         self.assertIn('immutable', get['headers']['Cache-Control'])
-        self.assertEqual(get['headers']['Vercel-CDN-Cache-Control'], 'public, max-age=31536000')
         self.renderer.render_webp.assert_called_once_with(RECORDS)
         self.renderer.render.assert_not_called()
         head = self.request(self.webp_path, REQUEST_METHOD='HEAD')

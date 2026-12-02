@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from tools.release import prepare_release_candidate as candidate
 from tools.release import restore_release_candidate as release
+from tests.release.test_release_candidate import PUBLISHED_PATHS_SHA256, paths_sha256
 
 
 SOURCE = '1' * 40
@@ -119,19 +120,20 @@ class RestoreReleaseTests(unittest.TestCase):
                 release.validate_receipt(changed, self.raw)
 
     def test_retained_candidate_schemas_restore_without_adding_current_modules(self):
-        for schema in (1, 2):
+        for schema in (1, 2, 3):
             with self.subTest(schema=schema):
                 retained = candidate._names(schema_version=schema)
                 for name in set(self.manifest['files']) - retained:
                     (self.fixture / name).unlink(missing_ok=True)
-                manifest = {**self.manifest, 'schema_version': schema,
-                            'files': {name: value for name, value in self.manifest['files'].items()
-                                      if name in retained}}
-                # Schema 1 omits the notices; restore them before the schema 2 run.
+                # Earlier runs may have removed files that this schema retains.
                 for name in retained:
                     path = self.fixture / name
                     if not path.exists():
+                        path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_bytes(('fixture ' + name).encode())
+                manifest = {**self.manifest, 'schema_version': schema,
+                            'files': {name: hashlib.sha256((self.fixture / name).read_bytes()).hexdigest()
+                                      for name in sorted(retained)}}
                 raw = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
                 self.manifest_path.write_bytes(raw)
                 self.receipt['candidate_manifest_sha256'] = hashlib.sha256(raw).hexdigest()
@@ -141,6 +143,10 @@ class RestoreReleaseTests(unittest.TestCase):
                     release.restore(self.release_path, self.manifest_path, output)
                 self.assertEqual((output / candidate.MANIFEST_NAME).read_bytes(), raw)
                 self.assertEqual(candidate.verify_bundle(output)['files'], manifest['files'])
+                if schema == 3:
+                    self.assertEqual(paths_sha256(manifest['files']), PUBLISHED_PATHS_SHA256[3])
+                    self.assertTrue((output / 'images/vercel.json').exists())
+                    continue
                 for package in ('images', 'receiver'):
                     self.assertFalse((output / package / 'shirasu/reports/publication.py').exists())
 

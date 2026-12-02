@@ -53,7 +53,6 @@ def response(data):
         'content-type': 'image/webp', 'content-length': str(len(data)),
         'etag': '"' + hashlib.sha256(data).hexdigest() + '"',
         'cache-control': 'public, max-age=31536000, immutable',
-        'vercel-cdn-cache-control': 'public, max-age=31536000',
         'x-content-type-options': 'nosniff'}}
 
 

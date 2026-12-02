@@ -24,14 +24,15 @@ from tools.release import prepare_image_service as images
 from tools.release.layout import (LEGACY_IMAGE_FILES, LEGACY_RECEIVER_FILES,
                                   LEGACY_PACKAGED_IMAGE_FILES, LEGACY_PACKAGED_RECEIVER_FILES,
                                   SCHEMA2_IMAGE_FILES, SCHEMA2_RECEIVER_FILES,
+                                  SCHEMA3_IMAGE_FILES, SCHEMA3_RECEIVER_FILES,
                                   MOVED_FILES, PACKAGE_INITS, PROFILE_PATH, profile_path)
 
 
 CANDIDATE_VERSION = 'v5'
 ROLLBACK_VERSION = 'v4'
 MANIFEST_NAME = 'candidate-manifest.json'
-MANIFEST_SCHEMA = 3
-SUPPORTED_MANIFEST_SCHEMAS = (1, 2, MANIFEST_SCHEMA)
+MANIFEST_SCHEMA = 4
+SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, MANIFEST_SCHEMA)
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
@@ -46,7 +47,7 @@ RECEIVER_FILES = (
     'LICENSE', 'licenses/README.md', 'licenses/ACKNOWLEDGEMENTS.txt',
     'licenses/pyserial-3.5-LICENSE.txt',
 )
-IMAGE_GENERATED_FILES = ('requirements.txt', 'api/image.py', '.python-version', 'vercel.json')
+IMAGE_GENERATED_FILES = ('requirements.txt',)
 CANDIDATE_PROFILE = '''"""Frozen release-candidate profile; generated only in isolated artifacts."""
 
 RENDERERS = {'v1': 'image_service.render', 'v2': 'image_service.render_v2',
@@ -71,6 +72,9 @@ def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
     elif schema_version == 2:
         image_names = SCHEMA2_IMAGE_FILES
         receiver_names = SCHEMA2_RECEIVER_FILES
+    elif schema_version == 3:
+        image_names = SCHEMA3_IMAGE_FILES
+        receiver_names = SCHEMA3_RECEIVER_FILES
     return {*(f'images/{name}' for name in image_names),
             *(f'receiver/{name}' for name in receiver_names)}
 
