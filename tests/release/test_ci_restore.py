@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from tools.release import prepare_release_candidate as candidate
 from tools.release import restore_release_candidate as release
+from tests.release.test_release_candidate import PUBLISHED_PATHS_SHA256, paths_sha256
 
 
 SOURCE = '1' * 40
@@ -143,6 +144,7 @@ class RestoreReleaseTests(unittest.TestCase):
                 self.assertEqual((output / candidate.MANIFEST_NAME).read_bytes(), raw)
                 self.assertEqual(candidate.verify_bundle(output)['files'], manifest['files'])
                 if schema == 3:
+                    self.assertEqual(paths_sha256(manifest['files']), PUBLISHED_PATHS_SHA256[3])
                     self.assertTrue((output / 'images/vercel.json').exists())
                     continue
                 for package in ('images', 'receiver'):
