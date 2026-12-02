@@ -71,6 +71,21 @@ COMPOSE_FILE=compose.yaml:compose.override.yaml:/absolute/path/to/compose.releas
 固定設定は受信・監視・バックアップを同じimage IDへ揃え、通常ビルドやpullへの代替を禁止します。
 `docker compose config --quiet`で合成を確認します。設定全体には鍵が入るため画面へ出さないでください。
 
+### config.pyからの移行
+
+この変更を含む版からは、受信機の設定を`.env`と`secrets/`のファイルで渡します（[運用の「設定」](operations.md#設定)）。
+`config.py`は移行期間だけ読まれ、起動時に非推奨の警告が出ます。版の更新と設定の移行は別に行います。
+
+1. まず`config.py`のまま、上の手順で新しい版へ更新し、今までどおり動くことを確かめる。
+2. 次に、[移行手順](operations.md#configpyから環境変数への移行)で秘密鍵を`secrets/`へ、そのほかを`.env`へ移す。
+   `compose.secrets.yaml`は`COMPOSE_FILE`の`compose.yaml`の直後に置く。
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.secrets.yaml:compose.override.yaml:/absolute/path/to/compose.release.yaml
+```
+
+切り戻すときは（同じ版でも旧版でも）、控えの`config.py`と`.env`（`COMPOSE_FILE`・画像の署名鍵を含む）の両方を戻します（[切り戻し](operations.md#configpyから環境変数への移行)）。
+
 ## 画像の設定と切替
 
 画像専用の32 bytes以上の秘密鍵を用意し、Nostr秘密鍵とは分けます。
@@ -81,6 +96,7 @@ SHIRASU_IMAGE_KEYS={"k1":"<64桁以上のhex鍵>"}
 ```
 
 受信側の`.env`へ同じ画像鍵を設定します。ファイルの権限は600にします。
+署名鍵は`.env`の代わりに`secrets/shirasu_image_signing_key`（[`secrets/`](../secrets/README.md)）でも渡せます。
 
 ```dotenv
 SHIRASU_IMAGE_BASE_URL=https://<画像サービスのドメイン>

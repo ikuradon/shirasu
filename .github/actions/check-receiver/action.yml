@@ -6,8 +6,10 @@ runs:
     - name: Validate Compose configuration
       shell: bash
       run: |
-        cp config/config.py.example config.py
+        # compose.yaml mounts config.py during the migration; an empty file sets nothing.
+        : > config.py
         docker compose config --quiet
+        docker compose -f compose.yaml -f compose.secrets.yaml config --quiet
         docker compose -f compose.yaml -f monitoring/compose.observer.yaml config --quiet
 
     - name: Build application image
