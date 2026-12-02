@@ -93,11 +93,12 @@ def _from_legacy(values, sources, legacy):
             values[name], sources[name] = getattr(legacy, old), LEGACY_CONFIG
             from_legacy.append(old)
     if from_legacy:
-        logger.warning('config.py is deprecated: move %s to environment variables or secret files '
-                       '(docs/operations.md)', ', '.join(from_legacy))
+        logger.warning(
+            'config.py is deprecated: move %s to environment variables or secret files (docs/operations.md)',
+            ', '.join(from_legacy),
+        )
     if overridden:
-        logger.warning('config.py also sets %s; the environment or secret file is used instead',
-                       ', '.join(overridden))
+        logger.warning('config.py also sets %s; the environment or secret file is used instead', ', '.join(overridden))
 
 
 def resolve(environ=None, legacy=None, secrets_dir=None):

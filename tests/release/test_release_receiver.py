@@ -19,8 +19,9 @@ HAS_CANDIDATE_SOURCE = (ROOT / 'image_service/assets/preview/flood.geojson.zlib'
 HAS_SDK = importlib.util.find_spec('nostr_sdk') is not None
 
 
-@unittest.skipUnless(HAS_CANDIDATE_SOURCE and HAS_SDK,
-                     'Use the receiver test container with the source fixtures mounted read-only')
+@unittest.skipUnless(
+    HAS_CANDIDATE_SOURCE and HAS_SDK, 'Use the receiver test container with the source fixtures mounted read-only'
+)
 class ReleaseReceiverTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -41,11 +42,26 @@ class ReleaseReceiverTests(unittest.TestCase):
         if source_first:
             paths = [ROOT, self.bundle / 'receiver', ROOT / 'tests']
         return subprocess.run(
-            [sys.executable, '-B', str(SCRIPT), '--bundle', str(self.bundle),
-             '--output', str(self.output if output is None else output)],
-            cwd=self.output.parent, env={'PATH': os.defpath, 'PYTHONDONTWRITEBYTECODE': '1',
-                                         'PYTHONPATH': os.pathsep.join(str(path) for path in paths)},
-            text=True, capture_output=True, timeout=60, check=False)
+            [
+                sys.executable,
+                '-B',
+                str(SCRIPT),
+                '--bundle',
+                str(self.bundle),
+                '--output',
+                str(self.output if output is None else output),
+            ],
+            cwd=self.output.parent,
+            env={
+                'PATH': os.defpath,
+                'PYTHONDONTWRITEBYTECODE': '1',
+                'PYTHONPATH': os.pathsep.join(str(path) for path in paths),
+            },
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
 
     def test_export_uses_real_candidate_and_preserves_every_retry_after_version_changes(self):
         process = self.run_cli()
@@ -59,8 +75,9 @@ class ReleaseReceiverTests(unittest.TestCase):
         for post in result['posts']:
             self.assertEqual(set(post['event']), {'id', 'pubkey', 'created_at', 'kind', 'tags', 'content', 'sig'})
             self.assertTrue(post['url'].startswith('https://images.example.test/v5/rehearsal/'))
-            self.assertEqual(post['event']['tags'], posting_tags(
-                post['event']['content'], url=post['url'], alt=post['alt']))
+            self.assertEqual(
+                post['event']['tags'], posting_tags(post['event']['content'], url=post['url'], alt=post['alt'])
+            )
             self.assertEqual(post['event']['tags'][0], ['t', 'qzss'])
             self.assertIn(post['url'], post['event']['content'])
             self.assertTrue(post['image_record_indexes'])
@@ -68,8 +85,12 @@ class ReleaseReceiverTests(unittest.TestCase):
             if post['kind'] == 'nankai':
                 self.assertEqual(len(post['image_record_indexes']), 1)
         changes = {post['label']: post for post in result['transition_posts']}
-        for original, retry in (('new-1-v4', 'retry-2'), ('new-2-v5', 'retry-3'),
-                                ('new-3-v4', 'retry-4'), ('new-4-images-off', 'retry-images-off')):
+        for original, retry in (
+            ('new-1-v4', 'retry-2'),
+            ('new-2-v5', 'retry-3'),
+            ('new-3-v4', 'retry-4'),
+            ('new-4-images-off', 'retry-images-off'),
+        ):
             self.assertEqual(changes[original]['event'], changes[retry]['event'])
             self.assertEqual(changes[original]['url'], changes[retry]['url'])
             self.assertEqual(changes[original]['alt'], changes[retry]['alt'])

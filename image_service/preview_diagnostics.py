@@ -64,6 +64,7 @@ class Decision:
 
 class PreviewFallback(ValueError):
     """A rendering constraint with an explicit stable diagnostic code."""
+
     def __init__(self, code, *, stage='render', detail='', technical='', previous_reasons=()):
         self.reason = reason(code, stage, detail)
         self.reasons = unique_reasons((*previous_reasons, self.reason))

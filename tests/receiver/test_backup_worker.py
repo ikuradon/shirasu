@@ -59,8 +59,12 @@ class BackupWorkerTests(unittest.TestCase):
         self.settings = worker.Settings(str(self.source), str(self.directory), 3600, 2)
 
     def make_worker(self, settings=None, stop_event=None):
-        return worker.Worker(settings or self.settings, clock=lambda: self.clock.wall,
-                             monotonic=lambda: self.clock.elapsed, stop_event=stop_event)
+        return worker.Worker(
+            settings or self.settings,
+            clock=lambda: self.clock.wall,
+            monotonic=lambda: self.clock.elapsed,
+            stop_event=stop_event,
+        )
 
     def archive(self, date='20260101T000000000000Z', number=0):
         path = self.directory / f'auto-{date}-{number:032x}.sqlite3'
@@ -70,8 +74,9 @@ class BackupWorkerTests(unittest.TestCase):
     def saved_success(self, age=10):
         instance = self.make_worker()
         archive = self.archive()
-        instance.state.update(last_success=self.clock.wall - age,
-                              last_attempt=self.clock.wall - age, last_file=archive.name)
+        instance.state.update(
+            last_success=self.clock.wall - age, last_attempt=self.clock.wall - age, last_file=archive.name
+        )
         instance.schedule(max(0, self.settings.interval_seconds - age))
         instance.save_status()
         return instance, archive
@@ -79,8 +84,7 @@ class BackupWorkerTests(unittest.TestCase):
     def test_settings_require_positive_integer_intervals_and_retention(self):
         self.assertEqual(worker.Settings.load({}).interval_seconds, 3600)
         self.assertEqual(worker.Settings.load({}).keep_count, 168)
-        settings = worker.Settings.load({'SHIRASU_BACKUP_INTERVAL_SECONDS': '1',
-                                         'SHIRASU_BACKUP_KEEP_COUNT': '3'})
+        settings = worker.Settings.load({'SHIRASU_BACKUP_INTERVAL_SECONDS': '1', 'SHIRASU_BACKUP_KEEP_COUNT': '3'})
         self.assertEqual((settings.interval_seconds, settings.keep_count), (1, 3))
         for name in ('SHIRASU_BACKUP_INTERVAL_SECONDS', 'SHIRASU_BACKUP_KEEP_COUNT'):
             for value in ('0', '-1', 'NaN', '1.5', ''):
@@ -113,7 +117,9 @@ class BackupWorkerTests(unittest.TestCase):
     def test_restart_waits_remaining_interval_after_verifying_saved_success(self):
         previous, archive = self.saved_success(age=75)
         instance = self.make_worker()
-        with patch('shirasu.backup_worker.verify_backup', return_value={'backup_created_at': self.clock.wall - 76}) as verify:
+        with patch(
+            'shirasu.backup_worker.verify_backup', return_value={'backup_created_at': self.clock.wall - 76}
+        ) as verify:
             instance.recover_schedule()
         verify.assert_called_once_with(archive)
         self.assertEqual(instance.deadline, self.clock.elapsed + 3525)
@@ -123,19 +129,23 @@ class BackupWorkerTests(unittest.TestCase):
     def test_failed_missing_corrupt_or_future_saved_state_does_not_defer_work(self):
         previous, archive = self.saved_success()
         original = copy.deepcopy(previous.state)
-        variants = [dict(original, last_error='previous failure'),
-                    dict(original, last_success=self.clock.wall + 1),
-                    dict(original, heartbeat=self.clock.wall + 1),
-                    dict(original, last_attempt=self.clock.wall + 1),
-                    dict(original, last_file='../escape.sqlite3'),
-                    dict(original, interval_seconds=False),
-                    dict(original, heartbeat=10 ** 500),
-                    dict(original, last_success=self.clock.wall - 4000)]
+        variants = [
+            dict(original, last_error='previous failure'),
+            dict(original, last_success=self.clock.wall + 1),
+            dict(original, heartbeat=self.clock.wall + 1),
+            dict(original, last_attempt=self.clock.wall + 1),
+            dict(original, last_file='../escape.sqlite3'),
+            dict(original, interval_seconds=False),
+            dict(original, heartbeat=10**500),
+            dict(original, last_success=self.clock.wall - 4000),
+        ]
         for state in variants:
             with self.subTest(state=state):
                 (self.directory / 'status.json').write_text(json.dumps(state))
                 instance = self.make_worker()
-                with patch('shirasu.backup_worker.verify_backup', return_value={'backup_created_at': self.clock.wall - 5000}):
+                with patch(
+                    'shirasu.backup_worker.verify_backup', return_value={'backup_created_at': self.clock.wall - 5000}
+                ):
                     instance.recover_schedule()
                 self.assertEqual(instance.deadline, self.clock.elapsed)
         (self.directory / 'status.json').write_text(json.dumps(original))
@@ -155,8 +165,10 @@ class BackupWorkerTests(unittest.TestCase):
         instance, previous = self.saved_success()
         extra = self.archive(number=1)
         old_success = instance.state['last_success']
-        with patch('shirasu.backup_worker.create_backup', side_effect=OSError('disk full\n\x1b[31m')), \
-             patch.object(instance, 'prune') as prune:
+        with (
+            patch('shirasu.backup_worker.create_backup', side_effect=OSError('disk full\n\x1b[31m')),
+            patch.object(instance, 'prune') as prune,
+        ):
             instance.run_backup()
         prune.assert_not_called()
         self.assertTrue(previous.exists())
@@ -216,8 +228,10 @@ class BackupWorkerTests(unittest.TestCase):
             destination.write_bytes(b'new verified archive')
             return {'events_verified': 1}
 
-        with patch('shirasu.backup_worker.create_backup', side_effect=succeed), \
-             patch.object(instance, 'prune', side_effect=PermissionError('cannot remove old file')):
+        with (
+            patch('shirasu.backup_worker.create_backup', side_effect=succeed),
+            patch.object(instance, 'prune', side_effect=PermissionError('cannot remove old file')),
+        ):
             instance.run_backup()
         self.assertEqual(instance.state['last_success'], self.clock.wall)
         self.assertIsNone(instance.state['last_error'])
@@ -229,14 +243,19 @@ class BackupWorkerTests(unittest.TestCase):
     def test_health_rejects_stale_future_failed_stopped_or_missing_archives_without_writes(self):
         instance, archive = self.saved_success()
         original = copy.deepcopy(instance.state)
-        variants = [dict(original, running=False), dict(original, heartbeat=self.clock.wall - 91),
-                    dict(original, heartbeat=self.clock.wall + 1),
-                    dict(original, last_attempt=self.clock.wall + 1),
-                    dict(original, heartbeat=10 ** 500),
-                    dict(original, last_success=self.clock.wall + 1),
-                    dict(original, last_success=self.clock.wall - 3721),
-                    dict(original, last_error='backup failed'), dict(original, retention_error='delete failed'),
-                    dict(original, last_file='/outside.sqlite3'), dict(original, keep_count=0)]
+        variants = [
+            dict(original, running=False),
+            dict(original, heartbeat=self.clock.wall - 91),
+            dict(original, heartbeat=self.clock.wall + 1),
+            dict(original, last_attempt=self.clock.wall + 1),
+            dict(original, heartbeat=10**500),
+            dict(original, last_success=self.clock.wall + 1),
+            dict(original, last_success=self.clock.wall - 3721),
+            dict(original, last_error='backup failed'),
+            dict(original, retention_error='delete failed'),
+            dict(original, last_file='/outside.sqlite3'),
+            dict(original, keep_count=0),
+        ]
         for state in variants:
             with self.subTest(state=state):
                 path = self.directory / 'status.json'
@@ -268,8 +287,10 @@ class BackupWorkerTests(unittest.TestCase):
         self.saved_success(age=10)
         stop = WaitingStop(self.clock, waits=2)
         instance = self.make_worker(stop_event=stop)
-        with patch('shirasu.backup_worker.verify_backup', return_value={'backup_created_at': self.clock.wall - 20}), \
-             patch('shirasu.backup_worker.create_backup') as create:
+        with (
+            patch('shirasu.backup_worker.verify_backup', return_value={'backup_created_at': self.clock.wall - 20}),
+            patch('shirasu.backup_worker.create_backup') as create,
+        ):
             instance.run()
         create.assert_not_called()
         self.assertEqual(stop.delays, [30, 30])

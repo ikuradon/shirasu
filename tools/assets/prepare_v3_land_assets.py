@@ -26,11 +26,13 @@ SOURCE_PAGE = 'https://www.naturalearthdata.com/downloads/10m-physical-vectors/1
 SOURCE_SHA256 = 'e547d749445eaa0964aba76738090ec88f5e63c4585122170f98c67a7ea922dc'
 TERMS = 'https://www.naturalearthdata.com/about/terms-of-use/'
 DATE = '2026-11-10'
-PROJECTION = ('GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",'
-              '6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",'
-              '0.0174532925199433]]')
+PROJECTION = (
+    'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",'
+    '6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",'
+    '0.0174532925199433]]'
+)
 
-NOTICE = '''Natural Earth 1:10m land / v3 専用底図
+NOTICE = """Natural Earth 1:10m land / v3 専用底図
 
 Natural Earth のパブリックドメイン地形データを Shirasu が形式変換したもの。
 1:10m land polygons, version 5.1.1. 2026年11月10日取得。
@@ -49,7 +51,7 @@ https://naturalearth.s3.amazonaws.com/10m_physical/ne_10m_land.zip
   python tools/assets/prepare_v3_land_assets.py --source /path/to/ne_10m_land.zip
 --source を省略すると上記公式 URL から取得する。--output で出力先を変更可能。
 公開済み世代を上書きしないこと。
-'''
+"""
 
 
 def prepare(data, output):
@@ -65,7 +67,8 @@ def prepare(data, output):
         reader = shapefile.Reader(
             shp=BytesIO(archive.read('ne_10m_land.shp')),
             shx=BytesIO(archive.read('ne_10m_land.shx')),
-            dbf=BytesIO(archive.read('ne_10m_land.dbf')))
+            dbf=BytesIO(archive.read('ne_10m_land.dbf')),
+        )
         features, polygon_count, hole_count, vertex_count = [], 0, 0, 0
         for source_shape in reader.shapes():
             geometry = source_shape.__geo_interface__
@@ -82,8 +85,15 @@ def prepare(data, output):
             features.append({'type': 'Feature', 'properties': {}, 'geometry': geometry})
     if len(features) != 11 or polygon_count != 6837 or vertex_count != 446175:
         raise ValueError('Unexpected land coverage or coordinate count')
-    raw = (json.dumps({'type': 'FeatureCollection', 'features': features},
-                      ensure_ascii=False, separators=(',', ':'), allow_nan=False) + '\n').encode()
+    raw = (
+        json.dumps(
+            {'type': 'FeatureCollection', 'features': features},
+            ensure_ascii=False,
+            separators=(',', ':'),
+            allow_nan=False,
+        )
+        + '\n'
+    ).encode()
     asset = zlib.compress(raw, 9)
     notice = NOTICE.encode()
     output = Path(output)
@@ -92,14 +102,22 @@ def prepare(data, output):
     (output / 'LAND_NOTICE.txt').write_bytes(notice)
     manifest = {
         'land.geojson.zlib': {
-            'source': SOURCE, 'source_page': SOURCE_PAGE,
-            'source_sha256': SOURCE_SHA256, 'source_bytes': len(data),
-            'source_version': '5.1.1', 'retrieved': DATE, 'terms': TERMS,
-            'sha256': hashlib.sha256(asset).hexdigest(), 'bytes': len(asset),
+            'source': SOURCE,
+            'source_page': SOURCE_PAGE,
+            'source_sha256': SOURCE_SHA256,
+            'source_bytes': len(data),
+            'source_version': '5.1.1',
+            'retrieved': DATE,
+            'terms': TERMS,
+            'sha256': hashlib.sha256(asset).hexdigest(),
+            'bytes': len(asset),
             'uncompressed_sha256': hashlib.sha256(raw).hexdigest(),
-            'uncompressed_bytes': len(raw), 'feature_count': len(features),
-            'polygon_count': polygon_count, 'hole_count': hole_count,
-            'vertex_count': vertex_count, 'crs': 'WGS 84 longitude/latitude',
+            'uncompressed_bytes': len(raw),
+            'feature_count': len(features),
+            'polygon_count': polygon_count,
+            'hole_count': hole_count,
+            'vertex_count': vertex_count,
+            'crs': 'WGS 84 longitude/latitude',
             'processing': 'pyshp 2.3.1 Shapefile-to-GeoJSON conversion; Shapely 2.1.2 checks source validity only. All original coordinates, polygon components and holes retained, with no simplification, rounding, clipping, repair, interpolation or merging. UTF-8 compact JSON with final newline; zlib level 9.',
         },
         'LAND_NOTICE.txt': {'sha256': hashlib.sha256(notice).hexdigest(), 'bytes': len(notice)},
@@ -115,7 +133,7 @@ def main():
     args = parser.parse_args()
     data = args.source.read_bytes() if args.source else urllib.request.urlopen(SOURCE, timeout=90).read()
     result = prepare(data, args.output)
-    print(f"{result['polygon_count']} polygons, {result['vertex_count']} coordinates, {result['bytes']} bytes")
+    print(f'{result["polygon_count"]} polygons, {result["vertex_count"]} coordinates, {result["bytes"]} bytes')
 
 
 if __name__ == '__main__':

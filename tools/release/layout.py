@@ -22,17 +22,31 @@ MODULES = {
     'typhoon': 'shirasu.reports.typhoon',
     'nankai': 'shirasu.reports.nankai',
 }
-MOVED_FILES = {name + '.py': module.replace('.', '/') + '.py'
-               for name, module in MODULES.items()}
-PACKAGE_INITS = ('shirasu/__init__.py', 'shirasu/images/__init__.py',
-                 'shirasu/reports/__init__.py')
+MOVED_FILES = {name + '.py': module.replace('.', '/') + '.py' for name, module in MODULES.items()}
+PACKAGE_INITS = ('shirasu/__init__.py', 'shirasu/images/__init__.py', 'shirasu/reports/__init__.py')
 PROFILE_PATH = 'shirasu/images/versions.py'
 LEGACY_RECEIVER_FILES = (
-    'main.py', 'receiver.py', 'outbox.py', 'inspection.py', 'preview.py',
-    'message_format.py', 'dcx_instructions.py', 'typhoon.py', 'nankai.py',
-    'image_versions.py', 'image_protocol.py', 'image_publication.py',
-    'image_alt.py', 'nankai_image.py', 'backup.py', 'backup_worker.py', 'metrics.py',
-    'requirements.txt', 'requirements-test.txt', 'Dockerfile', '.dockerignore',
+    'main.py',
+    'receiver.py',
+    'outbox.py',
+    'inspection.py',
+    'preview.py',
+    'message_format.py',
+    'dcx_instructions.py',
+    'typhoon.py',
+    'nankai.py',
+    'image_versions.py',
+    'image_protocol.py',
+    'image_publication.py',
+    'image_alt.py',
+    'nankai_image.py',
+    'backup.py',
+    'backup_worker.py',
+    'metrics.py',
+    'requirements.txt',
+    'requirements-test.txt',
+    'Dockerfile',
+    '.dockerignore',
     'licenses/pyserial-3.5-LICENSE.txt',
 )
 
@@ -144,21 +158,34 @@ LEGACY_IMAGE_FILES = (
 # The first packaged preview retained schema 1. Derive its fixed paths only
 # from the historical flat lists, never from today's distribution allowlist.
 LEGACY_PACKAGED_IMAGE_FILES = (
-    *(MOVED_FILES.get(name, name) for name in LEGACY_IMAGE_FILES), *PACKAGE_INITS,
+    *(MOVED_FILES.get(name, name) for name in LEGACY_IMAGE_FILES),
+    *PACKAGE_INITS,
 )
 LEGACY_PACKAGED_RECEIVER_FILES = (
-    *(MOVED_FILES.get(name, {'requirements.txt': 'requirements/receiver.txt',
-                           'requirements-test.txt': 'requirements/test.txt'}.get(name, name))
-      for name in LEGACY_RECEIVER_FILES),
-    *PACKAGE_INITS, 'shirasu/__main__.py', 'shirasu/cli.py', 'shirasu/health.py',
+    *(
+        MOVED_FILES.get(
+            name,
+            {'requirements.txt': 'requirements/receiver.txt', 'requirements-test.txt': 'requirements/test.txt'}.get(
+                name, name
+            ),
+        )
+        for name in LEGACY_RECEIVER_FILES
+    ),
+    *PACKAGE_INITS,
+    'shirasu/__main__.py',
+    'shirasu/cli.py',
+    'shirasu/health.py',
 )
 
 # Schema 2 added the source license and notices to both packaged artifacts.
 # Keep these paths independent of the current packaging allowlists as well.
-SCHEMA2_IMAGE_FILES = (*LEGACY_PACKAGED_IMAGE_FILES, 'LICENSE',
-                       'licenses/README.md', 'licenses/ACKNOWLEDGEMENTS.txt')
-SCHEMA2_RECEIVER_FILES = (*LEGACY_PACKAGED_RECEIVER_FILES, 'LICENSE',
-                          'licenses/README.md', 'licenses/ACKNOWLEDGEMENTS.txt')
+SCHEMA2_IMAGE_FILES = (*LEGACY_PACKAGED_IMAGE_FILES, 'LICENSE', 'licenses/README.md', 'licenses/ACKNOWLEDGEMENTS.txt')
+SCHEMA2_RECEIVER_FILES = (
+    *LEGACY_PACKAGED_RECEIVER_FILES,
+    'LICENSE',
+    'licenses/README.md',
+    'licenses/ACKNOWLEDGEMENTS.txt',
+)
 
 # Schema 3 (images-v5-r3 to r6, first built from ab36119) is frozen as published:
 # its images were the last to carry the generated Vercel entrypoint and settings,
@@ -311,9 +338,18 @@ SCHEMA3_RECEIVER_FILES = (
 # the Vercel entrypoint and added the background preload; the receiver added
 # shared helpers. Later package changes must not alter its restorable paths.
 SCHEMA4_IMAGE_FILES = (
-    *(name for name in SCHEMA3_IMAGE_FILES
-      if name not in ('.python-version', 'api/image.py', 'vercel.json',
-                      'image_service/preview_labels.py', 'image_service/preview_points.py')),
+    *(
+        name
+        for name in SCHEMA3_IMAGE_FILES
+        if name
+        not in (
+            '.python-version',
+            'api/image.py',
+            'vercel.json',
+            'image_service/preview_labels.py',
+            'image_service/preview_points.py',
+        )
+    ),
     'image_service/preload.py',
 )
 SCHEMA4_RECEIVER_FILES = (*SCHEMA3_RECEIVER_FILES, 'shirasu/common.py')
@@ -333,15 +369,18 @@ def profile_path(manifest):
 
 def commands(legacy=False):
     if legacy:
-        return {'shirasu': ['python', './main.py'],
-                'metrics': ['python', 'metrics.py'],
-                'backup': ['python', 'backup_worker.py']}
-    return {'shirasu': ['python', '-m', 'shirasu'],
-            'metrics': ['python', '-m', 'shirasu.metrics'],
-            'backup': ['python', '-m', 'shirasu.backup_worker']}
+        return {
+            'shirasu': ['python', './main.py'],
+            'metrics': ['python', 'metrics.py'],
+            'backup': ['python', 'backup_worker.py'],
+        }
+    return {
+        'shirasu': ['python', '-m', 'shirasu'],
+        'metrics': ['python', '-m', 'shirasu.metrics'],
+        'backup': ['python', '-m', 'shirasu.backup_worker'],
+    }
 
 
 def healthchecks(legacy=False):
     commands_ = commands(legacy)
-    return {'shirasu': ['CMD', *commands_['shirasu'], '--health'],
-            'backup': ['CMD', *commands_['backup'], '--health']}
+    return {'shirasu': ['CMD', *commands_['shirasu'], '--health'], 'backup': ['CMD', *commands_['backup'], '--health']}

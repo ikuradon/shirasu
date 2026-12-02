@@ -39,10 +39,10 @@ def change_fields(nmea, fields, *, valid_crc=True):
         for bit in range(226):
             source = (data[bit // 8] >> (7 - bit % 8)) & 1
             carry = ((crc >> 23) & 1) ^ source
-            crc = (crc << 1) & 0xffffff
+            crc = (crc << 1) & 0xFFFFFF
             if carry:
-                crc ^= 0x864cfb
-        value = (value & ~((2 ** 24 - 1) << 6)) | (crc << 6)
+                crc ^= 0x864CFB
+        value = (value & ~((2**24 - 1) << 6)) | (crc << 6)
     body = '$QZQSM,55,' + f'{value:064X}'[:-1]
     checksum = 0
     for char in body[1:]:
@@ -52,9 +52,19 @@ def change_fields(nmea, fields, *, valid_crc=True):
 
 def hypocenter():
     # A clearly marked synthetic training fixture: 35N/139E, M5, 10 km.
-    fields = [(14, 3, 7), (17, 4, 2), (53, 161, 0), (80, 5, 9),
-              (85, 5, 12), (90, 6, 0), (96, 9, 10), (105, 7, 50),
-              (112, 10, 350), (123, 7, 35), (143, 8, 139)]
+    fields = [
+        (14, 3, 7),
+        (17, 4, 2),
+        (53, 161, 0),
+        (80, 5, 9),
+        (85, 5, 12),
+        (90, 6, 0),
+        (96, 9, 10),
+        (105, 7, 50),
+        (112, 10, 350),
+        (123, 7, 35),
+        (143, 8, 139),
+    ]
     return (change_fields(TYPHOON[0][0], fields), TYPHOON[0][1])
 
 
@@ -66,14 +76,16 @@ def request(path, method='GET', **environ):
         response['headers'] = dict(headers)
 
     with patch.dict('os.environ', {'SHIRASU_IMAGE_KEYS': json.dumps({'test': KEY.hex()})}):
-        response['body'] = b''.join(app({'REQUEST_METHOD': method, 'PATH_INFO': path,
-                                       'QUERY_STRING': '', **environ}, start_response))
+        response['body'] = b''.join(
+            app({'REQUEST_METHOD': method, 'PATH_INFO': path, 'QUERY_STRING': '', **environ}, start_response)
+        )
     return response
 
 
 def leader_segments(artist):
     """Measure a drawn leader; support legacy arrows and explicit Line2D lines."""
     from matplotlib.path import Path as PlotPath
+
     arrow = getattr(artist, 'arrow_patch', None)
     drawn = arrow if arrow is not None else artist
     path = drawn.get_path().transformed(drawn.get_transform())
@@ -143,8 +155,12 @@ class HTTPAuthenticationTests(unittest.TestCase):
     def test_missing_key_configuration_is_unavailable(self):
         response = {}
         with patch.dict('os.environ', {'SHIRASU_IMAGE_KEYS': ''}):
-            body = b''.join(app({'PATH_INFO': '/healthz'},
-                               lambda status, headers: response.update(status=status, headers=dict(headers))))
+            body = b''.join(
+                app(
+                    {'PATH_INFO': '/healthz'},
+                    lambda status, headers: response.update(status=status, headers=dict(headers)),
+                )
+            )
         self.assertEqual(response['status'], '503 Service Unavailable')
         self.assertEqual(response['headers']['Cache-Control'], 'no-store')
         self.assertNotIn(b'traceback', body.lower())
@@ -174,8 +190,7 @@ class RendererTests(unittest.TestCase):
 
     def assert_clear_leaders(self, figure, axes, expected_count):
         figure.canvas.draw()
-        artists = [artist for artist in axes.artists
-                   if hasattr(artist, 'offsetbox') and hasattr(artist, 'xy')]
+        artists = [artist for artist in axes.artists if hasattr(artist, 'offsetbox') and hasattr(artist, 'xy')]
         self.assertEqual(len(artists), expected_count, 'Every source point must retain its label')
         drawn_leaders = [line for line in axes.lines if line.get_gid() == 'label-leader']
         if not drawn_leaders:
@@ -201,8 +216,9 @@ class RendererTests(unittest.TestCase):
                         contacts = segment_contacts(first, second)
                         # Coincident forecast centres may share only the small
                         # root hidden by their marker, not an outbound segment.
-                        if contacts and not (common_root and all(
-                                math.dist(point, targets[index]) <= 12 for point in contacts)):
+                        if contacts and not (
+                            common_root and all(math.dist(point, targets[index]) <= 12 for point in contacts)
+                        ):
                             problems.append(f'leaders {index} and {other} cross or overlap')
         self.assertEqual(sorted(set(problems)), [], '; '.join(sorted(set(problems))))
 
@@ -213,14 +229,14 @@ class RendererTests(unittest.TestCase):
 
     def test_bent_dense_and_coincident_tracks_have_clear_rendered_leaders(self):
         layouts = {
-            'bent': [(0.25, 0.35), (0.42, 0.57), (0.58, 0.35),
-                     (0.74, 0.57), (0.60, 0.67), (0.42, 0.66)],
-            'dense': [(0.43, 0.40), (0.46, 0.43), (0.49, 0.40),
-                      (0.52, 0.43), (0.55, 0.40), (0.58, 0.43)],
+            'bent': [(0.25, 0.35), (0.42, 0.57), (0.58, 0.35), (0.74, 0.57), (0.60, 0.67), (0.42, 0.66)],
+            'dense': [(0.43, 0.40), (0.46, 0.43), (0.49, 0.40), (0.52, 0.43), (0.55, 0.40), (0.58, 0.43)],
             'coincident': [(0.5, 0.4)] * 6,
         }
-        labels = [[(f'11/{10 + index} 21:00', 19, renderer.WHITE, True),
-                   ('980 hPa', 22, renderer.MUTED, False)] for index in range(6)]
+        labels = [
+            [(f'11/{10 + index} 21:00', 19, renderer.WHITE, True), ('980 hPa', 22, renderer.MUTED, False)]
+            for index in range(6)
+        ]
         for name, points in layouts.items():
             with self.subTest(layout=name):
                 figure = renderer._figure()
@@ -241,12 +257,11 @@ class RendererTests(unittest.TestCase):
         self.assertEqual(len(figure.axes[0].collections), 6)
         self.assertEqual(len(figure.axes[0].artists), 6)
         # Inspect actual rendered annotation boxes, not just the placement model.
-        boxes = [artist.offsetbox.get_window_extent(figure.canvas.get_renderer())
-                 for artist in figure.axes[0].artists]
+        boxes = [artist.offsetbox.get_window_extent(figure.canvas.get_renderer()) for artist in figure.axes[0].artists]
         for index, box in enumerate(boxes):
             self.assertGreaterEqual(box.x0, 0)
             self.assertLessEqual(box.x1, renderer.WIDTH)
-            for other in boxes[index + 1:]:
+            for other in boxes[index + 1 :]:
                 self.assertFalse(box.overlaps(other))
 
     def test_second_category_uses_epicentre_only(self):
@@ -270,6 +285,7 @@ class RendererTests(unittest.TestCase):
         warning = change_fields(sentence, [(53, 9, 211)])
         _, figure = self.capture([(warning, received)])
         from matplotlib.text import Text
+
         rendered_text = ''.join(item.get_text() for item in figure.findobj(match=Text))
         self.assertIn('津波警報', rendered_text)
 
@@ -297,8 +313,7 @@ class RendererTests(unittest.TestCase):
     def test_month_year_rollover_uses_receipt_context(self):
         receipt = int(datetime(2026, 12, 31, 12, 55, tzinfo=UTC).timestamp() * 1000)
         # report 12/31 12:50 UTC, forecast 1/1 12:00 UTC
-        sentence = change_fields(TYPHOON[1][0], [(21, 4, 12), (25, 5, 31),
-                                                (53, 5, 1), (58, 5, 12), (63, 6, 0)])
+        sentence = change_fields(TYPHOON[1][0], [(21, 4, 12), (25, 5, 31), (53, 5, 1), (58, 5, 12), (63, 6, 0)])
         _, figure = self.capture([(sentence, receipt)])
         report = renderer._decode([(sentence, receipt)])[0]
         self.assertEqual(report.reference_time.year, 2027)
@@ -308,7 +323,7 @@ class RendererTests(unittest.TestCase):
         rectangles = renderer.place_labels([(0.5, 0.4)] * 6, [(0.18, 0.09)] * 6)
         self.assertEqual(len(rectangles), 6)
         for index, rect in enumerate(rectangles):
-            for other in rectangles[index + 1:]:
+            for other in rectangles[index + 1 :]:
                 self.assertEqual(renderer._overlap(rect, other), 0)
 
     def test_dateline_projection_keeps_nearby_centres_close(self):
@@ -324,6 +339,7 @@ class RendererTests(unittest.TestCase):
         def fail(*args, **kwargs):
             dcr.NankaiTroughEarthquake.reports = {'old': 'unrelated request'}
             raise ValueError('bad data')
+
         with patch.object(renderer, '_decode', side_effect=fail):
             with self.assertRaises(ValueError):
                 renderer.render(TYPHOON)

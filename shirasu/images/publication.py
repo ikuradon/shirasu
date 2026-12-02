@@ -29,21 +29,29 @@ class ImagePublisher:
             port = parsed.port  # Access validates nonnumeric/out-of-range ports.
         except ValueError as cause:
             raise ValueError(error) from cause
-        if (parsed.scheme != 'https' or not parsed.netloc or not parsed.hostname
-                or parsed.username is not None or parsed.password is not None
-                or parsed.query or parsed.fragment or parsed.path not in ('', '/')
-                or any(c in self.base_url for c in ('?', '#', '\\', '%'))
-                or not self.base_url.isascii()
-                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in self.base_url)
-                or port == 0 or parsed.netloc.endswith(':')):
+        if (
+            parsed.scheme != 'https'
+            or not parsed.netloc
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.path not in ('', '/')
+            or any(c in self.base_url for c in ('?', '#', '\\', '%'))
+            or not self.base_url.isascii()
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in self.base_url)
+            or port == 0
+            or parsed.netloc.endswith(':')
+        ):
             raise ValueError(error)
         try:
             ipaddress.ip_address(parsed.hostname)
         except ValueError:
             labels = parsed.hostname.rstrip('.').split('.')
             if len(parsed.hostname) > 253 or not all(
-                    re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label)
-                    for label in labels):
+                re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label) for label in labels
+            ):
                 raise ValueError(error) from None
         # Validate the key through the shared protocol, without producing a URL.
         if not isinstance(self.key_id, str):
@@ -56,22 +64,32 @@ class ImagePublisher:
 
     @classmethod
     def from_environment(cls, environment):
-        values = [environment.get(name, '') for name in (
-            'SHIRASU_IMAGE_BASE_URL', 'SHIRASU_IMAGE_KEY_ID', 'SHIRASU_IMAGE_SIGNING_KEY',
-        )]
+        values = [
+            environment.get(name, '')
+            for name in (
+                'SHIRASU_IMAGE_BASE_URL',
+                'SHIRASU_IMAGE_KEY_ID',
+                'SHIRASU_IMAGE_SIGNING_KEY',
+            )
+        ]
         if not any(values):
             return None
         if not all(values):
             raise ValueError('Set all three SHIRASU_IMAGE_BASE_URL, SHIRASU_IMAGE_KEY_ID and SHIRASU_IMAGE_SIGNING_KEY')
         base, key_id, key_hex = values
         keys = load_keys(json.dumps({key_id: key_hex}))
-        return cls(base, key_id, keys[key_id],
-                   version=environment.get('SHIRASU_IMAGE_VERSION', VERSION),
-                   encoding=environment.get('SHIRASU_IMAGE_ENCODING', 'png'))
+        return cls(
+            base,
+            key_id,
+            keys[key_id],
+            version=environment.get('SHIRASU_IMAGE_VERSION', VERSION),
+            encoding=environment.get('SHIRASU_IMAGE_ENCODING', 'png'),
+        )
 
     def url(self, entries):
-        return self.base_url + make_path(entries, self.key_id, self.secret,
-                                        version=self.version, encoding=self.encoding)
+        return self.base_url + make_path(
+            entries, self.key_id, self.secret, version=self.version, encoding=self.encoding
+        )
 
     @property
     def mime(self):

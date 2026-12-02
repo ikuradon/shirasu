@@ -41,14 +41,18 @@ def _post(case, post, elapsed):
 def _scenario(case):
     events = []
     outcome_labels = {
-        'buffered': '収集処理へ追加', 'duplicate': '重複・旧報として抑制',
-        'queued': '投稿対象', 'ignored': '対象外',
+        'buffered': '収集処理へ追加',
+        'duplicate': '重複・旧報として抑制',
+        'queued': '投稿対象',
+        'ignored': '対象外',
     }
     for index, step in enumerate(case['steps']):
         elapsed = step['elapsed_seconds']
-        receipts = [f'<li><strong>入力 {i + 1}</strong> {_escape(case["receipt_labels"][i])}'
-                    f'<span class="outcome">{outcome_labels[outcome]}</span></li>'
-                    for i, outcome in zip(step['received_indexes'], step['outcomes'], strict=True)]
+        receipts = [
+            f'<li><strong>入力 {i + 1}</strong> {_escape(case["receipt_labels"][i])}'
+            f'<span class="outcome">{outcome_labels[outcome]}</span></li>'
+            for i, outcome in zip(step['received_indexes'], step['outcomes'], strict=True)
+        ]
         if receipts:
             activity = '<h3>受信</h3><ul class="receipts">' + ''.join(receipts) + '</ul>'
         elif step['posts']:
@@ -74,10 +78,10 @@ def _scenario(case):
             f'<div class="reception">{activity}<p class="collection-state">{state}</p></div>'
             f'<div class="delivery">{posts}</div></div></li>'
         )
-    source = ''.join('<li>' + _escape(item['label']) + '<br>'
-                     + _escape(item['transformation']) + '</li>' for item in case['sources'])
-    times = ' → '.join(_elapsed(step['elapsed_seconds'])
-                       for step in case['steps'] for _ in step['posts'])
+    source = ''.join(
+        '<li>' + _escape(item['label']) + '<br>' + _escape(item['transformation']) + '</li>' for item in case['sources']
+    )
+    times = ' → '.join(_elapsed(step['elapsed_seconds']) for step in case['steps'] for _ in step['posts'])
     return (
         f'<article class="scenario" id="{_escape(case["slug"])}">'
         '<header class="scenario-heading"><p class="eyebrow">合成訓練シナリオ</p>'
@@ -92,7 +96,7 @@ def _scenario(case):
     )
 
 
-CSS = '''
+CSS = """
 .header-inner,main,.page-footer{max-width:1180px}.heading-line h1{font-size:29px}
 .eyebrow{color:var(--muted);font-size:12px;letter-spacing:.08em;margin:0 0 6px}
 .timeline-controls{display:flex;gap:16px 24px;flex-wrap:wrap;align-items:center;background:white;border:1px solid var(--line);padding:16px 20px;border-radius:10px;margin-bottom:24px}
@@ -107,10 +111,10 @@ CSS = '''
 .delivery{min-width:0}.no-post{color:#788795;font-size:13px;margin:0;padding-top:1px}.timeline-post h4{font-size:14px;margin:0 0 8px;display:flex;justify-content:space-between;gap:10px;max-width:var(--image-width,100%);margin-inline:auto}.timeline-post h4 span{font-size:12px;font-weight:400;color:var(--muted)}.timeline-post+.timeline-post{margin-top:24px}.input-note{font-size:11px;color:var(--muted);margin:7px auto;max-width:var(--image-width,100%)}.timeline-post .image-alt{max-width:var(--image-width,100%);margin-inline:auto}
 .timeline-post .image-alt summary{font-size:12px}.page-footer{display:block}.page-footer p+p{margin-top:6px}
 @media(max-width:740px){.step-grid{grid-template-columns:minmax(0,1fr);gap:14px}.scenario-heading{padding:20px 18px}.scenario-heading h2{font-size:20px}.scenario-heading>p{font-size:13px}.timeline{padding:6px 14px 18px}.timeline-step{padding-left:16px}.post-summary span{display:block;margin:3px 0 0}.timeline-post h4{flex-wrap:wrap}.timeline-controls{padding:14px}.timeline-controls label:first-child{width:100%}.timeline-controls select#scenario{flex:1}.no-post{padding:6px 0}.heading-line h1{font-size:24px}}
-'''
+"""
 
 
-JS = '''
+JS = """
 (() => {
   const scenario = document.getElementById('scenario');
   const postsOnly = document.getElementById('posts-only');
@@ -158,16 +162,19 @@ JS = '''
   document.getElementById('timeline-controls').hidden = false;
   update();
 })();
-'''
+"""
 
 
 def render_html(manifest):
     cases = manifest['scenarios']
-    options = ''.join(f'<option value="{_escape(case["slug"])}">{_escape(case["title"])}</option>'
-                      for case in cases)
-    errors = (f'<p class="notice" role="alert">画像の描画に{manifest["error_count"]}件失敗しました。'
-              '各投稿のエラーを確認してください。</p>' if manifest['error_count'] else '')
-    return f'''<!doctype html>
+    options = ''.join(f'<option value="{_escape(case["slug"])}">{_escape(case["title"])}</option>' for case in cases)
+    errors = (
+        f'<p class="notice" role="alert">画像の描画に{manifest["error_count"]}件失敗しました。'
+        '各投稿のエラーを確認してください。</p>'
+        if manifest['error_count']
+        else ''
+    )
+    return f"""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>受信経過の投稿プレビュー | Shirasu</title><style>{GALLERY_CSS}{CSS}</style></head>
 <body data-view-mode="posts"><header class="page-header"><div class="header-inner">
@@ -184,4 +191,4 @@ def render_html(manifest):
 <footer class="page-footer"><p>履歴なし・収集待機180秒・配送は即時成功の条件です。同時刻では期限処理を先に行い、新しく受け付けた電文で投稿処理を起こします。重複・対象外の受信では起こさず、待機中は1秒ごとに確認する仮定です。</p>
 <p>画像は未公開の作業版です。URLの位置に添付画像を表示し、NMEAを含む本文は実際の投稿と同じ内容です。</p>
 <p><a href="manifest.json">全結果のJSON</a> · <a href="LICENSE.azarashi">出典ライセンス</a></p></footer>
-<script>{JS}</script></body></html>'''
+<script>{JS}</script></body></html>"""

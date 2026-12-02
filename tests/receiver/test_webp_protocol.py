@@ -66,8 +66,7 @@ class WebPProtocolTests(unittest.TestCase):
                 self.assertEqual(signature, b64(hmac.new(KEY, message, hashlib.sha256).digest()))
                 self.assertEqual(suffix, 'png')
                 self.assertEqual(protocol.parse_path(original, KEYS), RECORDS)
-        self.assertEqual(protocol.make_path(RECORDS, 'k1', KEY),
-                         protocol.make_path(RECORDS, 'k1', KEY, version='v1'))
+        self.assertEqual(protocol.make_path(RECORDS, 'k1', KEY), protocol.make_path(RECORDS, 'k1', KEY, version='v1'))
 
     def test_relabeling_any_authenticated_part_fails_before_decompression(self):
         self.candidate()
@@ -76,11 +75,16 @@ class WebPProtocolTests(unittest.TestCase):
         payload = webp.rsplit('/', 1)[1].split('.')[0]
         changed_payload = b64(zlib.compress(b'{}'))
         invalid = (
-            webp.replace('.w1.webp', '.png'), png[:-4] + '.w1.webp',
-            webp.replace('/v5/', '/v6/'), webp.replace('/k1/', '/k2/'),
-            webp.replace(payload, changed_payload), webp.replace('.w1.', '.w2.'),
-            webp.replace('.w1.webp', '.w1.png'), webp.replace('.w1.webp', '.webp'),
-            webp + '?quality=0', webp + '#fragment',
+            webp.replace('.w1.webp', '.png'),
+            png[:-4] + '.w1.webp',
+            webp.replace('/v5/', '/v6/'),
+            webp.replace('/k1/', '/k2/'),
+            webp.replace(payload, changed_payload),
+            webp.replace('.w1.', '.w2.'),
+            webp.replace('.w1.webp', '.w1.png'),
+            webp.replace('.w1.webp', '.webp'),
+            webp + '?quality=0',
+            webp + '#fragment',
         )
         with patch.object(protocol.zlib, 'decompressobj', side_effect=AssertionError('No expansion')):
             for path in invalid:

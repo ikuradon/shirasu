@@ -32,8 +32,9 @@ class GalleryTimelineTests(unittest.TestCase):
         for case in self.cases.values():
             with self.subTest(case=case.slug):
                 steps = plan_timeline(case.records, [0] * len(case.records))
-                self.assertEqual(tuple(post for _, post in published(steps)),
-                                 plan_posts(case.records, nankai_topics=True))
+                self.assertEqual(
+                    tuple(post for _, post in published(steps)), plan_posts(case.records, nankai_topics=True)
+                )
                 self.assertEqual(sum(len(step.received_indexes) for step in steps), len(case.records))
 
     def test_missing_notice_precedes_late_full_text_with_one_image(self):
@@ -55,8 +56,7 @@ class GalleryTimelineTests(unittest.TestCase):
         steps = plan_timeline(self.nankai, (0, 180, 180, 180, 180))
         self.assertEqual([at for at, _ in published(steps)], [180, 180])
         at_deadline = [step for step in steps if step.elapsed_seconds == 180]
-        self.assertEqual([step.received_indexes for step in at_deadline],
-                         [(), (1,), (2,), (3,), (4,)])
+        self.assertEqual([step.received_indexes for step in at_deadline], [(), (1,), (2,), (3,), (4,)])
         self.assertIn('【本文未受信】', at_deadline[0].posts[0].text)
         self.assertIn('【追加更新】', at_deadline[-1].posts[0].text)
 
@@ -75,8 +75,7 @@ class GalleryTimelineTests(unittest.TestCase):
         self.assertEqual(at, 90)
         self.assertIn('（訂正）', post.text)
         self.assertEqual(post.record_indexes, (1, 2, 3, 4, 5))
-        self.assertEqual([step.outcomes for step in steps if step.received_indexes == (6,)],
-                         [('duplicate',)])
+        self.assertEqual([step.outcomes for step in steps if step.received_indexes == (6,)], [('duplicate',)])
 
     def test_cancellation_publishes_immediately_and_suppresses_pending_notice(self):
         cancelled = variant(self.nankai[0], ((41, 2, 2),))
@@ -87,8 +86,10 @@ class GalleryTimelineTests(unittest.TestCase):
         self.assertIn('【取消】', post.text)
         self.assertEqual(post.record_indexes, (1,))
         self.assertEqual(post.image_record_indexes, (1,))
-        self.assertEqual([step.outcomes for step in steps if step.received_indexes],
-                         [('buffered',), ('buffered',), ('duplicate',), ('duplicate',)])
+        self.assertEqual(
+            [step.outcomes for step in steps if step.received_indexes],
+            [('buffered',), ('buffered',), ('duplicate',), ('duplicate',)],
+        )
         self.assertEqual(steps[-1].pending_nankai, 0)
 
     def test_conflicting_page_returning_to_published_body_suppresses_duplicate_batch(self):
@@ -120,10 +121,10 @@ class GalleryTimelineTests(unittest.TestCase):
         changed = variant(first, ((57, 8, 65),))
         other_group = variant(first, ((53, 4, 3),))
         marine = self.cases['marine'].records[0]
-        steps = plan_timeline((first, changed, first, other_group, marine),
-                              (0, 200, 210, 210, 390), until_seconds=390)
-        self.assertEqual([(at, post.kind) for at, post in published(steps)],
-                         [(180, 'nankai'), (390, 'single'), (390, 'nankai')])
+        steps = plan_timeline((first, changed, first, other_group, marine), (0, 200, 210, 210, 390), until_seconds=390)
+        self.assertEqual(
+            [(at, post.kind) for at, post in published(steps)], [(180, 'nankai'), (390, 'single'), (390, 'nankai')]
+        )
 
     def test_duplicate_receipt_does_not_wake_group_waiting_for_next_poll(self):
         first = self.nankai[0]
@@ -135,7 +136,7 @@ class GalleryTimelineTests(unittest.TestCase):
             with self.subTest(until=until):
                 steps = plan_timeline(records, arrivals, until_seconds=until)
                 self.assertEqual([at for at, _ in published(steps)], expected_times)
-                duplicate, = [step for step in steps if step.received_indexes == (4,)]
+                (duplicate,) = [step for step in steps if step.received_indexes == (4,)]
                 self.assertEqual(duplicate.outcomes, ('duplicate',))
                 self.assertEqual(duplicate.posts, ())
 
@@ -148,23 +149,26 @@ class GalleryTimelineTests(unittest.TestCase):
         self.assertEqual(update.record_indexes, tuple(range(6)))
         self.assertEqual(update.image_record_indexes, tuple(range(6)))
         self.assertIn('【追加更新】', update.text)
-        self.assertEqual([step.outcomes for step in steps if step.received_indexes == (6,)],
-                         [('duplicate',)])
+        self.assertEqual([step.outcomes for step in steps if step.received_indexes == (6,)], [('duplicate',)])
 
     def test_mixed_collectors_use_service_priority_before_same_time_receipt(self):
         marine = self.cases['marine'].records[0]
         records = (self.typhoon[0], self.nankai[0], marine)
         posts = published(plan_timeline(records, (0, 0, 180)))
-        self.assertEqual([(at, post.kind) for at, post in posts],
-                         [(180, 'nankai'), (180, 'typhoon'), (180, 'single')])
+        self.assertEqual([(at, post.kind) for at, post in posts], [(180, 'nankai'), (180, 'typhoon'), (180, 'single')])
 
     def test_expired_missing_group_does_not_complete_from_very_late_pages(self):
         steps = plan_timeline(self.nankai, (0, 3601, 3602, 3603, 3604))
         self.assertEqual([at for at, _ in published(steps)], [180])
-        expiry, = [step for step in steps if step.elapsed_seconds == 3600]
+        (expiry,) = [step for step in steps if step.elapsed_seconds == 3600]
         self.assertEqual((expiry.posts, expiry.pending_nankai), ((), 0))
-        self.assertTrue(all(step.outcomes == ('duplicate',)
-                            for step in steps if step.received_indexes and step.elapsed_seconds > 3600))
+        self.assertTrue(
+            all(
+                step.outcomes == ('duplicate',)
+                for step in steps
+                if step.received_indexes and step.elapsed_seconds > 3600
+            )
+        )
 
     def test_horizon_can_stop_before_collection_deadline(self):
         steps = plan_timeline((self.nankai[0],), (10,), until_seconds=100)
@@ -173,8 +177,7 @@ class GalleryTimelineTests(unittest.TestCase):
         self.assertEqual(steps[-1].pending_nankai, 1)
 
     def test_ignored_dcx_is_recorded_without_a_post(self):
-        with patch('tools.preview.gallery_timeline.azarashi.decode',
-                   return_value=object.__new__(dcx.Unknown)):
+        with patch('tools.preview.gallery_timeline.azarashi.decode', return_value=object.__new__(dcx.Unknown)):
             steps = plan_timeline((self.nankai[0],), (10,))
         self.assertEqual(steps[0].received_indexes, (0,))
         self.assertEqual(steps[0].outcomes, ('ignored',))
@@ -185,8 +188,10 @@ class GalleryTimelineTests(unittest.TestCase):
         records = self.nankai
         with_images = published(plan_timeline(records, (0, 200, 210, 220, 230)))
         without_images = published(plan_timeline(records, (0, 200, 210, 220, 230), nankai_topics=False))
-        self.assertEqual([(at, post.text, post.record_indexes) for at, post in with_images],
-                         [(at, post.text, post.record_indexes) for at, post in without_images])
+        self.assertEqual(
+            [(at, post.text, post.record_indexes) for at, post in with_images],
+            [(at, post.text, post.record_indexes) for at, post in without_images],
+        )
         self.assertTrue(all(not post.image_enabled for _, post in without_images))
 
     def test_explicit_offsets_do_not_come_from_decoder_date_anchors(self):
@@ -199,10 +204,17 @@ class GalleryTimelineTests(unittest.TestCase):
 
     def test_invalid_arrival_sequences_and_horizons_are_rejected(self):
         record = self.nankai[0]
-        for arrivals, until in (((), None), ((True,), None), ((-1,), None),
-                                ((1.5,), None), ((0, 1), None), ((2,), 1),
-                                ((0,), True), ((0,), MAX_ELAPSED_SECONDS + 1),
-                                ((MAX_ELAPSED_SECONDS,), None)):
+        for arrivals, until in (
+            ((), None),
+            ((True,), None),
+            ((-1,), None),
+            ((1.5,), None),
+            ((0, 1), None),
+            ((2,), 1),
+            ((0,), True),
+            ((0,), MAX_ELAPSED_SECONDS + 1),
+            ((MAX_ELAPSED_SECONDS,), None),
+        ):
             with self.subTest(arrivals=arrivals, until=until), self.assertRaises(ValueError):
                 plan_timeline((record,), arrivals, until_seconds=until)
         with self.assertRaises(ValueError):
@@ -212,12 +224,15 @@ class GalleryTimelineTests(unittest.TestCase):
         original_connect = sqlite3.connect
         marker = {'sentinel': object()}
         owner = dcr.NankaiTroughEarthquake
-        with patch.object(owner, 'reports', marker), patch.object(owner, 'completed', True), \
-                patch.object(owner, 'announcement', 'saved'), \
-                patch('shirasu.outbox.sqlite3.connect', wraps=original_connect) as connect, \
-                patch('shirasu.images.protocol.make_path', side_effect=AssertionError('No signing')), \
-                patch('socket.socket', side_effect=AssertionError('No network')), \
-                patch.object(Path, 'open', side_effect=AssertionError('No files')):
+        with (
+            patch.object(owner, 'reports', marker),
+            patch.object(owner, 'completed', True),
+            patch.object(owner, 'announcement', 'saved'),
+            patch('shirasu.outbox.sqlite3.connect', wraps=original_connect) as connect,
+            patch('shirasu.images.protocol.make_path', side_effect=AssertionError('No signing')),
+            patch('socket.socket', side_effect=AssertionError('No network')),
+            patch.object(Path, 'open', side_effect=AssertionError('No files')),
+        ):
             plan_timeline(self.nankai, (0, 200, 210, 220, 230))
             with self.assertRaisesRegex(ValueError, 'Cannot decode posting input 1'):
                 plan_timeline((self.nankai[0], ('invalid', self.nankai[0][1])), (0, 10))

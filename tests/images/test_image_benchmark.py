@@ -45,9 +45,11 @@ class ImageBenchmarkTests(unittest.TestCase):
             with self.subTest(case=slug):
                 posts = plan_posts(case.records, nankai_topics=True)
                 raw = usage[slug, 'case', None]
-                indexes = (posts[0].image_record_indexes
-                           if case.category == 'NankaiTroughEarthquake'
-                           else tuple(range(len(case.records))))
+                indexes = (
+                    posts[0].image_record_indexes
+                    if case.category == 'NankaiTroughEarthquake'
+                    else tuple(range(len(case.records)))
+                )
                 self.assertEqual(raw['records'], tuple(case.records[index] for index in indexes))
                 self.assertEqual(raw['cancel_reference'], case.cancel_reference)
                 if case.category == 'NankaiTroughEarthquake':
@@ -55,27 +57,28 @@ class ImageBenchmarkTests(unittest.TestCase):
                     self.assertEqual(raw['records'][0], case.records[0])
                 for number, post in enumerate(posts, 1):
                     item = usage[slug, 'post', number]
-                    self.assertEqual(item['records'], tuple(case.records[index]
-                                                           for index in post.image_record_indexes))
+                    self.assertEqual(item['records'], tuple(case.records[index] for index in post.image_record_indexes))
                     self.assertEqual(item['cancel_reference'], ())
                 if case.cancel_reference:
                     self.assertIsNot(raw, usage[slug, 'post', 1])
 
     def test_selection_and_invalid_configuration_fail_before_writing(self):
-        self.assertEqual([item['id'] for item in benchmark_images.workloads(('marine', 'marine'))],
-                         ['marine'])
+        self.assertEqual([item['id'] for item in benchmark_images.workloads(('marine', 'marine'))], ['marine'])
         for options in ({'selected_cases': ('unknown-case',)}, {'selected_cases': ()}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 benchmark_images.generate(self.output, **options)
             self.assertFalse(self.output.exists())
         for name, values in (
-                ('warm_repeats', (0, 11, True, 1.5)),
-                ('encoding_repeats', (0, 11, False, 1.5)),
-                ('timeout', (0, 3601, True, 1.5))):
+            ('warm_repeats', (0, 11, True, 1.5)),
+            ('encoding_repeats', (0, 11, False, 1.5)),
+            ('timeout', (0, 3601, True, 1.5)),
+        ):
             for value in values:
-                with self.subTest(name=name, value=value), \
-                        patch.object(benchmark_images, 'workloads') as workloads, \
-                        self.assertRaises(ValueError):
+                with (
+                    self.subTest(name=name, value=value),
+                    patch.object(benchmark_images, 'workloads') as workloads,
+                    self.assertRaises(ValueError),
+                ):
                     benchmark_images.generate(self.output, **{name: value})
                 workloads.assert_not_called()
                 self.assertFalse(self.output.exists())
@@ -91,9 +94,11 @@ class ImageBenchmarkTests(unittest.TestCase):
         dangling = self.root / 'dangling'
         dangling.symlink_to(self.root / 'not-created')
         for output in (original, directory, link, dangling):
-            with self.subTest(output=output.name), \
-                    patch.object(benchmark_images, 'workloads') as workloads, \
-                    self.assertRaises(FileExistsError):
+            with (
+                self.subTest(output=output.name),
+                patch.object(benchmark_images, 'workloads') as workloads,
+                self.assertRaises(FileExistsError),
+            ):
                 benchmark_images.generate(output)
             workloads.assert_not_called()
         self.assertEqual(original.read_text(), 'preserve this')
@@ -135,15 +140,31 @@ class ImageBenchmarkTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stdout='', stderr='')
 
         stdout, stderr = io.StringIO(), io.StringIO()
-        with patch.dict(sys.modules, {'tools.preview.benchmark_html': fake_html}), \
-                patch('tools.preview.render_gallery._source_info', return_value={}), \
-                patch.object(benchmark_images.subprocess, 'run', side_effect=run), \
-                redirect_stdout(stdout), redirect_stderr(stderr):
-            status = benchmark_images.main([
-                '--output', str(self.output), '--warm-repeats', '2', '--encoding-repeats', '1',
-                '--timeout', '7', '--case', 'nankai-advisory', '--case', 'nankai-ended',
-                '--case', 'nankai-cancel',
-            ])
+        with (
+            patch.dict(sys.modules, {'tools.preview.benchmark_html': fake_html}),
+            patch('tools.preview.render_gallery._source_info', return_value={}),
+            patch.object(benchmark_images.subprocess, 'run', side_effect=run),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            status = benchmark_images.main(
+                [
+                    '--output',
+                    str(self.output),
+                    '--warm-repeats',
+                    '2',
+                    '--encoding-repeats',
+                    '1',
+                    '--timeout',
+                    '7',
+                    '--case',
+                    'nankai-advisory',
+                    '--case',
+                    'nankai-ended',
+                    '--case',
+                    'nankai-cancel',
+                ]
+            )
         self.assertEqual(status, 1)
         result = json.loads((self.output / 'manifest.json').read_text())
         self.assertEqual(len(calls), 3)
@@ -165,8 +186,10 @@ class ImageBenchmarkTests(unittest.TestCase):
             self.assertEqual(source['id'], row['id'])
             self.assertEqual(len(source['records']), 1)
         self.assertNotIn('MPLCONFIGDIR', json.dumps(result))
-        self.assertEqual((self.output / 'LICENSE.azarashi').read_bytes(),
-                         (ROOT / 'tests/fixtures/qzqsm/LICENSE.azarashi').read_bytes())
+        self.assertEqual(
+            (self.output / 'LICENSE.azarashi').read_bytes(),
+            (ROOT / 'tests/fixtures/qzqsm/LICENSE.azarashi').read_bytes(),
+        )
 
     def test_codec_failure_preserves_successful_worker_evidence_and_fails_cli(self):
         fake_html = SimpleNamespace(render_html=lambda manifest: '<html>codec evidence</html>')
@@ -176,7 +199,8 @@ class ImageBenchmarkTests(unittest.TestCase):
             target.mkdir()
             (target / 'png-original.png').write_bytes(b'placeholder artifact')
             result = {
-                'environment': {'python': 'test-only'}, 'stable_png': True,
+                'environment': {'python': 'test-only'},
+                'stable_png': True,
                 'formats': [
                     {'id': 'png-original', 'path': 'png-original.png', 'bytes': 20},
                     {'id': 'webp-lossless', 'path': None, 'error': 'OSError: synthetic codec failure'},
@@ -186,29 +210,30 @@ class ImageBenchmarkTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stdout='', stderr='')
 
         stdout = io.StringIO()
-        with patch.dict(sys.modules, {'tools.preview.benchmark_html': fake_html}), \
-                patch('tools.preview.render_gallery._source_info', return_value={}), \
-                patch.object(benchmark_images.subprocess, 'run', side_effect=run), \
-                redirect_stdout(stdout):
+        with (
+            patch.dict(sys.modules, {'tools.preview.benchmark_html': fake_html}),
+            patch('tools.preview.render_gallery._source_info', return_value={}),
+            patch.object(benchmark_images.subprocess, 'run', side_effect=run),
+            redirect_stdout(stdout),
+        ):
             status = benchmark_images.main(['--output', str(self.output), '--case', 'marine'])
         self.assertEqual(status, 1)
         result = json.loads((self.output / 'manifest.json').read_text())
         self.assertEqual(result['error_count'], 0)
         self.assertEqual(result['codec_error_count'], 1)
-        row, = result['results']
+        (row,) = result['results']
         self.assertNotIn('error', row)
         self.assertTrue(row['stable_png'])
         original, failed = row['formats']
         self.assertEqual(original['path'], 'images/marine/png-original.png')
         self.assertEqual((self.output / original['path']).read_bytes(), b'placeholder artifact')
-        self.assertEqual(failed, {'id': 'webp-lossless', 'path': None,
-                                  'error': 'OSError: synthetic codec failure'})
+        self.assertEqual(failed, {'id': 'webp-lossless', 'path': None, 'error': 'OSError: synthetic codec failure'})
         summary = json.loads(stdout.getvalue().splitlines()[-1])
         self.assertEqual((summary['errors'], summary['codec_errors']), (0, 1))
         self.assertEqual((self.output / 'index.html').read_text(), '<html>codec evidence</html>')
 
     def test_list_is_a_lightweight_offline_entrypoint(self):
-        command = '''
+        command = """
 import builtins
 import runpy
 import socket
@@ -226,10 +251,15 @@ socket.create_connection = no_network
 socket.socket.connect = no_network
 sys.argv = [sys.argv[1], '--list']
 runpy.run_path(sys.argv[0], run_name='__main__')
-'''
+"""
         result = subprocess.run(
             [sys.executable, '-B', '-c', command, str(ROOT / 'tools/preview/benchmark_images.py')],
-            cwd=self.root, capture_output=True, text=True, timeout=30, check=False)
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(result.stdout.splitlines()), 49)
         self.assertIn('typhoon-cancel-reference', result.stdout)

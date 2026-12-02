@@ -74,9 +74,18 @@ class EEWMapTests(unittest.TestCase):
         self.assertIn(16, {n.code for n in plan.notices})
 
     def test_different_earthquake_or_forecast_fields_cannot_be_combined(self):
-        changes = [(90, 6, 44), (112, 10, 350), (96, 9, 60), (105, 7, 69),
-                   (122, 4, 5), (126, 4, 9), (47, 3, 3), (50, 3, 5),
-                   (35, 6, 51), (14, 3, 1)]
+        changes = [
+            (90, 6, 44),
+            (112, 10, 350),
+            (96, 9, 60),
+            (105, 7, 69),
+            (122, 4, 5),
+            (126, 4, 9),
+            (47, 3, 3),
+            (50, 3, 5),
+            (35, 6, 51),
+            (14, 3, 1),
+        ]
         for field in changes:
             with self.subTest(field=field), self.assertRaises(ValueError):
                 eew_plan([report('eew'), report('eew', [field])])
@@ -87,8 +96,7 @@ class EEWMapTests(unittest.TestCase):
                 eew_plan([report('eew', fields)])
 
     def test_unknown_hypocentre_depth_magnitude_prediction_or_advice_requires_fallback(self):
-        changes = [(112, 10, 1023), (96, 9, 502), (105, 7, 0), (122, 4, 13),
-                   (126, 4, 13), (47, 3, 6), (53, 9, 499)]
+        changes = [(112, 10, 1023), (96, 9, 502), (105, 7, 0), (122, 4, 13), (126, 4, 13), (47, 3, 6), (53, 9, 499)]
         for field in changes:
             with self.subTest(field=field), self.assertRaises(ValueError):
                 eew_plan([report('eew', [field])])
@@ -99,8 +107,7 @@ class EEWMapTests(unittest.TestCase):
         self.assertEqual(plan.notice_lines[0], '最大予測長周期地震動：階級 1程度以上')
 
     def test_reversed_or_contradictory_bounds_are_rejected(self):
-        changes = [[(122, 4, 9)], [(47, 3, 5)], [(122, 4, 14)],
-                   [(122, 4, 15), (126, 4, 11)], [(47, 3, 7), (50, 3, 6)]]
+        changes = [[(122, 4, 9)], [(47, 3, 5)], [(122, 4, 14)], [(122, 4, 15), (126, 4, 11)], [(47, 3, 7), (50, 3, 6)]]
         for fields in changes:
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 eew_plan([report('eew', fields)])

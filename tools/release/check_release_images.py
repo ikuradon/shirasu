@@ -23,8 +23,13 @@ import zlib
 KEY = bytes(range(32))  # Public rehearsal key, never a deployment credential.
 KEY_ID = 'rehearsal'
 ORIGIN = 'https://images.example.test'
-LEGACY_CASES = (('v1', 'typhoon-track'), ('v2', 'marine'), ('v3', 'weather'),
-                ('v4', 'weather'), ('v4', 'nankai-advisory'))
+LEGACY_CASES = (
+    ('v1', 'typhoon-track'),
+    ('v2', 'marine'),
+    ('v3', 'weather'),
+    ('v4', 'weather'),
+    ('v4', 'nankai-advisory'),
+)
 _HEX = re.compile(r'[0-9a-f]{64}')
 _SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 
@@ -40,22 +45,29 @@ def _read_json(path):
     with path.open('rb') as source:
         data = source.read(16 * 1024 * 1024 + 1)
     _require(len(data) <= 16 * 1024 * 1024, 'JSON input exceeds the rehearsal limit')
+
     def unique(pairs):
         value = {}
         for key, item in pairs:
             _require(key not in value, 'JSON input contains duplicate keys')
             value[key] = item
         return value
-    value = json.loads(data, object_pairs_hook=unique,
-                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite JSON value')))
+
+    value = json.loads(
+        data,
+        object_pairs_hook=unique,
+        parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite JSON value')),
+    )
     _require(isinstance(value, dict), 'JSON input must be an object')
     return value, hashlib.sha256(data).hexdigest()
 
 
 def _origin(module, directory):
     path = getattr(module, '__file__', None)
-    _require(path is not None and Path(path).resolve().is_relative_to(directory.resolve()),
-             'Runtime module was imported outside the isolated artifact: ' + module.__name__)
+    _require(
+        path is not None and Path(path).resolve().is_relative_to(directory.resolve()),
+        'Runtime module was imported outside the isolated artifact: ' + module.__name__,
+    )
 
 
 def _runtime(directory, *, candidate=False):
@@ -71,18 +83,31 @@ def _runtime(directory, *, candidate=False):
     if candidate:
         profile = importlib.import_module('shirasu.images.versions' if packaged else 'image_versions')
         _origin(profile, directory)
-        _require(profile.CANDIDATE_VERSION == 'v5' and profile.NANKAI_TOPIC_VERSIONS == ('v5',),
-                 'Candidate topic capability is not enabled for v5 only')
+        _require(
+            profile.CANDIDATE_VERSION == 'v5' and profile.NANKAI_TOPIC_VERSIONS == ('v5',),
+            'Candidate topic capability is not enabled for v5 only',
+        )
     return protocol, http.app
 
 
 def _runtime_origins(directory):
     for name, module in tuple(sys.modules.items()):
-        if (name == 'image_service' or name.startswith('image_service.')
-                or name in ('image_protocol', 'image_versions', 'dcx_instructions', 'nankai_image',
-                            'shirasu.images.protocol', 'shirasu.images.versions',
-                            'shirasu.images.nankai', 'shirasu.reports.dcx',
-                            'shirasu.reports.publication')):
+        if (
+            name == 'image_service'
+            or name.startswith('image_service.')
+            or name
+            in (
+                'image_protocol',
+                'image_versions',
+                'dcx_instructions',
+                'nankai_image',
+                'shirasu.images.protocol',
+                'shirasu.images.versions',
+                'shirasu.images.nankai',
+                'shirasu.reports.dcx',
+                'shirasu.reports.publication',
+            )
+        ):
             _origin(module, directory)
 
 
@@ -101,10 +126,12 @@ def _test_keys(value=None):
 
 def _request(app, path, *, method='GET', query='', etag=None):
     result = {}
+
     def start(status, headers):
         _require(not result, 'WSGI application called start_response more than once')
         _require(len({name.lower() for name, _ in headers}) == len(headers), 'Duplicate HTTP headers')
         result.update(status=status, headers={name.lower(): value for name, value in headers})
+
     environ = {'REQUEST_METHOD': method, 'PATH_INFO': path, 'QUERY_STRING': query}
     if etag is not None:
         environ['HTTP_IF_NONE_MATCH'] = etag
@@ -123,12 +150,12 @@ def _png_size(data):
     offset, dimensions, image_data = 8, None, False
     while offset < len(data):
         _require(offset + 12 <= len(data), 'PNG chunk is truncated')
-        size, = struct.unpack('>I', data[offset:offset + 4])
+        (size,) = struct.unpack('>I', data[offset : offset + 4])
         end = offset + size + 12
         _require(end <= len(data), 'PNG payload is truncated')
-        kind, payload = data[offset + 4:offset + 8], data[offset + 8:end - 4]
-        checksum, = struct.unpack('>I', data[end - 4:end])
-        _require(zlib.crc32(kind + payload) & 0xffffffff == checksum, 'PNG chunk checksum differs')
+        kind, payload = data[offset + 4 : offset + 8], data[offset + 8 : end - 4]
+        (checksum,) = struct.unpack('>I', data[end - 4 : end])
+        _require(zlib.crc32(kind + payload) & 0xFFFFFFFF == checksum, 'PNG chunk checksum differs')
         if dimensions is None:
             _require(kind == b'IHDR' and size == 13, 'PNG has no valid initial header')
             dimensions = struct.unpack('>II', payload[:8])
@@ -147,22 +174,39 @@ def _png_response(response, dimensions):
     data, headers = response['body'], response['headers']
     _require(_png_size(data) == dimensions, 'Image dimensions differ from its generation')
     digest = hashlib.sha256(data).hexdigest()
-    expected = {'content-type': 'image/png', 'content-length': str(len(data)),
-                'x-content-type-options': 'nosniff', 'etag': '"' + digest + '"',
-                'cache-control': 'public, max-age=31536000, immutable'}
+    expected = {
+        'content-type': 'image/png',
+        'content-length': str(len(data)),
+        'x-content-type-options': 'nosniff',
+        'etag': '"' + digest + '"',
+        'cache-control': 'public, max-age=31536000, immutable',
+    }
     _require(all(headers.get(name) == value for name, value in expected.items()), 'PNG HTTP headers differ')
-    return {'sha256': digest, 'bytes': len(data), 'width': dimensions[0], 'height': dimensions[1],
-            'etag': headers['etag']}
+    return {
+        'sha256': digest,
+        'bytes': len(data),
+        'width': dimensions[0],
+        'height': dimensions[1],
+        'etag': headers['etag'],
+    }
 
 
 def _event(value):
-    _require(isinstance(value, dict) and type(value.get('kind')) is int and value['kind'] == 1
-             and isinstance(value.get('content'), str) and isinstance(value.get('tags'), list)
-             and type(value.get('created_at')) is int and value['created_at'] >= 0,
-             'Exported event has invalid metadata')
+    _require(
+        isinstance(value, dict)
+        and type(value.get('kind')) is int
+        and value['kind'] == 1
+        and isinstance(value.get('content'), str)
+        and isinstance(value.get('tags'), list)
+        and type(value.get('created_at')) is int
+        and value['created_at'] >= 0,
+        'Exported event has invalid metadata',
+    )
     for field, length in (('id', 64), ('pubkey', 64), ('sig', 128)):
-        _require(isinstance(value.get(field), str) and re.fullmatch(f'[0-9a-f]{{{length}}}', value[field]),
-                 'Exported event has invalid public signing fields')
+        _require(
+            isinstance(value.get(field), str) and re.fullmatch(f'[0-9a-f]{{{length}}}', value[field]),
+            'Exported event has invalid public signing fields',
+        )
     serial = [0, value['pubkey'], value['created_at'], 1, value['tags'], value['content']]
     digest = hashlib.sha256(json.dumps(serial, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
     _require(digest == value['id'], 'Exported event content does not match its signed ID')
@@ -173,16 +217,22 @@ def _entries(value):
     _require(isinstance(value, list) and len(value) <= 1000, 'Invalid exported report list')
     result = []
     for entry in value:
-        _require(isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], str)
-                 and type(entry[1]) is int, 'Invalid exported report entry')
+        _require(
+            isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], str) and type(entry[1]) is int,
+            'Invalid exported report entry',
+        )
         result.append(tuple(entry))
     return tuple(result)
 
 
 def _indexes(value, count, *, allow_empty=False):
-    _require(isinstance(value, list) and (allow_empty or value)
-             and all(type(index) is int and 0 <= index < count for index in value)
-             and len(set(value)) == len(value), 'Invalid exported report indexes')
+    _require(
+        isinstance(value, list)
+        and (allow_empty or value)
+        and all(type(index) is int and 0 <= index < count for index in value)
+        and len(set(value)) == len(value),
+        'Invalid exported report indexes',
+    )
     return tuple(value)
 
 
@@ -200,8 +250,8 @@ def posting_content_matches(content, url, text=None):
     # Transition exports retain the signed content but do not carry a separate
     # text field. Require exactly one attachment at either known position.
     return content.count(url) == 1 and (
-        content.startswith(url + '\n\n')
-        or content.count('\n\n' + url + '\n---\n') == 1)
+        content.startswith(url + '\n\n') or content.count('\n\n' + url + '\n---\n') == 1
+    )
 
 
 def posting_tags(content, *, url=None, mime='image/png', alt=None):
@@ -216,6 +266,7 @@ def posting_tags(content, *, url=None, mime='image/png', alt=None):
     # inspecting their ordinary untagged exports does not need to import it.
     if '#qzss' in content.lower():
         from shirasu.reports.publication import message_hashtags
+
         tags = [['t', value] for value in message_hashtags(content)]
     if url is not None:
         tags.append(['imeta', 'url ' + url, 'm ' + mime, 'alt ' + alt])
@@ -226,62 +277,99 @@ def _attachment(row, protocol, *, entries, text=None, version=None):
     event = _event(row.get('event'))
     url, alt = row.get('url'), row.get('alt')
     if url is None:
-        _require(not entries and alt is None and event['tags'] == posting_tags(event['content']),
-                 'Text-only event has unexpected metadata')
+        _require(
+            not entries and alt is None and event['tags'] == posting_tags(event['content']),
+            'Text-only event has unexpected metadata',
+        )
         if text is not None:
             _require(event['content'] == text, 'Text-only event differs from its planned text')
         return None
-    _require(isinstance(url, str) and isinstance(alt, str) and alt.strip() and entries,
-             'Image event has incomplete attachment metadata')
+    _require(
+        isinstance(url, str) and isinstance(alt, str) and alt.strip() and entries,
+        'Image event has incomplete attachment metadata',
+    )
     parsed = urlsplit(url)
-    _require(parsed.scheme == 'https' and parsed.netloc == 'images.example.test'
-             and not parsed.query and not parsed.fragment and url == ORIGIN + parsed.path,
-             'Exported image URL is not a rehearsal URL')
+    _require(
+        parsed.scheme == 'https'
+        and parsed.netloc == 'images.example.test'
+        and not parsed.query
+        and not parsed.fragment
+        and url == ORIGIN + parsed.path,
+        'Exported image URL is not a rehearsal URL',
+    )
     actual_version = protocol.path_version(parsed.path)
     _require(parsed.path.split('/')[2] == KEY_ID, 'Exported image URL has a different test key ID')
     _require(version is None or actual_version == version, 'Exported image URL uses the wrong generation')
     restored = protocol.parse_path(parsed.path, {KEY_ID: KEY})
-    _require(restored == tuple(sorted(entries, key=lambda entry: (entry[1], entry[0]))),
-             'Signed image URL does not contain the original image inputs')
-    _require(protocol.make_path(entries, KEY_ID, KEY, version=actual_version) == parsed.path,
-             'Exported image URL is not canonical')
-    _require(event['tags'] == posting_tags(event['content'], url=url, alt=alt),
-             'Image URL, ALT or hashtags differ from the signed tags')
-    _require(posting_content_matches(event['content'], url, text),
-             'Image URL position or original posting text differs')
+    _require(
+        restored == tuple(sorted(entries, key=lambda entry: (entry[1], entry[0]))),
+        'Signed image URL does not contain the original image inputs',
+    )
+    _require(
+        protocol.make_path(entries, KEY_ID, KEY, version=actual_version) == parsed.path,
+        'Exported image URL is not canonical',
+    )
+    _require(
+        event['tags'] == posting_tags(event['content'], url=url, alt=alt),
+        'Image URL, ALT or hashtags differ from the signed tags',
+    )
+    _require(
+        posting_content_matches(event['content'], url, text), 'Image URL position or original posting text differs'
+    )
     return parsed.path
 
 
 def _export(path, *, manifest=None):
     value, digest = _read_json(path)
-    _require(type(value.get('schema_version')) is int and value['schema_version'] == 1
-             and value.get('candidate_version') == 'v5' and value.get('rollback_version') == 'v4'
-             and isinstance(value.get('posts'), list) and value['posts']
-             and isinstance(value.get('transition_posts'), list)
-             and isinstance(value.get('bundle_manifest_sha256'), str)
-             and _HEX.fullmatch(value['bundle_manifest_sha256']), 'Invalid receiver rehearsal export')
+    _require(
+        type(value.get('schema_version')) is int
+        and value['schema_version'] == 1
+        and value.get('candidate_version') == 'v5'
+        and value.get('rollback_version') == 'v4'
+        and isinstance(value.get('posts'), list)
+        and value['posts']
+        and isinstance(value.get('transition_posts'), list)
+        and isinstance(value.get('bundle_manifest_sha256'), str)
+        and _HEX.fullmatch(value['bundle_manifest_sha256']),
+        'Invalid receiver rehearsal export',
+    )
     if manifest is not None:
-        _require(value['bundle_manifest_sha256'] == manifest['manifest_sha256'],
-                 'Receiver export belongs to another candidate artifact')
+        _require(
+            value['bundle_manifest_sha256'] == manifest['manifest_sha256'],
+            'Receiver export belongs to another candidate artifact',
+        )
     cases = {}
     for row in value['posts']:
-        _require(isinstance(row, dict) and isinstance(row.get('case'), str) and _SLUG.fullmatch(row['case'])
-                 and row.get('kind') in ('single', 'typhoon', 'nankai') and isinstance(row.get('text'), str),
-                 'Invalid exported post')
+        _require(
+            isinstance(row, dict)
+            and isinstance(row.get('case'), str)
+            and _SLUG.fullmatch(row['case'])
+            and row.get('kind') in ('single', 'typhoon', 'nankai')
+            and isinstance(row.get('text'), str),
+            'Invalid exported post',
+        )
         entries = _entries(row.get('records'))
         indexes = _indexes(row.get('record_indexes'), len(entries))
         image_indexes = _indexes(row.get('image_record_indexes'), len(entries), allow_empty=True)
         _require(set(image_indexes) <= set(indexes), 'Image inputs are outside the post input set')
         previous = cases.setdefault(row['case'], {'records': entries, 'count': 0})
         previous['count'] += 1
-        _require(previous['records'] == entries and type(row.get('number')) is int
-                 and row['number'] == previous['count'], 'Exported case inputs or post order differ')
+        _require(
+            previous['records'] == entries and type(row.get('number')) is int and row['number'] == previous['count'],
+            'Exported case inputs or post order differ',
+        )
         _, separator, nmea = row['text'].partition('\n---\n')
-        _require(separator and nmea.splitlines() == ['NMEA: ' + entries[index][0] for index in indexes],
-                 'Post text does not preserve every original NMEA in order')
-    _require(type(value.get('case_count')) is int and value['case_count'] == len(cases)
-             and type(value.get('post_count')) is int and value['post_count'] == len(value['posts']),
-             'Exported case or post counts differ')
+        _require(
+            separator and nmea.splitlines() == ['NMEA: ' + entries[index][0] for index in indexes],
+            'Post text does not preserve every original NMEA in order',
+        )
+    _require(
+        type(value.get('case_count')) is int
+        and value['case_count'] == len(cases)
+        and type(value.get('post_count')) is int
+        and value['post_count'] == len(value['posts']),
+        'Exported case or post counts differ',
+    )
     return value, digest
 
 
@@ -303,8 +391,10 @@ def record_legacy(package, events, output):
     """Record actual v1-v4 responses in a separate process using the old artifact."""
     output, images = _fresh_output(output)
     package = Path(package).resolve()
-    _require(not output.is_relative_to(package) and not images.is_relative_to(package),
-             'Rehearsal output must be outside the old image artifact')
+    _require(
+        not output.is_relative_to(package) and not images.is_relative_to(package),
+        'Rehearsal output must be outside the old image artifact',
+    )
     exported, events_digest = _export(events)
     protocol, app = _runtime(package)
     samples = {row['case']: row for row in reversed(exported['posts'])}
@@ -321,23 +411,39 @@ def record_legacy(package, events, output):
             item = _png_response(response, (1440, 1200))
             filename = f'{version}-{case}.png'
             (images / filename).write_bytes(response['body'])
-            records.append({'version': version, 'case': case, 'entries': entries,
-                            'url': ORIGIN + path, 'png': images.name + '/' + filename, **item})
+            records.append(
+                {
+                    'version': version,
+                    'case': case,
+                    'entries': entries,
+                    'url': ORIGIN + path,
+                    'png': images.name + '/' + filename,
+                    **item,
+                }
+            )
         _runtime_origins(package)
-    result = {'schema_version': 1, 'mode': 'legacy', 'receiver_export_sha256': events_digest,
-              'records': records, 'checks': {'isolated_runtime': True, 'real_wsgi_pngs': True}}
+    result = {
+        'schema_version': 1,
+        'mode': 'legacy',
+        'receiver_export_sha256': events_digest,
+        'records': records,
+        'checks': {'isolated_runtime': True, 'real_wsgi_pngs': True},
+    }
     _write_output(output, result)
     return result
 
 
 def _compare_legacy(path, exported_digest, protocol, app):
     baseline, digest = _read_json(path)
-    _require(baseline.get('schema_version') == 1 and baseline.get('mode') == 'legacy'
-             and baseline.get('receiver_export_sha256') == exported_digest
-             and isinstance(baseline.get('records'), list)
-             and all(isinstance(row, dict) for row in baseline['records'])
-             and [(row.get('version'), row.get('case')) for row in baseline['records']] == list(LEGACY_CASES),
-             'Invalid legacy comparison or mismatched receiver export')
+    _require(
+        baseline.get('schema_version') == 1
+        and baseline.get('mode') == 'legacy'
+        and baseline.get('receiver_export_sha256') == exported_digest
+        and isinstance(baseline.get('records'), list)
+        and all(isinstance(row, dict) for row in baseline['records'])
+        and [(row.get('version'), row.get('case')) for row in baseline['records']] == list(LEGACY_CASES),
+        'Invalid legacy comparison or mismatched receiver export',
+    )
     checked = []
     for row in baseline['records']:
         entries = _entries(row.get('entries'))
@@ -345,8 +451,10 @@ def _compare_legacy(path, exported_digest, protocol, app):
         _require(row.get('url') == ORIGIN + actual, 'Old signed URL changed in the candidate')
         print(f'preserved {row["version"]} / {row["case"]}', flush=True)
         image = _png_response(_request(app, actual), (1440, 1200))
-        _require(all(image[key] == row.get(key) for key in ('sha256', 'bytes', 'width', 'height', 'etag')),
-                 'Old PNG or HTTP validator changed in the candidate')
+        _require(
+            all(image[key] == row.get(key) for key in ('sha256', 'bytes', 'width', 'height', 'etag')),
+            'Old PNG or HTTP validator changed in the candidate',
+        )
         checked.append({'version': row['version'], 'case': row['case'], **image})
     return {'baseline_sha256': digest, 'records': checked}
 
@@ -360,25 +468,35 @@ def _errors(app, protocol, posts, good_path):
     marine = next(row for row in posts if row['case'] == 'marine')['records'][0]
     mixed = ((weather[0], weather[1]), (marine[0], weather[1]))
     invalid_bundle = protocol.make_path(mixed, KEY_ID, KEY, version='v5')
-    checks = [('bad_signature', bad, {}, '403 Forbidden'),
-              ('changed_generation', good_path.replace('/v5/', '/v4/', 1), {}, '403 Forbidden'),
-              ('unknown_generation', good_path.replace('/v5/', '/v99/', 1), {}, '404 Not Found'),
-              ('query', good_path, {'query': 'color=red'}, '400 Bad Request'),
-              ('method', good_path, {'method': 'POST'}, '405 Method Not Allowed'),
-              ('invalid_bundle', invalid_bundle, {}, '400 Bad Request'),
-              ('path_limit', '/v5/' + 'a' * protocol.MAX_PATH_LENGTH, {}, '414 URI Too Long')]
+    checks = [
+        ('bad_signature', bad, {}, '403 Forbidden'),
+        ('changed_generation', good_path.replace('/v5/', '/v4/', 1), {}, '403 Forbidden'),
+        ('unknown_generation', good_path.replace('/v5/', '/v99/', 1), {}, '404 Not Found'),
+        ('query', good_path, {'query': 'color=red'}, '400 Bad Request'),
+        ('method', good_path, {'method': 'POST'}, '405 Method Not Allowed'),
+        ('invalid_bundle', invalid_bundle, {}, '400 Bad Request'),
+        ('path_limit', '/v5/' + 'a' * protocol.MAX_PATH_LENGTH, {}, '414 URI Too Long'),
+    ]
     result = {}
     for name, path, options, expected in checks:
         response = _request(app, path, **options)
-        _require(response['status'] == expected and response['headers'].get('cache-control') == 'no-store',
-                 'Rejected URL has incorrect status or cache policy: ' + name)
-        _require('etag' not in response['headers'] and KEY.hex().encode() not in response['body']
-                 and b'$QZQSM' not in response['body'], 'Error response reflects sensitive input')
+        _require(
+            response['status'] == expected and response['headers'].get('cache-control') == 'no-store',
+            'Rejected URL has incorrect status or cache policy: ' + name,
+        )
+        _require(
+            'etag' not in response['headers']
+            and KEY.hex().encode() not in response['body']
+            and b'$QZQSM' not in response['body'],
+            'Error response reflects sensitive input',
+        )
         result[name] = expected
     with _test_keys(''):
         response = _request(app, good_path)
-    _require(response['status'] == '503 Service Unavailable'
-             and response['headers'].get('cache-control') == 'no-store', 'Unconfigured service must fail closed')
+    _require(
+        response['status'] == '503 Service Unavailable' and response['headers'].get('cache-control') == 'no-store',
+        'Unconfigured service must fail closed',
+    )
     result['unconfigured'] = response['status']
     return result
 
@@ -389,8 +507,10 @@ def check_candidate(bundle, events, legacy_result, output):
 
     output, images = _fresh_output(output)
     bundle = Path(bundle).resolve()
-    _require(not output.is_relative_to(bundle) and not images.is_relative_to(bundle),
-             'Rehearsal output must be outside the immutable candidate artifact')
+    _require(
+        not output.is_relative_to(bundle) and not images.is_relative_to(bundle),
+        'Rehearsal output must be outside the immutable candidate artifact',
+    )
     manifest = verify_bundle(bundle)
     exported, events_digest = _export(events, manifest=manifest)
     protocol, app = _runtime(bundle / 'images', candidate=True)
@@ -414,8 +534,12 @@ def check_candidate(bundle, events, legacy_result, output):
     results = []
     with _test_keys():
         health = _request(app, '/healthz')
-        _require(health['status'] == '200 OK' and health['body'] == b'ok\n'
-                 and health['headers'].get('cache-control') == 'no-store', 'Candidate asset health check failed')
+        _require(
+            health['status'] == '200 OK'
+            and health['body'] == b'ok\n'
+            and health['headers'].get('cache-control') == 'no-store',
+            'Candidate asset health check failed',
+        )
         legacy = _compare_legacy(legacy_result, events_digest, protocol, app)
         for row, path in attachments:
             if path is None:
@@ -427,9 +551,16 @@ def check_candidate(bundle, events, legacy_result, output):
             name = f'{row["case"]}-{row["number"]:02d}.png'
             (images / name).write_bytes(response['body'])
             rendered[path] = image
-            results.append({'case': row['case'], 'number': row['number'], 'url': ORIGIN + path,
-                            'event_id': row['event']['id'], 'alt': row['alt'],
-                            'image': {'path': images.name + '/' + name, **image}})
+            results.append(
+                {
+                    'case': row['case'],
+                    'number': row['number'],
+                    'url': ORIGIN + path,
+                    'event_id': row['event']['id'],
+                    'alt': row['alt'],
+                    'image': {'path': images.name + '/' + name, **image},
+                }
+            )
         transition_results = []
         for number, (row, path) in enumerate(transitions, 1):
             if path is None:
@@ -443,39 +574,66 @@ def check_candidate(bundle, events, legacy_result, output):
                 name = f'transition-{number:02d}-{version}.png'
                 (images / name).write_bytes(response['body'])
                 rendered[path] = image
-            transition_results.append({'label': row['label'], 'url': ORIGIN + path,
-                                       'event_id': row['event']['id'], **rendered[path]})
+            transition_results.append(
+                {'label': row['label'], 'url': ORIGIN + path, 'event_id': row['event']['id'], **rendered[path]}
+            )
         # Use a small topic image for the extra actual rendering required by HEAD and 304.
-        representative = next((path for row, path in attachments if row['case'] == 'nankai-advisory'),
-                              next(path for _, path in attachments if path))
+        representative = next(
+            (path for row, path in attachments if row['case'] == 'nankai-advisory'),
+            next(path for _, path in attachments if path),
+        )
         original = rendered[representative]
         head = _request(app, representative, method='HEAD')
-        _require(head['status'] == '200 OK' and not head['body']
-                 and head['headers'].get('content-length') == str(original['bytes'])
-                 and head['headers'].get('etag') == original['etag']
-                 and head['headers'].get('content-type') == 'image/png'
-                 and head['headers'].get('x-content-type-options') == 'nosniff'
-                 and head['headers'].get('cache-control') == 'public, max-age=31536000, immutable',
-                 'HEAD differs from GET')
+        _require(
+            head['status'] == '200 OK'
+            and not head['body']
+            and head['headers'].get('content-length') == str(original['bytes'])
+            and head['headers'].get('etag') == original['etag']
+            and head['headers'].get('content-type') == 'image/png'
+            and head['headers'].get('x-content-type-options') == 'nosniff'
+            and head['headers'].get('cache-control') == 'public, max-age=31536000, immutable',
+            'HEAD differs from GET',
+        )
         conditional = _request(app, representative, etag=original['etag'])
-        _require(conditional['status'] == '304 Not Modified' and not conditional['body']
-                 and conditional['headers'].get('etag') == original['etag']
-                 and conditional['headers'].get('cache-control') == 'public, max-age=31536000, immutable',
-                 'Conditional GET differs from GET')
+        _require(
+            conditional['status'] == '304 Not Modified'
+            and not conditional['body']
+            and conditional['headers'].get('etag') == original['etag']
+            and conditional['headers'].get('cache-control') == 'public, max-age=31536000, immutable',
+            'Conditional GET differs from GET',
+        )
         errors = _errors(app, protocol, exported['posts'], representative)
         _runtime_origins(bundle / 'images')
-    _require(verify_bundle(bundle)['manifest_sha256'] == manifest['manifest_sha256'],
-             'Candidate artifact changed during rendering')
-    result = {'schema_version': 1, 'mode': 'candidate', 'candidate_version': 'v5',
-              'bundle_manifest_sha256': manifest['manifest_sha256'], 'receiver_export_sha256': events_digest,
-              'case_count': exported['case_count'], 'post_count': exported['post_count'],
-              'attachment_count': sum(path is not None for _, path in attachments),
-              'posts': results, 'transition_posts': transition_results, 'legacy': legacy,
-              'checks': {'isolated_runtime': True, 'health': True, 'real_wsgi_pngs': True,
-                         'event_ids': True, 'signed_inputs': True, 'imeta_and_body': True,
-                         'head': True, 'conditional_get': True, 'artifact_unchanged': True,
-                         'rejected_requests': errors},
-              'scope': 'Local WSGI and real rendering; no CDN, TLS, deployment or relay traffic.'}
+    _require(
+        verify_bundle(bundle)['manifest_sha256'] == manifest['manifest_sha256'],
+        'Candidate artifact changed during rendering',
+    )
+    result = {
+        'schema_version': 1,
+        'mode': 'candidate',
+        'candidate_version': 'v5',
+        'bundle_manifest_sha256': manifest['manifest_sha256'],
+        'receiver_export_sha256': events_digest,
+        'case_count': exported['case_count'],
+        'post_count': exported['post_count'],
+        'attachment_count': sum(path is not None for _, path in attachments),
+        'posts': results,
+        'transition_posts': transition_results,
+        'legacy': legacy,
+        'checks': {
+            'isolated_runtime': True,
+            'health': True,
+            'real_wsgi_pngs': True,
+            'event_ids': True,
+            'signed_inputs': True,
+            'imeta_and_body': True,
+            'head': True,
+            'conditional_get': True,
+            'artifact_unchanged': True,
+            'rejected_requests': errors,
+        },
+        'scope': 'Local WSGI and real rendering; no CDN, TLS, deployment or relay traffic.',
+    }
     _write_output(output, result)
     return result
 
@@ -492,13 +650,23 @@ def main(argv=None):
     if bool(args.bundle) != bool(args.legacy_result):
         parser.error('--bundle requires --legacy-result; legacy mode does not accept it')
     try:
-        result = (check_candidate(args.bundle, args.events, args.legacy_result, args.output) if args.bundle
-                  else record_legacy(args.legacy_package, args.events, args.output))
+        result = (
+            check_candidate(args.bundle, args.events, args.legacy_result, args.output)
+            if args.bundle
+            else record_legacy(args.legacy_package, args.events, args.output)
+        )
     except (OSError, ValueError, KeyError, ImportError) as error:
         print(f'Image release rehearsal failed: {error}', file=sys.stderr)
         return 1
-    print(json.dumps({'mode': result['mode'], 'output': str(args.output.absolute()),
-                      'images': result.get('attachment_count', len(result.get('records', ())))}))
+    print(
+        json.dumps(
+            {
+                'mode': result['mode'],
+                'output': str(args.output.absolute()),
+                'images': result.get('attachment_count', len(result.get('records', ()))),
+            }
+        )
+    )
     return 0
 
 

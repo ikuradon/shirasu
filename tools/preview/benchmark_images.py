@@ -23,45 +23,70 @@ if __package__ in (None, ''):
 
 
 def distribution(values):
-    return {'samples': values, 'median': statistics.median(values),
-            'min': min(values), 'max': max(values)}
+    return {'samples': values, 'median': statistics.median(values), 'min': min(values), 'max': max(values)}
 
 
 def write_csv(output, results):
-    fields = ('image', 'category', 'format', 'cold_import_ms', 'cold_render_ms',
-              'warm_render_median_ms', 'warm_png_save_median_ms', 'peak_rss_mib',
-              'bytes', 'encode_median_ms', 'decode_median_ms', 'pixel_exact', 'psnr_rgb_db', 'error')
+    fields = (
+        'image',
+        'category',
+        'format',
+        'cold_import_ms',
+        'cold_render_ms',
+        'warm_render_median_ms',
+        'warm_png_save_median_ms',
+        'peak_rss_mib',
+        'bytes',
+        'encode_median_ms',
+        'decode_median_ms',
+        'pixel_exact',
+        'psnr_rgb_db',
+        'error',
+    )
     with (output / 'results.csv').open('x', encoding='utf-8', newline='') as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         for row in results:
             for variant in row.get('formats') or [{}]:
-                writer.writerow({
-                    'image': row['id'], 'category': row['category'], 'format': variant.get('id'),
-                    'cold_import_ms': row.get('cold', {}).get('import_ms'),
-                    'cold_render_ms': row.get('cold', {}).get('render_ms'),
-                    'warm_render_median_ms': row.get('warm', {}).get('render_ms', {}).get('median'),
-                    'warm_png_save_median_ms': row.get('warm', {}).get('png_save_ms', {}).get('median'),
-                    'peak_rss_mib': row.get('peak_rss_mib'), 'bytes': variant.get('bytes'),
-                    'encode_median_ms': (variant.get('encode_ms') or {}).get('median'),
-                    'decode_median_ms': (variant.get('decode_ms') or {}).get('median'),
-                    'pixel_exact': variant.get('pixel_exact'), 'psnr_rgb_db': variant.get('psnr_rgb_db'),
-                    'error': row.get('error') or variant.get('error'),
-                })
+                writer.writerow(
+                    {
+                        'image': row['id'],
+                        'category': row['category'],
+                        'format': variant.get('id'),
+                        'cold_import_ms': row.get('cold', {}).get('import_ms'),
+                        'cold_render_ms': row.get('cold', {}).get('render_ms'),
+                        'warm_render_median_ms': row.get('warm', {}).get('render_ms', {}).get('median'),
+                        'warm_png_save_median_ms': row.get('warm', {}).get('png_save_ms', {}).get('median'),
+                        'peak_rss_mib': row.get('peak_rss_mib'),
+                        'bytes': variant.get('bytes'),
+                        'encode_median_ms': (variant.get('encode_ms') or {}).get('median'),
+                        'decode_median_ms': (variant.get('decode_ms') or {}).get('median'),
+                        'pixel_exact': variant.get('pixel_exact'),
+                        'psnr_rgb_db': variant.get('psnr_rgb_db'),
+                        'error': row.get('error') or variant.get('error'),
+                    }
+                )
 
 
 def workloads(selected_cases=None):
     """Use the same raw and actual-post inputs as the approved gallery."""
     from tools.preview.gallery_posts import plan_posts
     from tools.preview.render_gallery import _select_cases
+
     items, seen = [], {}
     for case in _select_cases(selected_cases):
         posts = plan_posts(case.records, nankai_topics=True)
-        indexes = (posts[0].image_record_indexes if case.category == 'NankaiTroughEarthquake'
-                   else tuple(range(len(case.records))))
+        indexes = (
+            posts[0].image_record_indexes
+            if case.category == 'NankaiTroughEarthquake'
+            else tuple(range(len(case.records)))
+        )
         bundles = [('case', None, tuple(case.records[i] for i in indexes), case.cancel_reference)]
-        bundles += [('post', number, tuple(case.records[i] for i in post.image_record_indexes), ())
-                    for number, post in enumerate(posts, 1) if post.image_enabled]
+        bundles += [
+            ('post', number, tuple(case.records[i] for i in post.image_record_indexes), ())
+            for number, post in enumerate(posts, 1)
+            if post.image_enabled
+        ]
         for role, number, records, reference in bundles:
             key = records, reference
             usage = {'case_slug': case.slug, 'role': role}
@@ -71,11 +96,21 @@ def workloads(selected_cases=None):
                 seen[key]['usages'].append(usage)
                 continue
             identifier = case.slug if role == 'case' else f'{case.slug}-post-{number:02d}'
-            item = {'id': identifier, 'title': case.title, 'category': case.category,
-                    'usages': [usage], 'records': records, 'cancel_reference': reference,
-                    'record_count': len(records), 'sources': {
-                        'kind': case.source_kind, 'file': case.source_file,
-                        'url': case.source_url, 'sha256': case.source_sha256}}
+            item = {
+                'id': identifier,
+                'title': case.title,
+                'category': case.category,
+                'usages': [usage],
+                'records': records,
+                'cancel_reference': reference,
+                'record_count': len(records),
+                'sources': {
+                    'kind': case.source_kind,
+                    'file': case.source_file,
+                    'url': case.source_url,
+                    'sha256': case.source_sha256,
+                },
+            }
             items.append(item)
             seen[key] = item
     return items
@@ -85,11 +120,16 @@ def environment():
     from importlib.metadata import version
 
     from PIL import features
-    data = {'python': platform.python_version(), 'system': platform.system(),
-            'machine': platform.machine(), 'logical_cpus': os.cpu_count(),
-            'packages': {name: version(name) for name in ('azarashi', 'matplotlib', 'numpy', 'Pillow')},
-            'codecs': {name: features.check(name) for name in ('webp', 'avif', 'jpg', 'zlib')},
-            'codec_versions': {name: features.version(name) for name in ('webp', 'avif', 'jpg', 'zlib')}}
+
+    data = {
+        'python': platform.python_version(),
+        'system': platform.system(),
+        'machine': platform.machine(),
+        'logical_cpus': os.cpu_count(),
+        'packages': {name: version(name) for name in ('azarashi', 'matplotlib', 'numpy', 'Pillow')},
+        'codecs': {name: features.check(name) for name in ('webp', 'avif', 'jpg', 'zlib')},
+        'codec_versions': {name: features.version(name) for name in ('webp', 'avif', 'jpg', 'zlib')},
+    }
     # Public execution constraints only; never record the process environment.
     for name in ('cpu.max', 'memory.max'):
         path = Path('/sys/fs/cgroup') / name
@@ -114,6 +154,7 @@ def worker(payload, output, *, warm_repeats, encoding_repeats):
     renderer = importlib.import_module('image_service.render_preview')
     import_ms = (time.perf_counter() - started) * 1000
     from PIL import Image
+
     png_times = []
     original_save = Image.Image.save
 
@@ -138,14 +179,21 @@ def worker(payload, output, *, warm_repeats, encoding_repeats):
     rss_mib = rss / (1024 * 1024 if sys.platform == 'darwin' else 1024)
     # Transcoding follows rendering, so it cannot warm the measured renderer.
     from tools.preview.image_encoding_benchmark import evaluate
+
     formats = evaluate(image.png, output, repeats=encoding_repeats)
     result = {
-        'cold': {'import_ms': import_ms, 'render_ms': durations[0],
-                 'first_ready_ms': import_ms + durations[0], 'png_save_ms': encodings[0]},
-        'warm': {'render_ms': distribution(durations[1:]),
-                 'png_save_ms': distribution(encodings[1:])},
-        'stable_png': len(set(hashes)) == 1, 'render_sha256': hashes,
-        'peak_rss_mib': rss_mib, 'formats': formats, 'environment': environment(),
+        'cold': {
+            'import_ms': import_ms,
+            'render_ms': durations[0],
+            'first_ready_ms': import_ms + durations[0],
+            'png_save_ms': encodings[0],
+        },
+        'warm': {'render_ms': distribution(durations[1:]), 'png_save_ms': distribution(encodings[1:])},
+        'stable_png': len(set(hashes)) == 1,
+        'render_sha256': hashes,
+        'peak_rss_mib': rss_mib,
+        'formats': formats,
+        'environment': environment(),
     }
     (output / 'worker.json').write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
     return result
@@ -163,22 +211,32 @@ def generate(output, *, selected_cases=None, warm_repeats=3, encoding_repeats=3,
     inputs = workloads(selected_cases)
     from tools.preview.benchmark_html import render_html
     from tools.preview.render_gallery import _source_info
+
     source = _source_info()
     output.mkdir(parents=True, exist_ok=False)
     (output / 'records').mkdir()
     (output / 'images').mkdir()
     (output / 'LICENSE.azarashi').write_bytes((ROOT / 'tests/fixtures/qzqsm/LICENSE.azarashi').read_bytes())
     manifest = {
-        'schema_version': 1, 'kind': 'render-benchmark', 'source': source,
-        'created_at': datetime.now(UTC).isoformat(), 'environment': {}, 'error_count': 0,
+        'schema_version': 1,
+        'kind': 'render-benchmark',
+        'source': source,
+        'created_at': datetime.now(UTC).isoformat(),
+        'environment': {},
+        'error_count': 0,
         'codec_error_count': 0,
-        'settings': {'renderer': 'preview', 'warm_repeats': warm_repeats,
-                     'encoding_repeats': encoding_repeats, 'units': 'ms',
-                     'cold_scope': 'fresh_process_and_font_cache; OS_page_cache_not_flushed',
-                     'timing_scope': 'direct_render_including_PNG; no_HTTP_or_CDN_cache',
-                     'first_ready_scope': 'renderer_import_plus_first_render; excludes_interpreter_startup',
-                     'format_scope': 'post_render_transcode; source_PNG_generation_is_additional',
-                     'order': 'serial_in_catalog_order', 'timeout_seconds': timeout},
+        'settings': {
+            'renderer': 'preview',
+            'warm_repeats': warm_repeats,
+            'encoding_repeats': encoding_repeats,
+            'units': 'ms',
+            'cold_scope': 'fresh_process_and_font_cache; OS_page_cache_not_flushed',
+            'timing_scope': 'direct_render_including_PNG; no_HTTP_or_CDN_cache',
+            'first_ready_scope': 'renderer_import_plus_first_render; excludes_interpreter_startup',
+            'format_scope': 'post_render_transcode; source_PNG_generation_is_additional',
+            'order': 'serial_in_catalog_order',
+            'timeout_seconds': timeout,
+        },
         'results': [],
     }
     for index, item in enumerate(inputs, 1):
@@ -192,10 +250,26 @@ def generate(output, *, selected_cases=None, warm_repeats=3, encoding_repeats=3,
             with tempfile.TemporaryDirectory(prefix='shirasu-benchmark-fonts-') as font_cache:
                 env = dict(os.environ, MPLCONFIGDIR=font_cache)
                 subprocess.run(
-                    [sys.executable, '-B', str(Path(__file__).resolve()), '--worker', str(record_path),
-                     '--output', str(target), '--warm-repeats', str(warm_repeats),
-                     '--encoding-repeats', str(encoding_repeats)],
-                    cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout, check=True)
+                    [
+                        sys.executable,
+                        '-B',
+                        str(Path(__file__).resolve()),
+                        '--worker',
+                        str(record_path),
+                        '--output',
+                        str(target),
+                        '--warm-repeats',
+                        str(warm_repeats),
+                        '--encoding-repeats',
+                        str(encoding_repeats),
+                    ],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=True,
+                )
             result = json.loads((target / 'worker.json').read_text())
             manifest['environment'] = result.pop('environment')
             row.update(result)
@@ -235,17 +309,29 @@ def main(argv=None):
         parser.error('--output が必要です')
     try:
         if args.worker:
-            worker(args.worker, args.output, warm_repeats=args.warm_repeats,
-                   encoding_repeats=args.encoding_repeats)
+            worker(args.worker, args.output, warm_repeats=args.warm_repeats, encoding_repeats=args.encoding_repeats)
             return 0
-        result = generate(args.output, selected_cases=args.case, warm_repeats=args.warm_repeats,
-                          encoding_repeats=args.encoding_repeats, timeout=args.timeout)
+        result = generate(
+            args.output,
+            selected_cases=args.case,
+            warm_repeats=args.warm_repeats,
+            encoding_repeats=args.encoding_repeats,
+            timeout=args.timeout,
+        )
     except (ValueError, OSError, ImportError) as error:
         print(str(error), file=sys.stderr)
         return 1
-    print(json.dumps({'images': len(result['results']), 'errors': result['error_count'],
-                      'codec_errors': result['codec_error_count'],
-                      'output': str(args.output.absolute())}, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                'images': len(result['results']),
+                'errors': result['error_count'],
+                'codec_errors': result['codec_error_count'],
+                'output': str(args.output.absolute()),
+            },
+            ensure_ascii=False,
+        )
+    )
     return int(bool(result['error_count'] or result['codec_error_count']))
 
 

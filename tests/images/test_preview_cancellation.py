@@ -35,7 +35,7 @@ class CancellationRenderingTests(unittest.TestCase):
 
         with patch.object(base.Figure, 'savefig', save):
             image = preview.render(records, **kwargs)
-        fig, = saved
+        (fig,) = saved
         return image, fig
 
     def assert_plain_background(self, fig):
@@ -46,19 +46,22 @@ class CancellationRenderingTests(unittest.TestCase):
         self.assertTrue(all(line.get_gid() is None for line in main.lines))
         self.assertFalse(main.artists)
         self.assertFalse(any(getattr(text, '_wide_sidebar', False) for text in fig.texts))
-        self.assertTrue(all(not (text.get_gid() or '').startswith(('wide-hazard', 'wide-summary'))
-                            for text in fig.texts))
+        self.assertTrue(
+            all(not (text.get_gid() or '').startswith(('wide-hazard', 'wide-summary')) for text in fig.texts)
+        )
         for inset in fig.axes[1:]:
             self.assertEqual(inset.get_gid(), 'preview-locator')
             self.assertFalse(inset.texts or inset.collections or inset.lines or inset.artists)
             self.assertEqual(len(inset.patches), 3)
-        status, = [text for text in fig.texts if text.get_gid() == 'wide-cancel-status']
+        (status,) = [text for text in fig.texts if text.get_gid() == 'wide-cancel-status']
         self.assertEqual(status.get_text(), '取消')
         self.assertGreaterEqual(status.get_fontsize(), 90)
 
     def test_complete_static_scopes_have_only_a_neutral_map_and_cancellation(self):
-        cases = [(name, changed(name, (41, 2, 2))) for name in
-                 ('eew', 'seismic_intensity', 'tsunami', 'volcano', 'ash_fall', 'flood')]
+        cases = [
+            (name, changed(name, (41, 2, 2)))
+            for name in ('eew', 'seismic_intensity', 'tsunami', 'volcano', 'ash_fall', 'flood')
+        ]
         cases.append(('weather', self.cases['weather-cancel-area'].records))
         for name, records in cases:
             with self.subTest(category=name):
@@ -70,10 +73,11 @@ class CancellationRenderingTests(unittest.TestCase):
                 self.assertEqual(tuple(str(report) for report in base._decode(records)), before)
 
     def test_missing_or_unsupported_scope_has_a_dedicated_card_with_no_map_credit(self):
-        cases = [('unknown', self.cases['weather-cancel-unknown'].records),
-                 ('unreviewed-weather', self.cases['weather-cancel'].records)]
-        cases.extend((name, changed(name, (41, 2, 2))) for name in
-                     ('typhoon', 'marine', 'northwest_pacific_tsunami'))
+        cases = [
+            ('unknown', self.cases['weather-cancel-unknown'].records),
+            ('unreviewed-weather', self.cases['weather-cancel'].records),
+        ]
+        cases.extend((name, changed(name, (41, 2, 2))) for name in ('typhoon', 'marine', 'northwest_pacific_tsunami'))
         for name, records in cases:
             with self.subTest(category=name):
                 image, fig = self.capture(records)
@@ -102,8 +106,7 @@ class CancellationRenderingTests(unittest.TestCase):
         case = self.cases['weather-cancel-reference']
         invalid = [sample('typhoon'), (), case.records]
         # A source later than the cancellation cannot be the previous issue.
-        invalid.append(tuple((_field_variant(nmea, ((35, 6, 59),)), ms)
-                             for nmea, ms in case.cancel_reference))
+        invalid.append(tuple((_field_variant(nmea, ((35, 6, 59),)), ms) for nmea, ms in case.cancel_reference))
         for reference in invalid:
             with self.subTest(reference=reference):
                 image, fig = self.capture(case.records, cancel_reference=reference)

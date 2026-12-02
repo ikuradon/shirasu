@@ -31,9 +31,10 @@ def generate(output, *, selected_scenarios=None):
             raise ValueError('不明または空のシナリオ指定です')
         scenarios = tuple(case for case in scenarios if case.slug in selected)
     # Finish planning and validate assets before creating output.
-    plans = {case.slug: plan_timeline(case.records, case.arrival_seconds,
-                                     until_seconds=case.until_seconds)
-             for case in scenarios}
+    plans = {
+        case.slug: plan_timeline(case.records, case.arrival_seconds, until_seconds=case.until_seconds)
+        for case in scenarios
+    }
     _preflight('v4', preview_only=True)
     license_text = (ROOT / 'tests/fixtures/qzqsm/LICENSE.azarashi').read_text(encoding='utf-8')
     output.mkdir(parents=True, exist_ok=False)
@@ -41,26 +42,37 @@ def generate(output, *, selected_scenarios=None):
     (output / 'records').mkdir()
     (output / 'LICENSE.azarashi').write_text(license_text, encoding='utf-8')
     manifest = {
-        'schema_version': 1, 'kind': 'reception-timeline',
-        'source': _source_info(), 'error_count': 0,
+        'schema_version': 1,
+        'kind': 'reception-timeline',
+        'source': _source_info(),
+        'error_count': 0,
         'conditions': {
-            'clock': 'synthetic_elapsed_seconds', 'history': 'empty',
-            'delivery': 'immediate_success', 'collection_wait_seconds': WAIT_SECONDS,
+            'clock': 'synthetic_elapsed_seconds',
+            'history': 'empty',
+            'delivery': 'immediate_success',
+            'collection_wait_seconds': WAIT_SECONDS,
             'publisher_idle_seconds': 1,
             'same_time_order': 'timer_before_receipt_then_wake_on_accept',
-            'image_version': 'preview', 'nankai_topic_images': True,
-        }, 'scenarios': [],
+            'image_version': 'preview',
+            'nankai_topic_images': True,
+        },
+        'scenarios': [],
     }
     cache = {}
     for case in scenarios:
         row = asdict(case)
         row['record_count'] = len(case.records)
         row['records_path'] = f'records/{case.slug}.json'
-        _write_json(output / row['records_path'], {
-            'records': case.records, 'arrival_seconds': case.arrival_seconds,
-            'until_seconds': case.until_seconds, 'receipt_labels': case.receipt_labels,
-            'sources': case.sources,
-        })
+        _write_json(
+            output / row['records_path'],
+            {
+                'records': case.records,
+                'arrival_seconds': case.arrival_seconds,
+                'until_seconds': case.until_seconds,
+                'receipt_labels': case.receipt_labels,
+                'sources': case.sources,
+            },
+        )
         row['steps'] = []
         number = 0
         for step in plans[case.slug]:
@@ -104,9 +116,17 @@ def main(argv=None):
     except (ValueError, OSError, ImportError) as error:
         print(str(error), file=sys.stderr)
         return 1
-    print(json.dumps({'output': str(args.output.absolute()), 'scenarios': len(result['scenarios']),
-                      'posts': sum(row['post_count'] for row in result['scenarios']),
-                      'errors': result['error_count']}, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                'output': str(args.output.absolute()),
+                'scenarios': len(result['scenarios']),
+                'posts': sum(row['post_count'] for row in result['scenarios']),
+                'errors': result['error_count'],
+            },
+            ensure_ascii=False,
+        )
+    )
     return 1 if result['error_count'] else 0
 
 

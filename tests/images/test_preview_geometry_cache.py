@@ -22,13 +22,28 @@ if HAS_RENDERER:
     from image_service import region_map as frozen
 
 
-def feature(longitude=120.):
-    return {'geometry': {'type': 'Polygon', 'coordinates': [
-        [[longitude, 30.], [longitude + 4., 30.], [longitude + 4., 34.],
-         [longitude, 34.], [longitude, 30.]],
-        [[longitude + 1., 31.], [longitude + 2., 31.], [longitude + 2., 32.],
-         [longitude + 1., 32.], [longitude + 1., 31.]],
-    ]}}
+def feature(longitude=120.0):
+    return {
+        'geometry': {
+            'type': 'Polygon',
+            'coordinates': [
+                [
+                    [longitude, 30.0],
+                    [longitude + 4.0, 30.0],
+                    [longitude + 4.0, 34.0],
+                    [longitude, 34.0],
+                    [longitude, 30.0],
+                ],
+                [
+                    [longitude + 1.0, 31.0],
+                    [longitude + 2.0, 31.0],
+                    [longitude + 2.0, 32.0],
+                    [longitude + 1.0, 32.0],
+                    [longitude + 1.0, 31.0],
+                ],
+            ],
+        }
+    }
 
 
 @unittest.skipUnless(HAS_RENDERER, 'Install the isolated image renderer dependencies')
@@ -53,68 +68,75 @@ class GeometryCacheTests(unittest.TestCase):
         store, source = self.cache(), feature()
         original = deepcopy(source)
         with patch.object(frozen, '_geometry', wraps=frozen._geometry) as project:
-            first = store.geometry(source, 'prefectures', 139.)
-            second = store.geometry(deepcopy(source), 'prefectures', 139.)
+            first = store.geometry(source, 'prefectures', 139.0)
+            second = store.geometry(deepcopy(source), 'prefectures', 139.0)
             self.assertEqual(project.call_count, 1)
             self.assert_geometry_equal(second, first)
-            store.geometry(source, 'prefectures', 139. + 1e-10)
+            store.geometry(source, 'prefectures', 139.0 + 1e-10)
             self.assertEqual(project.call_count, 2)
-            store.geometry(source, 'marine', 139.)
+            store.geometry(source, 'marine', 139.0)
             self.assertEqual(project.call_count, 3)
             with self.assertRaisesRegex(ValueError, 'coastline geometry'):
-                store.geometry(source, 'tsunami', 139.)
+                store.geometry(source, 'tsunami', 139.0)
         self.assertEqual(source, original)
         self.assertGreaterEqual(store.info()['hits'], 1)
 
     def test_in_place_change_invalidates_a_hit_and_failed_geometry_can_be_repaired(self):
         store, source = self.cache(), feature()
-        before = store.geometry(source, 'prefectures', 139.)
-        source['geometry']['coordinates'][0][-1][0] += .25
+        before = store.geometry(source, 'prefectures', 139.0)
+        source['geometry']['coordinates'][0][-1][0] += 0.25
         for _ in range(2):
             with self.assertRaisesRegex(ValueError, 'Unclosed regional polygon'):
-                store.geometry(source, 'prefectures', 139.)
+                store.geometry(source, 'prefectures', 139.0)
         for ring in source['geometry']['coordinates']:
             for point in ring:
                 point[0] += 5
         source['geometry']['coordinates'][0][-1] = source['geometry']['coordinates'][0][0].copy()
-        after = store.geometry(source, 'prefectures', 139.)
-        self.assert_geometry_equal(after, frozen._geometry(source, 'prefectures', 139.))
+        after = store.geometry(source, 'prefectures', 139.0)
+        self.assert_geometry_equal(after, frozen._geometry(source, 'prefectures', 139.0))
         self.assertFalse(np.array_equal(before[0][0], after[0][0]))
 
     def test_json_normalization_cannot_turn_invalid_input_into_a_warm_hit(self):
         store, source = self.cache(), feature()
-        expected = store.geometry(source, 'prefectures', 139.)
+        expected = store.geometry(source, 'prefectures', 139.0)
         tuple_ring = deepcopy(source)
         tuple_ring['geometry']['coordinates'][0] = tuple(tuple_ring['geometry']['coordinates'][0])
         tuple_polygons = deepcopy(source)
         tuple_polygons['geometry']['coordinates'] = tuple(tuple_polygons['geometry']['coordinates'])
         for invalid in (tuple_ring, tuple_polygons):
             with self.assertRaises(ValueError) as error:
-                frozen._geometry(invalid, 'prefectures', 139.)
+                frozen._geometry(invalid, 'prefectures', 139.0)
             with self.assertRaisesRegex(ValueError, re.escape(str(error.exception))):
-                store.geometry(invalid, 'prefectures', 139.)
+                store.geometry(invalid, 'prefectures', 139.0)
         # A tuple at the point level is explicitly accepted by _position, so
         # bypassing its noncanonical JSON representation must still render it.
         tuple_point = deepcopy(source)
         tuple_point['geometry']['coordinates'][0][0] = tuple(tuple_point['geometry']['coordinates'][0][0])
-        self.assert_geometry_equal(store.geometry(tuple_point, 'prefectures', 139.), expected)
+        self.assert_geometry_equal(store.geometry(tuple_point, 'prefectures', 139.0), expected)
         for numeric_type in (int, float):
+
             class Coordinate(numeric_type):
                 pass
+
             raw = feature(numeric_type(120))
-            store.geometry(raw, 'prefectures', 139.)
+            store.geometry(raw, 'prefectures', 139.0)
             raw['geometry']['coordinates'][0][0][0] = Coordinate(120)
             with self.assertRaisesRegex(ValueError, 'Invalid regional coordinate'):
-                store.geometry(raw, 'prefectures', 139.)
+                store.geometry(raw, 'prefectures', 139.0)
 
     def test_dateline_holes_lines_and_ring_structure_match_frozen_helpers(self):
         store = self.cache()
-        source = {'geometry': {'type': 'Polygon', 'coordinates': [
-            [[179., 20.], [-179., 20.], [-179., 24.], [179., 24.], [179., 20.]],
-            [[179.5, 21.], [-179.5, 21.], [-179.5, 22.], [179.5, 22.], [179.5, 21.]],
-        ]}}
+        source = {
+            'geometry': {
+                'type': 'Polygon',
+                'coordinates': [
+                    [[179.0, 20.0], [-179.0, 20.0], [-179.0, 24.0], [179.0, 24.0], [179.0, 20.0]],
+                    [[179.5, 21.0], [-179.5, 21.0], [-179.5, 22.0], [179.5, 22.0], [179.5, 21.0]],
+                ],
+            }
+        }
         outcomes = []
-        for reference in (170., -170., 0., 360.):
+        for reference in (170.0, -170.0, 0.0, 360.0):
             parts = store.geometry(source, 'prefectures', reference)
             self.assert_geometry_equal(parts, frozen._geometry(source, 'prefectures', reference))
             actual, expected = store.compound_path(parts), self.expected_path(parts)
@@ -129,15 +151,22 @@ class GeometryCacheTests(unittest.TestCase):
             actual, expected = store.compound_path(polygons), self.expected_path(polygons)
             np.testing.assert_array_equal(actual.vertices, expected.vertices)
             np.testing.assert_array_equal(actual.codes, expected.codes)
-        coastline = {'geometry': {'type': 'MultiLineString', 'coordinates': [
-            [[179., 20.], [-179., 21.]], [[170., 25.], [172., 26.]],
-        ]}}
-        self.assert_geometry_equal(store.geometry(coastline, 'tsunami', -170.),
-                                   frozen._geometry(coastline, 'tsunami', -170.), lines=True)
+        coastline = {
+            'geometry': {
+                'type': 'MultiLineString',
+                'coordinates': [
+                    [[179.0, 20.0], [-179.0, 21.0]],
+                    [[170.0, 25.0], [172.0, 26.0]],
+                ],
+            }
+        }
+        self.assert_geometry_equal(
+            store.geometry(coastline, 'tsunami', -170.0), frozen._geometry(coastline, 'tsunami', -170.0), lines=True
+        )
 
     def test_cached_buffers_cannot_be_made_writeable_and_path_attributes_are_fresh(self):
         store = self.cache()
-        parts = store.geometry(feature(), 'prefectures', 139.)
+        parts = store.geometry(feature(), 'prefectures', 139.0)
         with patch.object(frozen, '_polygon_path', wraps=frozen._polygon_path) as compile_path:
             first = store.compound_path(parts)
             second = store.compound_path(parts)
@@ -151,41 +180,41 @@ class GeometryCacheTests(unittest.TestCase):
                 array.flat[0] = 0
         expected = second.should_simplify, second.simplify_threshold
         first.should_simplify = not expected[0]
-        first.simplify_threshold = .75
+        first.simplify_threshold = 0.75
         third = store.compound_path(parts)
         self.assertEqual((second.should_simplify, second.simplify_threshold), expected)
         self.assertEqual((third.should_simplify, third.simplify_threshold), expected)
 
     def test_lru_reuse_changes_eviction_order(self):
         store = self.cache(max_entries=2, max_bytes=1_000_000)
-        a, b, c = (feature(lon) for lon in (120., 125., 130.))
+        a, b, c = (feature(lon) for lon in (120.0, 125.0, 130.0))
         with patch.object(frozen, '_geometry', wraps=frozen._geometry) as project:
-            store.geometry(a, 'prefectures', 139.)
-            store.geometry(b, 'prefectures', 139.)
-            store.geometry(a, 'prefectures', 139.)
-            store.geometry(c, 'prefectures', 139.)
+            store.geometry(a, 'prefectures', 139.0)
+            store.geometry(b, 'prefectures', 139.0)
+            store.geometry(a, 'prefectures', 139.0)
+            store.geometry(c, 'prefectures', 139.0)
             self.assertEqual(project.call_count, 3)
-            store.geometry(b, 'prefectures', 139.)
+            store.geometry(b, 'prefectures', 139.0)
             self.assertEqual(project.call_count, 4)
         self.assertLessEqual(store.info()['entries'], 2)
         self.assertGreaterEqual(store.info()['evictions'], 1)
 
     def test_byte_budget_includes_objects_and_oversized_results_are_not_retained(self):
         probe = self.cache(max_entries=10, max_bytes=1_000_000)
-        parts = probe.geometry(feature(), 'prefectures', 139.)
+        parts = probe.geometry(feature(), 'prefectures', 139.0)
         size = probe.info()['retained_bytes']
         self.assertGreater(size, sum(ring.nbytes for polygon in parts for ring in polygon))
         budget = size + size // 2
         store = self.cache(max_entries=10, max_bytes=budget)
-        store.geometry(feature(120.), 'prefectures', 139.)
-        store.geometry(feature(125.), 'prefectures', 139.)
+        store.geometry(feature(120.0), 'prefectures', 139.0)
+        store.geometry(feature(125.0), 'prefectures', 139.0)
         self.assertLessEqual(store.info()['retained_bytes'], budget)
         self.assertEqual(store.info()['entries'], 1)
         self.assertGreaterEqual(store.info()['evictions'], 1)
         tiny = self.cache(max_entries=10, max_bytes=1)
         with patch.object(frozen, '_geometry', wraps=frozen._geometry) as project:
             for _ in range(2):
-                self.assert_geometry_equal(tiny.geometry(feature(), 'prefectures', 139.), parts)
+                self.assert_geometry_equal(tiny.geometry(feature(), 'prefectures', 139.0), parts)
             self.assertEqual(project.call_count, 2)
         self.assertEqual(tiny.info()['entries'], 0)
         self.assertEqual(tiny.info()['retained_bytes'], 0)
@@ -194,10 +223,10 @@ class GeometryCacheTests(unittest.TestCase):
     def test_projection_and_paths_share_limits_and_clear_releases_both(self):
         store = self.cache(max_entries=1, max_bytes=1_000_000)
         source = feature()
-        parts = store.geometry(source, 'prefectures', 139.)
+        parts = store.geometry(source, 'prefectures', 139.0)
         store.compound_path(parts)
         with patch.object(frozen, '_geometry', wraps=frozen._geometry) as project:
-            store.geometry(source, 'prefectures', 139.)
+            store.geometry(source, 'prefectures', 139.0)
             self.assertEqual(project.call_count, 1)
         self.assertEqual(store.info()['entries'], 1)
         self.assertGreaterEqual(store.info()['evictions'], 2)
@@ -208,13 +237,13 @@ class GeometryCacheTests(unittest.TestCase):
     def test_invalid_serialization_and_degenerate_paths_keep_frozen_errors_uncached(self):
         store = self.cache()
         invalid = feature()
-        invalid['geometry']['coordinates'] = np.asarray([[120., 30.], [121., 31.]])
+        invalid['geometry']['coordinates'] = np.asarray([[120.0, 30.0], [121.0, 31.0]])
         with self.assertRaises(ValueError) as error:
-            frozen._geometry(invalid, 'prefectures', 139.)
+            frozen._geometry(invalid, 'prefectures', 139.0)
         for _ in range(2):
             with self.assertRaisesRegex(ValueError, re.escape(str(error.exception))):
-                store.geometry(invalid, 'prefectures', 139.)
-        polygons = ((np.asarray(((120., 30.), (121., 31.), (122., 32.), (120., 30.))),),)
+                store.geometry(invalid, 'prefectures', 139.0)
+        polygons = ((np.asarray(((120.0, 30.0), (121.0, 31.0), (122.0, 32.0), (120.0, 30.0))),),)
         with patch.object(frozen, '_polygon_path', wraps=frozen._polygon_path) as compile_path:
             for _ in range(2):
                 with self.assertRaisesRegex(ValueError, 'Degenerate regional polygon'):
@@ -224,11 +253,16 @@ class GeometryCacheTests(unittest.TestCase):
 
     def test_geometry_only_validation_and_empty_paths_keep_original_semantics(self):
         store = self.cache()
-        source = {'geometry': {'type': 'Polygon', 'coordinates': [
-            [[120., 30.], [121., 30.], [122., 30.], [120., 30.]],
-        ]}}
-        parts = store.geometry(source, 'prefectures', 139.)
-        self.assert_geometry_equal(parts, frozen._geometry(source, 'prefectures', 139.))
+        source = {
+            'geometry': {
+                'type': 'Polygon',
+                'coordinates': [
+                    [[120.0, 30.0], [121.0, 30.0], [122.0, 30.0], [120.0, 30.0]],
+                ],
+            }
+        }
+        parts = store.geometry(source, 'prefectures', 139.0)
+        self.assert_geometry_equal(parts, frozen._geometry(source, 'prefectures', 139.0))
         with self.assertRaisesRegex(ValueError, 'Degenerate regional polygon'):
             store.compound_path(parts)
         expected = self.expected_path(())
@@ -240,10 +274,11 @@ class GeometryCacheTests(unittest.TestCase):
     def test_cache_does_not_retain_source_feature_objects(self):
         class Feature(dict):
             pass
+
         source = Feature(feature())
         reference = weakref.ref(source)
         store = self.cache()
-        store.geometry(source, 'prefectures', 139.)
+        store.geometry(source, 'prefectures', 139.0)
         del source
         gc.collect()
         self.assertIsNone(reference())
@@ -269,12 +304,20 @@ class GeometryCacheTests(unittest.TestCase):
         source = feature()
         first_artist = None
         with patch.object(cached, '_CACHE', self.cache()):
-            for layer, colour in (('marine', '#dc3344'), ('marine', '#4488dd'),
-                                  ('prefectures', '#dc3344'), ('tsunami', '#4488dd')):
-                current = (source if layer != 'tsunami' else
-                           {'geometry': {'type': 'LineString',
-                                         'coordinates': [[120., 30.], [123., 33.], [125., 30.]]}})
-                parts = cached.geometry(current, layer, 139.)
+            for layer, colour in (
+                ('marine', '#dc3344'),
+                ('marine', '#4488dd'),
+                ('prefectures', '#dc3344'),
+                ('tsunami', '#4488dd'),
+            ):
+                current = (
+                    source
+                    if layer != 'tsunami'
+                    else {
+                        'geometry': {'type': 'LineString', 'coordinates': [[120.0, 30.0], [123.0, 33.0], [125.0, 30.0]]}
+                    }
+                )
+                parts = cached.geometry(current, layer, 139.0)
                 leaves = {1: {'color': colour, 'parts': [(current, parts)]}}
                 actual_figure, actual = self.axes()
                 expected_figure, expected = self.axes()

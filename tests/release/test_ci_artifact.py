@@ -16,9 +16,14 @@ from tools.release import prepare_ci_artifact as artifact
 
 def png():
     def chunk(kind, data):
-        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
-    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
-            + chunk(b'IDAT', zlib.compress(b'\0\xff\0\0')) + chunk(b'IEND', b''))
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    return (
+        b'\x89PNG\r\n\x1a\n'
+        + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+        + chunk(b'IDAT', zlib.compress(b'\0\xff\0\0'))
+        + chunk(b'IEND', b'')
+    )
 
 
 class CIArtifactTests(unittest.TestCase):
@@ -29,8 +34,13 @@ class CIArtifactTests(unittest.TestCase):
         self.checks = self.root / 'checks'
         self.output = self.root / 'public'
         self.checks.mkdir()
-        self.candidate = {'schema_version': 1, 'candidate_version': 'v5', 'rollback_version': 'v4',
-                          'source': {'commit': 'a' * 40, 'working_tree': True}, 'files': {}}
+        self.candidate = {
+            'schema_version': 1,
+            'candidate_version': 'v5',
+            'rollback_version': 'v4',
+            'source': {'commit': 'a' * 40, 'working_tree': True},
+            'files': {},
+        }
         self.write('candidate/candidate-manifest.json', self.candidate)
         self.candidate_sha = self.hash('candidate/candidate-manifest.json')
         self.verified_candidate = {**self.candidate, 'manifest_sha256': self.candidate_sha}
@@ -38,54 +48,153 @@ class CIArtifactTests(unittest.TestCase):
         self.picture = png()
         self.picture_sha = hashlib.sha256(self.picture).hexdigest()
         self.write('results/png-gallery/images/example.png', self.picture)
-        self.write('results/png-gallery/records/example.json', [{
-            'nmea': '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05',
-            'received_ms': 1794124800000}])
-        image = {'version': 'preview', 'kind': 'map', 'path': 'images/example.png',
-                 'width': 1, 'height': 1, 'sha256': self.picture_sha}
-        case = {'title': 'Synthetic fixture', 'category': 'Weather', 'source_kind': 'synthetic',
-                'classification': 'training', 'state': 'issue', 'description': 'Public fixture only',
-                'record_count': 1, 'records_path': 'records/example.json', 'images': {'preview': image}}
-        self.gallery = {'schema_version': 1, 'error_count': 0, 'renderer': 'preview',
-                        'cases': [{**case, 'slug': 'case-' + str(i)} for i in range(40)]}
+        self.write(
+            'results/png-gallery/records/example.json',
+            [
+                {
+                    'nmea': '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05',
+                    'received_ms': 1794124800000,
+                }
+            ],
+        )
+        image = {
+            'version': 'preview',
+            'kind': 'map',
+            'path': 'images/example.png',
+            'width': 1,
+            'height': 1,
+            'sha256': self.picture_sha,
+        }
+        case = {
+            'title': 'Synthetic fixture',
+            'category': 'Weather',
+            'source_kind': 'synthetic',
+            'classification': 'training',
+            'state': 'issue',
+            'description': 'Public fixture only',
+            'record_count': 1,
+            'records_path': 'records/example.json',
+            'images': {'preview': image},
+        }
+        self.gallery = {
+            'schema_version': 1,
+            'error_count': 0,
+            'renderer': 'preview',
+            'cases': [{**case, 'slug': 'case-' + str(i)} for i in range(40)],
+        }
         self.write('results/png-gallery/manifest.json', self.gallery)
         self.write('results/png-gallery/index.html', b'private original HTML must not be copied')
-        common = {'schema_version': 1, 'candidate_version': 'v5',
-                  'bundle_manifest_sha256': self.candidate_sha, 'case_count': 40, 'post_count': 46,
-                  'posts': [{} for _ in range(46)], 'transition_posts': [{} for _ in range(20)]}
-        checks = {name: True for name in ('runtime_from_bundle', 'signed_events_verified',
-                                         'catalog_complete_text_nmea_url_alt', 'restart_retry_event_unchanged')}
+        common = {
+            'schema_version': 1,
+            'candidate_version': 'v5',
+            'bundle_manifest_sha256': self.candidate_sha,
+            'case_count': 40,
+            'post_count': 46,
+            'posts': [{} for _ in range(46)],
+            'transition_posts': [{} for _ in range(20)],
+        }
+        checks = {
+            name: True
+            for name in (
+                'runtime_from_bundle',
+                'signed_events_verified',
+                'catalog_complete_text_nmea_url_alt',
+                'restart_retry_event_unchanged',
+            )
+        }
         checks['network_connections'] = 0
         self.write('results/posts.json', {**common, 'checks': checks})
-        self.write('results/webp-posts.json', {**common, 'mode': 'webp-receiver', 'encoding': 'w1',
-                                            'checks': {**checks, 'real_nostr_mime': True}})
+        self.write(
+            'results/webp-posts.json',
+            {**common, 'mode': 'webp-receiver', 'encoding': 'w1', 'checks': {**checks, 'real_nostr_mime': True}},
+        )
         self.write('results/legacy-images/example.png', self.picture)
         legacy_row = {'png': 'legacy-images/example.png', 'sha256': self.picture_sha}
-        self.write('results/legacy.json', {'schema_version': 1, 'mode': 'legacy',
-                   'receiver_export_sha256': self.hash('results/posts.json'), 'records': [legacy_row] * 5,
-                   'checks': {'isolated_runtime': True, 'real_wsgi_pngs': True}})
-        self.write('results/images.json', {**common, 'mode': 'candidate',
-                   'receiver_export_sha256': self.hash('results/posts.json'),
-                   'legacy': {'baseline_sha256': self.hash('results/legacy.json'), 'records': [{}] * 5},
-                   'checks': {name: True for name in ('isolated_runtime', 'health', 'real_wsgi_pngs',
-                              'event_ids', 'signed_inputs', 'imeta_and_body', 'head', 'conditional_get', 'artifact_unchanged')}})
+        self.write(
+            'results/legacy.json',
+            {
+                'schema_version': 1,
+                'mode': 'legacy',
+                'receiver_export_sha256': self.hash('results/posts.json'),
+                'records': [legacy_row] * 5,
+                'checks': {'isolated_runtime': True, 'real_wsgi_pngs': True},
+            },
+        )
+        self.write(
+            'results/images.json',
+            {
+                **common,
+                'mode': 'candidate',
+                'receiver_export_sha256': self.hash('results/posts.json'),
+                'legacy': {'baseline_sha256': self.hash('results/legacy.json'), 'records': [{}] * 5},
+                'checks': {
+                    name: True
+                    for name in (
+                        'isolated_runtime',
+                        'health',
+                        'real_wsgi_pngs',
+                        'event_ids',
+                        'signed_inputs',
+                        'imeta_and_body',
+                        'head',
+                        'conditional_get',
+                        'artifact_unchanged',
+                    )
+                },
+            },
+        )
         self.write('results/webp-images/example.webp', b'RIFF' + b'\x10\0\0\0' + b'WEBPVP8Lfixture')
-        row = {'path': 'webp-images/example.webp', 'sha256': self.hash('results/webp-images/example.webp'),
-               'pixel_exact': True}
-        self.write('results/webp-http.json', {**common, 'mode': 'webp-http', 'encoding': 'w1',
-                   'receiver_export_sha256': self.hash('results/webp-posts.json'),
-                   'gallery_manifest_sha256': self.hash('results/png-gallery/manifest.json'),
-                   'approved_unique_inputs': 49, 'verified_http_inputs': 45,
-                   'corpus': [row] * 45, 'offline_only_inputs': [{}] * 4,
-                   'checks': {name: True for name in ('real_loopback_http', 'fixed_candidate',
-                              'approved_post_inputs_text_alt', 'imeta_and_body', 'health', 'rgba_pixels_exact',
-                              'head', 'conditional_get', 'accept_does_not_negotiate')}})
-        self.write('results/compose.json', {'schema_version': 1, 'mode': 'release-compose',
-                   'bundle_manifest_sha256': self.candidate_sha, 'stages': [{}, {}, {}],
-                   'checks': {'fixed_image_all_services': True, 'saved_event_json_id_signature_unchanged': True}})
-        self.write('source-comparison.json', {'unchanged_files': ['source-' + str(i) for i in range(42)],
-                   'profile_changes_verified': ['image_versions.py'],
-                   'routing_changes_require_runtime_checks': ['image_protocol.py', 'image_service/app.py']})
+        row = {
+            'path': 'webp-images/example.webp',
+            'sha256': self.hash('results/webp-images/example.webp'),
+            'pixel_exact': True,
+        }
+        self.write(
+            'results/webp-http.json',
+            {
+                **common,
+                'mode': 'webp-http',
+                'encoding': 'w1',
+                'receiver_export_sha256': self.hash('results/webp-posts.json'),
+                'gallery_manifest_sha256': self.hash('results/png-gallery/manifest.json'),
+                'approved_unique_inputs': 49,
+                'verified_http_inputs': 45,
+                'corpus': [row] * 45,
+                'offline_only_inputs': [{}] * 4,
+                'checks': {
+                    name: True
+                    for name in (
+                        'real_loopback_http',
+                        'fixed_candidate',
+                        'approved_post_inputs_text_alt',
+                        'imeta_and_body',
+                        'health',
+                        'rgba_pixels_exact',
+                        'head',
+                        'conditional_get',
+                        'accept_does_not_negotiate',
+                    )
+                },
+            },
+        )
+        self.write(
+            'results/compose.json',
+            {
+                'schema_version': 1,
+                'mode': 'release-compose',
+                'bundle_manifest_sha256': self.candidate_sha,
+                'stages': [{}, {}, {}],
+                'checks': {'fixed_image_all_services': True, 'saved_event_json_id_signature_unchanged': True},
+            },
+        )
+        self.write(
+            'source-comparison.json',
+            {
+                'unchanged_files': ['source-' + str(i) for i in range(42)],
+                'profile_changes_verified': ['image_versions.py'],
+                'routing_changes_require_runtime_checks': ['image_protocol.py', 'image_service/app.py'],
+            },
+        )
 
     def write(self, name, value):
         path = self.checks / name
@@ -99,9 +208,15 @@ class CIArtifactTests(unittest.TestCase):
         return artifact.prepare(self.checks, self.output)
 
     def test_only_declared_public_assets_are_copied_and_artifact_is_portable(self):
-        for name in ('candidate/images/private.geojson.zlib', 'candidate/config.py', '.env',
-                     'results/private.json', 'results/docker-images.tar',
-                     'results/png-gallery/private.geojson.zlib', 'results/png-gallery/unrelated.png'):
+        for name in (
+            'candidate/images/private.geojson.zlib',
+            'candidate/config.py',
+            '.env',
+            'results/private.json',
+            'results/docker-images.tar',
+            'results/png-gallery/private.geojson.zlib',
+            'results/png-gallery/unrelated.png',
+        ):
             self.write(name, b'private input must remain local')
         raw = (self.checks / 'candidate/candidate-manifest.json').read_bytes()
         result = self.prepare()
@@ -125,8 +240,10 @@ class CIArtifactTests(unittest.TestCase):
         result = self.prepare()
         self.assertTrue((self.output / 'png-gallery/index.html').is_file())
         self.assertFalse((self.output / 'results/png-gallery').exists())
-        self.assertEqual((self.output / 'png-gallery/manifest.json').read_bytes(),
-                         (self.checks / 'results/png-gallery/manifest.json').read_bytes())
+        self.assertEqual(
+            (self.output / 'png-gallery/manifest.json').read_bytes(),
+            (self.checks / 'results/png-gallery/manifest.json').read_bytes(),
+        )
         self.assertEqual(artifact.verify_public(self.output), result)
 
     def test_mixed_candidates_exports_galleries_counts_and_failed_checks_are_rejected(self):
@@ -158,12 +275,20 @@ class CIArtifactTests(unittest.TestCase):
         comparison = json.loads((self.checks / 'source-comparison.json').read_bytes())
         revised = sorted(artifact.REVISED_RENDERERS)
         # Revised files replace unchanged ones; they never add to the 42 frozen files.
-        for listed, unchanged, accepted in ((revised, 42 - len(revised), True), (revised, 42, False),
-                                            (['image_service/app.py'], 41, False)):
+        for listed, unchanged, accepted in (
+            (revised, 42 - len(revised), True),
+            (revised, 42, False),
+            (['image_service/app.py'], 41, False),
+        ):
             with self.subTest(listed=listed, unchanged=unchanged):
-                self.write('source-comparison.json', {
-                    **comparison, 'unchanged_files': comparison['unchanged_files'][:unchanged],
-                    'revised_renderers_require_byte_checks': listed})
+                self.write(
+                    'source-comparison.json',
+                    {
+                        **comparison,
+                        'unchanged_files': comparison['unchanged_files'][:unchanged],
+                        'revised_renderers_require_byte_checks': listed,
+                    },
+                )
                 if accepted:
                     self.prepare()
                     shutil.rmtree(self.output)

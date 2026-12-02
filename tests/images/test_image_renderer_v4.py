@@ -47,16 +47,18 @@ class WeatherColourRendererTests(unittest.TestCase):
     def badges(self, figure):
         result = {}
         for badge in figure.findobj(PaddedBox):
-            texts = [text for text in badge.findobj(Text)
-                     if (text.get_gid() or '').startswith('weather-hazard-')]
+            texts = [text for text in badge.findobj(Text) if (text.get_gid() or '').startswith('weather-hazard-')]
             self.assertEqual(len(texts), 1)
             result[texts[0].get_gid()] = (badge, texts[0])
         return result
 
     def assert_regions(self, figure, codes):
         self.assertTrue(figure.axes, 'All received regions must remain on the map')
-        anchors = {artist.get_gid() for artist in figure.axes[0].collections
-                   if (artist.get_gid() or '').startswith('region-anchor-')}
+        anchors = {
+            artist.get_gid()
+            for artist in figure.axes[0].collections
+            if (artist.get_gid() or '').startswith('region-anchor-')
+        }
         self.assertEqual(anchors, {f'region-anchor-{code}' for code in codes})
         helpers.RendererTests.assert_clear_leaders(self, figure, figure.axes[0], len(codes))
 
@@ -79,8 +81,7 @@ class WeatherColourRendererTests(unittest.TestCase):
             self.assertEqual(to_rgba(text.get_color()), to_rgba('#ffffff'))
             self.assertEqual(text.get_path_effects(), [], 'Halos must not obscure badge lettering')
         texts = self.texts(figure)
-        for expected in ('訓練', '東京地方', '神奈川県', '千葉県', '埼玉県',
-                         '竜巻注意情報', '区域全体の警戒・解除'):
+        for expected in ('訓練', '東京地方', '神奈川県', '千葉県', '埼玉県', '竜巻注意情報', '区域全体の警戒・解除'):
             self.assertIn(expected, texts)
         # PaddedBox includes the coloured background and border in its extent.
         renderer = figure.canvas.get_renderer()
@@ -97,10 +98,12 @@ class WeatherColourRendererTests(unittest.TestCase):
 
     def test_other_information_keeps_names_without_an_invented_warning_class(self):
         _, figure = self.capture(changed('weather', (56, 5, 21)))
-        matching = [(badge, text) for badge, text in self.badges(figure).values()
-                    if text.get_text() in ('記録的短時間大雨情報', '竜巻注意情報')]
-        self.assertEqual({text.get_text() for _, text in matching},
-                         {'記録的短時間大雨情報', '竜巻注意情報'})
+        matching = [
+            (badge, text)
+            for badge, text in self.badges(figure).values()
+            if text.get_text() in ('記録的短時間大雨情報', '竜巻注意情報')
+        ]
+        self.assertEqual({text.get_text() for _, text in matching}, {'記録的短時間大雨情報', '竜巻注意情報'})
         for badge, text in matching:
             self.assertEqual(badge.patch.get_facecolor()[3], 0)
             self.assertEqual(to_rgba(text.get_color()), to_rgba('#ffffff'))
@@ -108,14 +111,14 @@ class WeatherColourRendererTests(unittest.TestCase):
 
     def test_forecast_boundaries_and_points_do_not_claim_uniform_severity(self):
         _, figure = self.capture(sample('weather'))
-        areas = [artist for artist in figure.axes[0].patches
-                 if (artist.get_gid() or '').startswith('region-area-')]
+        areas = [artist for artist in figure.axes[0].patches if (artist.get_gid() or '').startswith('region-area-')]
         self.assertEqual(len(areas), 4)
         for area in areas:
             self.assertEqual(area.get_edgecolor(), to_rgba('#8b98a5'))
-            self.assertEqual(area.get_facecolor(), to_rgba('#a3b3c2', .035))
-        anchors = [artist for artist in figure.axes[0].collections
-                   if (artist.get_gid() or '').startswith('region-anchor-')]
+            self.assertEqual(area.get_facecolor(), to_rgba('#a3b3c2', 0.035))
+        anchors = [
+            artist for artist in figure.axes[0].collections if (artist.get_gid() or '').startswith('region-anchor-')
+        ]
         for anchor in anchors:
             self.assertEqual(tuple(anchor.get_edgecolors()[0]), to_rgba('#ffffff'))
 
@@ -151,8 +154,7 @@ class WeatherColourRendererTests(unittest.TestCase):
                 raise ValueError('One received region is missing')
             return original(layer, code)
 
-        for target, effect in ((map_v3, missing_region),
-                               (map_v4.style, ValueError('No readable badge placement'))):
+        for target, effect in ((map_v3, missing_region), (map_v4.style, ValueError('No readable badge placement'))):
             name = '_expand' if target is map_v3 else '_place_labels'
             with self.subTest(missing=name), patch.object(target, name, side_effect=effect):
                 image, figure = self.capture(records)
@@ -187,8 +189,10 @@ class WeatherColourRendererTests(unittest.TestCase):
         conditional = helpers.request(path, HTTP_IF_NONE_MATCH=etag)
         self.assertEqual(conditional['status'], '304 Not Modified')
         self.assertEqual(conditional['body'], b'')
-        for tampered in (path.replace('/v4/', '/v3/', 1),
-                         make_path(records, 'test', helpers.KEY, version='v3').replace('/v3/', '/v4/', 1)):
+        for tampered in (
+            path.replace('/v4/', '/v3/', 1),
+            make_path(records, 'test', helpers.KEY, version='v3').replace('/v3/', '/v4/', 1),
+        ):
             response = helpers.request(tampered)
             self.assertEqual(response['status'], '403 Forbidden')
             self.assertEqual(response['headers']['Cache-Control'], 'no-store')

@@ -31,17 +31,28 @@ class BackupMetricsTests(unittest.TestCase):
         self.box = Outbox(self.path, 'private-account-identifier')
         self.addCleanup(self.box.close)
         for name, value in {
-            'running': True, 'gpsd_connected': True, 'relay_connected': True,
-            'heartbeat': self.now, 'last_received': self.now,
+            'running': True,
+            'gpsd_connected': True,
+            'relay_connected': True,
+            'heartbeat': self.now,
+            'last_received': self.now,
         }.items():
             self.box.set_status(name, value, self.now)
 
     def state(self):
-        return {'version': 1, 'running': True, 'heartbeat': self.now,
-                'last_attempt': self.now - 20, 'last_success': self.now - 10,
-                'last_file': ARCHIVE, 'last_error': None, 'retention_error': None,
-                'interval_seconds': 3600, 'keep_count': 168,
-                'next_attempt_at': self.now + 3590}
+        return {
+            'version': 1,
+            'running': True,
+            'heartbeat': self.now,
+            'last_attempt': self.now - 20,
+            'last_success': self.now - 10,
+            'last_file': ARCHIVE,
+            'last_error': None,
+            'retention_error': None,
+            'interval_seconds': 3600,
+            'keep_count': 168,
+            'next_attempt_at': self.now + 3590,
+        }
 
     def save(self, state=None, *, archive=True):
         self.backups.mkdir(exist_ok=True)
@@ -54,20 +65,27 @@ class BackupMetricsTests(unittest.TestCase):
         return state
 
     def backup_values(self):
-        return {key: value for key, value in self.collector.collect().items()
-                if key.startswith('backup_')}
+        return {key: value for key, value in self.collector.collect().items() if key.startswith('backup_')}
 
     def test_normal_state_exports_numeric_gauges_without_saved_strings(self):
         state = self.save()
         values = self.backup_values()
-        self.assertEqual(values, {
-            'backup_state_readable': 1, 'backup_healthy': 1,
-            'backup_process_running': 1, 'backup_heartbeat_timestamp_seconds': 1000,
-            'backup_last_attempt_timestamp_seconds': 980,
-            'backup_last_success_timestamp_seconds': 990, 'backup_has_success': 1,
-            'backup_interval_seconds': 3600, 'backup_failed': 0,
-            'backup_retention_failed': 0, 'backup_last_file_present': 1,
-        })
+        self.assertEqual(
+            values,
+            {
+                'backup_state_readable': 1,
+                'backup_healthy': 1,
+                'backup_process_running': 1,
+                'backup_heartbeat_timestamp_seconds': 1000,
+                'backup_last_attempt_timestamp_seconds': 980,
+                'backup_last_success_timestamp_seconds': 990,
+                'backup_has_success': 1,
+                'backup_interval_seconds': 3600,
+                'backup_failed': 0,
+                'backup_retention_failed': 0,
+                'backup_last_file_present': 1,
+            },
+        )
         text = self.collector.render().decode()
         for key in values:
             self.assertIn(f'# TYPE shirasu_{key} gauge\n', text)
@@ -80,8 +98,10 @@ class BackupMetricsTests(unittest.TestCase):
             values = self.collector.collect()
         self.assertEqual(values['state_readable'], 1)
         self.assertEqual(values['healthy'], 1)
-        self.assertEqual({k: v for k, v in values.items() if k.startswith('backup_')},
-                         {'backup_state_readable': 0, 'backup_healthy': 0})
+        self.assertEqual(
+            {k: v for k, v in values.items() if k.startswith('backup_')},
+            {'backup_state_readable': 0, 'backup_healthy': 0},
+        )
         self.assertFalse(self.backups.exists())
         self.assertNotIn(str(self.backups), '\n'.join(captured.output))
 
@@ -105,10 +125,17 @@ class BackupMetricsTests(unittest.TestCase):
     def test_corrupt_missing_and_overflowed_state_is_not_reported_as_healthy(self):
         self.save()
         states = ['broken JSON', '[]', 'null', '[' * 2000]
-        for change in ({'version': 2}, {'running': 'yes'}, {'heartbeat': float('nan')},
-                       {'last_success': float('inf')}, {'last_attempt': True},
-                       {'interval_seconds': 0}, {'interval_seconds': 10 ** 400},
-                       {'keep_count': 10 ** 400}, {'last_file': 42}):
+        for change in (
+            {'version': 2},
+            {'running': 'yes'},
+            {'heartbeat': float('nan')},
+            {'last_success': float('inf')},
+            {'last_attempt': True},
+            {'interval_seconds': 0},
+            {'interval_seconds': 10**400},
+            {'keep_count': 10**400},
+            {'last_file': 42},
+        ):
             states.append(json.dumps(dict(self.state(), **change)))
         for raw in states:
             with self.subTest(raw=raw[:80]):
@@ -124,7 +151,7 @@ class BackupMetricsTests(unittest.TestCase):
         with self.assertLogs('shirasu.metrics', level='WARNING') as captured:
             self.collector.collect()
             self.collector.collect()
-            state_path.write_text(json.dumps(dict(self.state(), interval_seconds=10 ** 400)))
+            state_path.write_text(json.dumps(dict(self.state(), interval_seconds=10**400)))
             self.collector.collect()
         self.assertEqual(len(captured.output), 1)
         self.assertNotIn('secret-webhook-token', captured.output[0])
@@ -137,18 +164,24 @@ class BackupMetricsTests(unittest.TestCase):
 
     def test_stopped_stale_future_failed_and_expired_health_matches_worker(self):
         changes = [
-            {}, {'running': False}, {'heartbeat': self.now - 90},
-            {'heartbeat': self.now - 91}, {'heartbeat': self.now + 1},
-            {'last_attempt': self.now + 1}, {'last_success': self.now + 1},
-            {'last_error': 'secret-backup-error'}, {'retention_error': 'private-retention-error'},
+            {},
+            {'running': False},
+            {'heartbeat': self.now - 90},
+            {'heartbeat': self.now - 91},
+            {'heartbeat': self.now + 1},
+            {'last_attempt': self.now + 1},
+            {'last_success': self.now + 1},
+            {'last_error': 'secret-backup-error'},
+            {'retention_error': 'private-retention-error'},
             {'interval_seconds': 1, 'last_success': self.now - 122},
             {'interval_seconds': 7200, 'last_success': 0},
         ]
         for change in changes:
             with self.subTest(change=change):
                 state = self.save(dict(self.state(), **change))
-                settings = backup_worker.Settings(backup_dir=str(self.backups),
-                                                  interval_seconds=state['interval_seconds'])
+                settings = backup_worker.Settings(
+                    backup_dir=str(self.backups), interval_seconds=state['interval_seconds']
+                )
                 values = self.backup_values()
                 self.assertEqual(values['backup_state_readable'], 1)
                 self.assertEqual(values['backup_healthy'], int(backup_worker.healthy(settings, self.now)))
@@ -195,11 +228,13 @@ class BackupMetricsTests(unittest.TestCase):
         state = self.save()
         before = {path.name: path.read_bytes() for path in self.backups.iterdir()}
         database_before = list(self.box.connection.iterdump())
-        with patch('shirasu.metrics.read_backup_status', return_value=copy.deepcopy(state)) as reader, \
-             patch('shirasu.backup_worker.create_backup', side_effect=AssertionError('must not create')), \
-             patch('shirasu.backup_worker.verify_backup', side_effect=AssertionError('must not verify')), \
-             patch('shirasu.backup_worker.worker_lock', side_effect=AssertionError('must not lock')), \
-             patch('shirasu.backup_worker.Worker', side_effect=AssertionError('must not run')):
+        with (
+            patch('shirasu.metrics.read_backup_status', return_value=copy.deepcopy(state)) as reader,
+            patch('shirasu.backup_worker.create_backup', side_effect=AssertionError('must not create')),
+            patch('shirasu.backup_worker.verify_backup', side_effect=AssertionError('must not verify')),
+            patch('shirasu.backup_worker.worker_lock', side_effect=AssertionError('must not lock')),
+            patch('shirasu.backup_worker.Worker', side_effect=AssertionError('must not run')),
+        ):
             self.assertEqual(self.collector.collect()['backup_healthy'], 1)
             reader.assert_called_once_with(self.backups)
         self.assertEqual({path.name: path.read_bytes() for path in self.backups.iterdir()}, before)
@@ -217,16 +252,16 @@ class BackupMetricsTests(unittest.TestCase):
         self.assertEqual(check.call_count, 1)
 
     def test_health_checks_and_exporter_do_not_load_the_decoder(self):
-        code = ('import sys, shirasu.backup_worker, shirasu.metrics; '
-                'sys.exit(1 if "azarashi" in sys.modules else 0)')
+        code = 'import sys, shirasu.backup_worker, shirasu.metrics; sys.exit(1 if "azarashi" in sys.modules else 0)'
         root = Path(__file__).resolve().parents[2]
         self.assertEqual(subprocess.run([sys.executable, '-B', '-c', code], cwd=root).returncode, 0)
 
     def test_fractional_epoch_timestamps_keep_precision(self):
         self.now = 1794226798.667286
         self.save()
-        samples = dict(line.split() for line in self.collector.render().decode().splitlines()
-                       if not line.startswith('#'))
+        samples = dict(
+            line.split() for line in self.collector.render().decode().splitlines() if not line.startswith('#')
+        )
         self.assertEqual(float(samples['shirasu_backup_heartbeat_timestamp_seconds']), self.now)
         self.assertEqual(float(samples['shirasu_backup_last_success_timestamp_seconds']), self.now - 10)
 

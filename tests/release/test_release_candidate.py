@@ -30,8 +30,9 @@ PUBLISHED_PATHS_SHA256 = {
 
 def paths_sha256(names):
     return hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest()
-ENTRY = ('$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05',
-         1794092400123)
+
+
+ENTRY = ('$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05', 1794092400123)
 
 
 class ReleaseCandidateTests(unittest.TestCase):
@@ -41,16 +42,22 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.source = self.root / 'source'
         self.output = self.root / 'candidate'
-        names = {*images.FILES, *images.PREVIEW_FILES, *candidate.RECEIVER_FILES,
-                 'image_service/requirements.txt', 'image_service/Dockerfile'}
+        names = {
+            *images.FILES,
+            *images.PREVIEW_FILES,
+            *candidate.RECEIVER_FILES,
+            'image_service/requirements.txt',
+            'image_service/Dockerfile',
+        }
         # Exercise the real protocol/profile/import boundary without repeatedly
         # copying large fonts or requiring any image dependencies. Asset bytes
         # are deliberate placeholders; actual rendering is checked separately.
         for name in names:
             destination = self.source / name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes((ROOT / name).read_bytes() if name.endswith('.py')
-                                    else ('fixture: ' + name + '\n').encode())
+            destination.write_bytes(
+                (ROOT / name).read_bytes() if name.endswith('.py') else ('fixture: ' + name + '\n').encode()
+            )
         for name in ('config.py', '.env', 'state/signing-key.json', 'backups/database.sqlite3'):
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,8 +78,13 @@ class ReleaseCandidateTests(unittest.TestCase):
     def isolated(self, package, code):
         result = subprocess.run(
             [sys.executable, '-I', '-B', '-c', 'import os, sys; sys.path.insert(0, os.getcwd());\n' + code],
-            cwd=package, env={'PATH': os.environ.get('PATH', '')}, capture_output=True,
-            text=True, timeout=20, check=False)
+            cwd=package,
+            env={'PATH': os.environ.get('PATH', '')},
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -80,24 +92,32 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.assertEqual(self.make(), self.output)
         result = candidate.verify_bundle(self.output)
         self.assertEqual(result['source'], SOURCE)
-        self.assertEqual((result['schema_version'], result['candidate_version'], result['rollback_version']),
-                         (5, 'v5', 'v4'))
+        self.assertEqual(
+            (result['schema_version'], result['candidate_version'], result['rollback_version']), (5, 'v5', 'v4')
+        )
         actual = {str(path.relative_to(self.output)) for path in self.output.rglob('*') if path.is_file()}
         self.assertEqual(actual, set(result['files']) | {candidate.MANIFEST_NAME})
-        self.assertEqual(result['manifest_sha256'], hashlib.sha256(
-            (self.output / candidate.MANIFEST_NAME).read_bytes()).hexdigest())
+        self.assertEqual(
+            result['manifest_sha256'], hashlib.sha256((self.output / candidate.MANIFEST_NAME).read_bytes()).hexdigest()
+        )
         for name, digest in result['files'].items():
             self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())
         for package in ('images', 'receiver'):
-            self.assertEqual((self.output / package / 'shirasu/images/versions.py').read_text(), candidate.CANDIDATE_PROFILE)
+            self.assertEqual(
+                (self.output / package / 'shirasu/images/versions.py').read_text(), candidate.CANDIDATE_PROFILE
+            )
             for name in ('config.py', '.env', 'state', 'backups', '.git'):
                 self.assertFalse((self.output / package / name).exists())
         self.assertFalse((self.output / 'receiver/image_service').exists())
         self.assertFalse((self.output / 'images/shirasu/service.py').exists())
-        self.assertEqual((self.output / 'receiver/requirements/receiver.txt').read_bytes(),
-                         (self.source / 'requirements/receiver.txt').read_bytes())
-        self.assertEqual((self.output / 'images/requirements.txt').read_bytes(),
-                         (self.source / 'image_service/requirements.txt').read_bytes())
+        self.assertEqual(
+            (self.output / 'receiver/requirements/receiver.txt').read_bytes(),
+            (self.source / 'requirements/receiver.txt').read_bytes(),
+        )
+        self.assertEqual(
+            (self.output / 'images/requirements.txt').read_bytes(),
+            (self.source / 'image_service/requirements.txt').read_bytes(),
+        )
         # The receiver package is the production image's /app: no test-only
         # files, but the build inputs a restored candidate must reproduce.
         self.assertFalse((self.output / 'receiver/requirements/test.txt').exists())
@@ -106,31 +126,45 @@ class ReleaseCandidateTests(unittest.TestCase):
             self.assertTrue((self.output / 'receiver' / name).is_file())
 
     def test_retained_schema_bundles_verify_without_rewriting_or_extending_them(self):
-        for legacy, schema, count in ((True, 1, 121), (False, 1, 130), (False, 2, 136), (False, 3, 138),
-                                      (False, 4, 135)):
+        for legacy, schema, count in (
+            (True, 1, 121),
+            (False, 1, 130),
+            (False, 2, 136),
+            (False, 3, 138),
+            (False, 4, 135),
+        ):
             with self.subTest(flat=legacy, schema=schema):
                 output = self.root / (('flat' if legacy else 'packaged') + str(schema))
                 files = {}
                 for name in sorted(candidate._names(legacy=legacy, schema_version=schema)):
                     target = output / name
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    content = (candidate.CANDIDATE_PROFILE.encode()
-                               if name.endswith(('/image_versions.py', '/shirasu/images/versions.py'))
-                               else ('retained: ' + name).encode())
+                    content = (
+                        candidate.CANDIDATE_PROFILE.encode()
+                        if name.endswith(('/image_versions.py', '/shirasu/images/versions.py'))
+                        else ('retained: ' + name).encode()
+                    )
                     target.write_bytes(content)
                     files[name] = hashlib.sha256(content).hexdigest()
                 self.assertEqual(len(files), count)
                 published = PUBLISHED_PATHS_SHA256.get('flat' if legacy else schema)
                 if published is not None:
                     self.assertEqual(paths_sha256(files), published)
-                manifest = {'schema_version': schema, 'candidate_version': 'v5', 'rollback_version': 'v4',
-                            'source': SOURCE, 'files': files}
+                manifest = {
+                    'schema_version': schema,
+                    'candidate_version': 'v5',
+                    'rollback_version': 'v4',
+                    'source': SOURCE,
+                    'files': files,
+                }
                 (output / candidate.MANIFEST_NAME).write_text(json.dumps(manifest))
                 checked = candidate.verify_bundle(output)
                 self.assertEqual(checked['files'], files)
                 # New package inputs cannot change a historical allowlist.
-                with patch.object(images, 'FILES', (*images.FILES, 'image_service/new.py')), \
-                        patch.object(candidate, 'RECEIVER_FILES', (*candidate.RECEIVER_FILES, 'shirasu/new.py')):
+                with (
+                    patch.object(images, 'FILES', (*images.FILES, 'image_service/new.py')),
+                    patch.object(candidate, 'RECEIVER_FILES', (*candidate.RECEIVER_FILES, 'shirasu/new.py')),
+                ):
                     self.assertEqual(candidate.verify_bundle(output), checked)
                 (output / 'receiver/unexpected.py').write_text('unexpected historical addition')
                 with self.assertRaises(ValueError):
@@ -174,7 +208,9 @@ class ReleaseCandidateTests(unittest.TestCase):
         manifest = self.manifest()
         for package in ('images', 'receiver'):
             folder = self.output / package
-            result = self.isolated(folder, '''import builtins, json
+            result = self.isolated(
+                folder,
+                """import builtins, json
 original_import = builtins.__import__
 def guarded(name, *args, **kwargs):
     if name.split('.')[0] in ('azarashi', 'nostr_sdk'):
@@ -184,7 +220,8 @@ builtins.__import__ = guarded
 from shirasu.reports.publication import message_hashtags, post_message
 text = post_message('test', ['sample'], hashtags=('QZSS', '台風'))
 print(json.dumps(message_hashtags(text)))
-''')
+""",
+            )
             self.assertEqual(result, ['qzss', '台風'])
             entry = package + '/shirasu/reports/publication.py'
             path = self.output / entry
@@ -199,14 +236,14 @@ print(json.dumps(message_hashtags(text)))
     def test_normal_package_stays_v1_to_v4_and_candidate_registers_v5_in_both_artifacts(self):
         self.make()
         production = images.prepare(self.root / 'production')
-        code = '''import json
+        code = """import json
 from shirasu.images import versions as image_versions, protocol as image_protocol
 from image_service.app import RENDERERS
 print(json.dumps({'versions': image_protocol.SUPPORTED_VERSIONS, 'routes': RENDERERS,
                   'candidate': image_versions.CANDIDATE_VERSION, 'default': image_protocol.VERSION,
                   'webp': image_versions.WEBP_VERSIONS,
                   'origin': image_versions.__file__}))
-'''
+"""
         regular = self.isolated(production, code)
         future = self.isolated(self.output / 'images', code)
         self.assertEqual(regular['versions'], ['v1', 'v2', 'v3', 'v4'])
@@ -219,11 +256,15 @@ print(json.dumps({'versions': image_protocol.SUPPORTED_VERSIONS, 'routes': RENDE
             self.assertEqual(regular['routes'][version], future['routes'][version])
         self.assertEqual((regular['default'], future['default']), ('v1', 'v1'))
         self.assertEqual(Path(future['origin']), self.output / 'images/shirasu/images/versions.py')
-        receiver = self.isolated(self.output / 'receiver', '''import json
+        receiver = self.isolated(
+            self.output / 'receiver',
+            """import json
 from shirasu.images.publication import ImagePublisher
 from shirasu.images.protocol import parse_path
 from urllib.parse import urlsplit
-entries = ''' + repr((ENTRY,)) + '''
+entries = """
+            + repr((ENTRY,))
+            + """
 key = bytes(range(32))
 publishers = [ImagePublisher('https://images.example.test', 'test', key, version=v)
               for v in ('v1', 'v2', 'v3', 'v4', 'v5')]
@@ -234,10 +275,15 @@ assert webp.url(entries).endswith('.w1.webp')
 print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
                   'webp_mime': webp.mime,
                   'v5': urlsplit(publishers[-1].url(entries)).path.split('/')[1]}))
-''')
-        self.assertEqual(receiver, {'topics': [False, False, False, False, True], 'v5': 'v5',
-                                    'webp_mime': 'image/webp'})
-        self.assertEqual((self.source / 'shirasu/images/versions.py').read_bytes(), (ROOT / 'shirasu/images/versions.py').read_bytes())
+""",
+        )
+        self.assertEqual(
+            receiver, {'topics': [False, False, False, False, True], 'v5': 'v5', 'webp_mime': 'image/webp'}
+        )
+        self.assertEqual(
+            (self.source / 'shirasu/images/versions.py').read_bytes(),
+            (ROOT / 'shirasu/images/versions.py').read_bytes(),
+        )
         candidate.verify_bundle(self.output)  # Isolated imports created no bytecode or mutable state.
 
     def test_both_images_include_the_complete_upstream_pyserial_license(self):
@@ -245,16 +291,19 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
         # https://github.com/pyserial/pyserial/blob/v3.5/LICENSE.txt
         name = 'licenses/pyserial-3.5-LICENSE.txt'
         raw = (ROOT / name).read_bytes()
-        self.assertEqual(hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest(),
-                         '8920d4ee89b8e7ad5ea54eb91d48e33473c3a9a1')
+        self.assertEqual(
+            hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest(),
+            '8920d4ee89b8e7ad5ea54eb91d48e33473c3a9a1',
+        )
         (self.source / name).write_bytes(raw)
         self.make()
         manifest = candidate.verify_bundle(self.output)
         for package in ('receiver', 'images'):
             path = package + '/' + name
             self.assertEqual((self.output / path).read_bytes(), raw)
-            self.assertEqual(manifest['files'][path],
-                             'f91cb9813de6a5b142b8f7f2dede630b5134160aedaeaf55f4d6a7e2593ca3f3')
+            self.assertEqual(
+                manifest['files'][path], 'f91cb9813de6a5b142b8f7f2dede630b5134160aedaeaf55f4d6a7e2593ca3f3'
+            )
 
     def test_later_working_tree_edits_cannot_change_the_saved_artifact(self):
         self.make()
@@ -340,12 +389,17 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
     def test_manifest_types_duplicate_keys_and_excess_size_fail_closed(self):
         self.make()
         original = self.manifest()
-        for changed in ({'schema_version': True}, {'schema_version': 6}, {'schema_version': 4},
-                        {'candidate_version': 'v6'},
-                        {'rollback_version': 'v5'}, {'files': []},
-                        {'source': {'commit': 'a' * 40, 'working_tree': 1}},
-                        {'source': {'commit': None, 'working_tree': False}},
-                        {'files': dict(original['files'], **{'receiver/shirasu/service.py': 'wrong'})}):
+        for changed in (
+            {'schema_version': True},
+            {'schema_version': 6},
+            {'schema_version': 4},
+            {'candidate_version': 'v6'},
+            {'rollback_version': 'v5'},
+            {'files': []},
+            {'source': {'commit': 'a' * 40, 'working_tree': 1}},
+            {'source': {'commit': None, 'working_tree': False}},
+            {'files': dict(original['files'], **{'receiver/shirasu/service.py': 'wrong'})},
+        ):
             with self.subTest(changed=changed):
                 self.write_manifest({**original, **changed})
                 with self.assertRaises(ValueError):

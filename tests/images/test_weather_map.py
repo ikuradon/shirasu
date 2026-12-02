@@ -32,8 +32,15 @@ class WeatherMapTests(unittest.TestCase):
         self.assertIn('全ての気象特別警報（解除）', next(n.lines for n in plan.notices if n.code == 130010))
 
     def test_unknown_and_internal_regions_do_not_become_partial_maps(self):
-        for fields in ([(61, 19, 500000)], [(61, 19, 130040)], [(61, 19, 499999)],
-                       [(56, 5, 31)], [(56, 5, 8)], [(53, 3, 0)], [(14, 3, 1)]):
+        for fields in (
+            [(61, 19, 500000)],
+            [(61, 19, 130040)],
+            [(61, 19, 499999)],
+            [(56, 5, 31)],
+            [(56, 5, 8)],
+            [(53, 3, 0)],
+            [(14, 3, 1)],
+        ):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 weather_plan([report('weather', fields)])
 

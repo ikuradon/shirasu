@@ -67,8 +67,7 @@ def _inputs(records):
         if not isinstance(record, (tuple, list)) or len(record) != 2:
             raise ValueError('Posting inputs require (NMEA, received_ms) pairs')
         sentence, milliseconds = record
-        if (not isinstance(sentence, str) or type(milliseconds) is not int
-                or not 0 <= milliseconds <= MAX_TIMESTAMP_MS):
+        if not isinstance(sentence, str) or type(milliseconds) is not int or not 0 <= milliseconds <= MAX_TIMESTAMP_MS:
             raise ValueError('Invalid offline posting input')
         result.append((sentence, milliseconds))
     if not result:
@@ -133,16 +132,14 @@ def plan_posts(records, *, nankai_topics=False):
                     found = True
                 batch = typhoons.due(now)
                 if batch is not None:
-                    append_batch(typhoons, batch, 'typhoon',
-                                 typhoon_summary(batch.reports, update=batch.update), now)
+                    append_batch(typhoons, batch, 'typhoon', typhoon_summary(batch.reports, update=batch.update), now)
                     found = True
                 if not found:
                     return
 
         for index, (sentence, milliseconds) in enumerate(records):
             try:
-                report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(
-                    milliseconds / 1000, UTC))
+                report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
             except azarashi.AzarashiException as error:
                 raise ValueError(f'Cannot decode posting input {index}') from error
             if isinstance(report, (dcx.NullMsg, dcx.Unknown)):
@@ -164,10 +161,8 @@ def plan_posts(records, *, nankai_topics=False):
                 result = box.enqueue(key, _PREVIEW_EVENT, 'offline-' + key, 0)
                 if result == 'queued':
                     entries = ((report.nmea, round(report.timestamp.timestamp() * 1000)),)
-                    enabled = (not isinstance(report, dcr.NankaiTroughEarthquake)
-                               and _image_eligible(entries))
-                    posts.append(PlannedPost(text, (index,), 'single', enabled,
-                                             (index,) if enabled else ()))
+                    enabled = not isinstance(report, dcr.NankaiTroughEarthquake) and _image_eligible(entries)
+                    posts.append(PlannedPost(text, (index,), 'single', enabled, (index,) if enabled else ()))
             if result not in ('buffered', 'duplicate', 'queued'):
                 raise ValueError(f'Posting input {index} could not be planned: {result}')
             drain(0)

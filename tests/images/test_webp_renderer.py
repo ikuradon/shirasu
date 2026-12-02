@@ -58,9 +58,11 @@ class WebPRenderTests(unittest.TestCase):
         self.assert_cleanup(preview._finish)
 
     def test_changed_encoder_is_rejected_before_drawing_but_png_still_works(self):
-        for target, attribute, value in ((webp_w1.PIL, '__version__', '99.0'),
-                                         (webp_w1.features, 'version', lambda name: '99.0'),
-                                         (webp_w1.features, 'check', lambda name: False)):
+        for target, attribute, value in (
+            (webp_w1.PIL, '__version__', '99.0'),
+            (webp_w1.features, 'version', lambda name: '99.0'),
+            (webp_w1.features, 'check', lambda name: False),
+        ):
             with patch.object(target, attribute, value), self.assertRaisesRegex(RuntimeError, 'frozen w1'):
                 preview.render_webp((('synthetic', 0),))
             self.assertFalse(self.figures)

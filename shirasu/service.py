@@ -98,25 +98,34 @@ class Settings:
             typhoon_wait_seconds=float(get('SHIRASU_TYPHOON_WAIT_SECONDS', cls.typhoon_wait_seconds)),
             nankai_wait_seconds=float(get('SHIRASU_NANKAI_WAIT_SECONDS', cls.nankai_wait_seconds)),
         )
-        if (not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
-                or settings.retry_max_age < 0 or settings.dedup_seconds <= 0
-                or settings.max_pending <= 0 or settings.read_timeout <= 0):
+        if (
+            not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
+            or settings.retry_max_age < 0
+            or settings.dedup_seconds <= 0
+            or settings.max_pending <= 0
+            or settings.read_timeout <= 0
+        ):
             raise ValueError('Invalid retry, retention, capacity, or read-timeout setting')
         if settings.dedup_seconds < settings.retry_max_age + 60:
             raise ValueError('SHIRASU_DEDUP_SECONDS must exceed SHIRASU_RETRY_MAX_AGE_SECONDS by at least 60 seconds')
-        if (not math.isfinite(settings.typhoon_wait_seconds)
-                or not 1 <= settings.typhoon_wait_seconds <= 300
-                or (settings.images and settings.retry_max_age
-                    and settings.typhoon_wait_seconds >= settings.retry_max_age)):
+        if (
+            not math.isfinite(settings.typhoon_wait_seconds)
+            or not 1 <= settings.typhoon_wait_seconds <= 300
+            or (settings.images and settings.retry_max_age and settings.typhoon_wait_seconds >= settings.retry_max_age)
+        ):
             raise ValueError('Typhoon wait must be 1..300 seconds and shorter than the retry lifetime')
-        if (not math.isfinite(settings.nankai_wait_seconds)
-                or not 1 <= settings.nankai_wait_seconds <= 300
-                or (settings.retry_max_age
-                    and settings.nankai_wait_seconds >= settings.retry_max_age)):
+        if (
+            not math.isfinite(settings.nankai_wait_seconds)
+            or not 1 <= settings.nankai_wait_seconds <= 300
+            or (settings.retry_max_age and settings.nankai_wait_seconds >= settings.retry_max_age)
+        ):
             raise ValueError('Nankai wait must be 1..300 seconds and shorter than the retry lifetime')
         if not settings.retry_max_age:
-            logger.warning('SHIRASU_RETRY_MAX_AGE_SECONDS is 0: the retry time limit is disabled; an undelivered '
-                           'report is still given up after %s failed attempts', MAX_ATTEMPTS)
+            logger.warning(
+                'SHIRASU_RETRY_MAX_AGE_SECONDS is 0: the retry time limit is disabled; an undelivered '
+                'report is still given up after %s failed attempts',
+                MAX_ATTEMPTS,
+            )
         return settings
 
 
@@ -187,13 +196,24 @@ def settings_fingerprint(settings):
         'relay_urls': ','.join(masked_url(url) for url in settings.relay_urls.split(',') if url.strip()),
         'relay_urls_sha256': hashlib.sha256(settings.relay_urls.encode()).hexdigest(),
         'gpsd': f'{settings.gpsd_host}:{settings.gpsd_port}',
-        'state_path': settings.state_path, 'retry_max_age': settings.retry_max_age,
-        'dedup_seconds': settings.dedup_seconds, 'max_pending': settings.max_pending,
-        'read_timeout': settings.read_timeout, 'typhoon_wait_seconds': settings.typhoon_wait_seconds,
+        'state_path': settings.state_path,
+        'retry_max_age': settings.retry_max_age,
+        'dedup_seconds': settings.dedup_seconds,
+        'max_pending': settings.max_pending,
+        'read_timeout': settings.read_timeout,
+        'typhoon_wait_seconds': settings.typhoon_wait_seconds,
         'nankai_wait_seconds': settings.nankai_wait_seconds,
-        'images': 'disabled' if images is None else ' '.join((
-            images.base_url, images.key_id, images.version, images.encoding,
-            'key-sha256:' + hashlib.sha256(images.secret).hexdigest())),
+        'images': 'disabled'
+        if images is None
+        else ' '.join(
+            (
+                images.base_url,
+                images.key_id,
+                images.version,
+                images.encoding,
+                'key-sha256:' + hashlib.sha256(images.secret).hexdigest(),
+            )
+        ),
     }
     return [f'{name}={value}' for name, value in lines.items()]
 
@@ -217,8 +237,7 @@ class Nostr:
             if image_mime not in ('image/png', 'image/webp'):
                 raise ValueError('Unsupported image MIME type')
             alt = image_alt if isinstance(image_alt, str) and image_alt.strip() else DEFAULT_IMAGE_ALT
-            tags.append(Tag.parse(['imeta', f'url {image_url}',
-                                   'm ' + image_mime, 'alt ' + alt]))
+            tags.append(Tag.parse(['imeta', f'url {image_url}', 'm ' + image_mime, 'alt ' + alt]))
         return builder.tags(tags).finalize(self.keys)
 
     async def connect(self):
@@ -227,22 +246,23 @@ class Nostr:
         await self.client.connect()
 
     async def connected(self):
-        return any(relay.status() == RelayStatus.CONNECTED
-                   for relay in (await self.client.relays()).values())
+        return any(relay.status() == RelayStatus.CONNECTED for relay in (await self.client.relays()).values())
 
     async def send(self, event):
         async with asyncio.timeout(30):
             await self.client.connect()
             result = await self.client.send_event(
-                event, ok_timeout=timedelta(seconds=10),
+                event,
+                ok_timeout=timedelta(seconds=10),
                 authentication_timeout=timedelta(seconds=10),
             )
         for url, reason in result.failed.items():
             logger.warning('Relay rejected event=%s relay=%s reason=%s', event.id().to_hex(), url, reason)
         if not result.success:
             failed = {str(url): reason for url, reason in result.failed.items()}
-            if (set(failed) == {str(url) for url in self.urls}
-                    and all(is_permanent_rejection(reason) for reason in failed.values())):
+            if set(failed) == {str(url) for url in self.urls} and all(
+                is_permanent_rejection(reason) for reason in failed.values()
+            ):
                 raise RejectedError('Every relay rejected the event: ' + '; '.join(failed.values()))
             raise DeliveryError('No Nostr relay accepted the event')
 
@@ -255,9 +275,17 @@ def is_publishable(report):
 
 
 class Service:
-    def __init__(self, nostr, outbox, stop, clock=time.time, *, images=None,
-                 typhoon_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
-                 nankai_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS):
+    def __init__(
+        self,
+        nostr,
+        outbox,
+        stop,
+        clock=time.time,
+        *,
+        images=None,
+        typhoon_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
+        nankai_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
+    ):
         self.nostr = nostr
         self.outbox = outbox
         self.stop = stop
@@ -266,8 +294,7 @@ class Service:
         self.nankai = NankaiCollector(outbox, wait_seconds=nankai_wait_seconds)
         self.typhoons = None
         if images is not None or TyphoonCollector.has_saved_state(outbox):
-            self.typhoons = TyphoonCollector(outbox, wait_seconds=typhoon_wait_seconds,
-                                             collect=images is not None)
+            self.typhoons = TyphoonCollector(outbox, wait_seconds=typhoon_wait_seconds, collect=images is not None)
         self.wake = asyncio.Event()
         # Per collection kind: failed signing attempts and when to try again.
         self.signing_failures = {}
@@ -299,8 +326,9 @@ class Service:
                     # the readable report; retries reuse the signed fallback.
                     logger.warning('Image description unavailable: %s; using default', type(error).__name__)
                     alt = DEFAULT_IMAGE_ALT
-                return self.nostr.build_event(with_image(message, image_url), image_url=image_url,
-                                              image_alt=alt, image_mime=self.images.mime)
+                return self.nostr.build_event(
+                    with_image(message, image_url), image_url=image_url, image_alt=alt, image_mime=self.images.mime
+                )
         return self.nostr.build_event(message)
 
     def _count(self, name):
@@ -395,8 +423,12 @@ class Service:
         self.signing_errors[label] = f'{type(error).__name__}: {error}'[:1000]
         self.state['last_signing_error'] = self.signing_errors[label]
         if failures & (failures - 1) == 0:
-            logger.error('%s summary could not be signed (failure %s); keeping it for a later attempt',
-                         label, failures, exc_info=error)
+            logger.error(
+                '%s summary could not be signed (failure %s); keeping it for a later attempt',
+                label,
+                failures,
+                exc_info=error,
+            )
 
     def _signing_ok(self, label):
         if self.signing_failures.pop(label, None):
@@ -525,9 +557,15 @@ class Service:
                     logger.warning('Nankai image input unavailable: %s; publishing text', type(error).__name__)
             # Saved pages are not decoded again: that would replay them into
             # the decoder's shared assembly.
-            self._summarize(self.nankai, batch, lambda: nankai_summary(batch), entries,
-                            lambda row: nankai_page_message(batch, row['page'], row['text'], row['nmea']),
-                            'Nankai', now)
+            self._summarize(
+                self.nankai,
+                batch,
+                lambda: nankai_summary(batch),
+                entries,
+                lambda row: nankai_page_message(batch, row['page'], row['text'], row['nmea']),
+                'Nankai',
+                now,
+            )
 
     def _summarize_typhoons(self, typhoons):
         """Sign the first due typhoon summary into the outbox, if any."""
@@ -538,9 +576,16 @@ class Service:
                 self._forget_full_summaries('typhoon')
         if batch is not None:
             self._summarize(
-                typhoons, batch, lambda: typhoon_summary(batch.reports, update=batch.update),
-                batch.entries, lambda row: self._text(azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(
-                    row['received_ms'] / 1000, UTC))), 'typhoon', self.clock())
+                typhoons,
+                batch,
+                lambda: typhoon_summary(batch.reports, update=batch.update),
+                batch.entries,
+                lambda row: self._text(
+                    azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, UTC))
+                ),
+                'typhoon',
+                self.clock(),
+            )
 
     async def _send(self, record, event):
         """Send the outbox head once and record the outcome."""
@@ -551,8 +596,9 @@ class Service:
             self.outbox.mark_rejected(record['key'], str(error), self.clock())
             self.state['last_delivery_error'] = str(error)[:1000]
             self.state['last_delivery_error_at'] = self.clock()
-            logger.error('Delivery rejected event=%s reason=%s; continuing with later reports',
-                         record['event_id'], error)
+            logger.error(
+                'Delivery rejected event=%s reason=%s; continuing with later reports', record['event_id'], error
+            )
         except Exception as error:
             # Any send failure, including unexpected SDK errors, is retried
             # with backoff until the deadline or the attempt limit.
@@ -562,9 +608,15 @@ class Service:
             self.state['last_delivery_error_at'] = self.clock()
             # Expected network failures need no traceback; anything else does.
             expected = isinstance(error, (DeliveryError, NostrSdkError, TimeoutError, ConnectionError))
-            logger.warning('Delivery failed event=%s attempt=%s retry_in=%ss reason=%s: %s',
-                           record['event_id'], record['attempts'] + 1, delay, type(error).__name__, error,
-                           exc_info=not expected)
+            logger.warning(
+                'Delivery failed event=%s attempt=%s retry_in=%ss reason=%s: %s',
+                record['event_id'],
+                record['attempts'] + 1,
+                delay,
+                type(error).__name__,
+                error,
+                exc_info=not expected,
+            )
             if record['attempts'] + 1 >= MAX_ATTEMPTS:
                 logger.error('Giving up event=%s after %s attempts', record['event_id'], MAX_ATTEMPTS)
         else:
@@ -628,10 +680,15 @@ class Service:
             now = self.clock()
             if now - last_log >= 60:
                 snapshot = self.outbox.snapshot(now)
-                logger.info('Status gpsd=%s relay=%s pending=%s expired=%s last_received=%s last_published=%s',
-                            self.state['gpsd_connected'], self.state['relay_connected'],
-                            snapshot['counts']['pending'], snapshot['counts']['expired'],
-                            self.state.get('last_received'), self.state.get('last_published'))
+                logger.info(
+                    'Status gpsd=%s relay=%s pending=%s expired=%s last_received=%s last_published=%s',
+                    self.state['gpsd_connected'],
+                    self.state['relay_connected'],
+                    snapshot['counts']['pending'],
+                    snapshot['counts']['expired'],
+                    self.state.get('last_received'),
+                    self.state.get('last_published'),
+                )
                 last_log = now
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.stop.wait(), timeout=10)
@@ -641,8 +698,11 @@ def _verified_event(record):
     """The saved event when its ID, signature and author match the record, else None."""
     try:
         event = Event.from_json(record['event_json'])
-        valid = (event.id().to_hex() == record['event_id'] and event.verify()
-                 and event.author().to_hex() == record['identity'])
+        valid = (
+            event.id().to_hex() == record['event_id']
+            and event.verify()
+            and event.author().to_hex() == record['identity']
+        )
     except Exception:
         valid = False
     return event if valid else None
@@ -650,6 +710,7 @@ def _verified_event(record):
 
 def _receive_on_loop(service, loop, thread_stop):
     """The receiver thread's callback: run accept on the loop that owns the service state and database."""
+
     async def accept_on_loop(report):
         return service.accept(report)
 
@@ -675,28 +736,44 @@ async def run(settings, stop=None):
         loop.add_signal_handler(sig, stop.set)
     with daemon_lock(settings.state_path):
         nostr = Nostr(settings.secret_key, settings.relay_urls)
-        with Outbox(settings.state_path, nostr.identity, settings.dedup_seconds,
-                    settings.retry_max_age, settings.max_pending) as outbox:
-            service = Service(nostr, outbox, stop, images=settings.images,
-                              typhoon_wait_seconds=settings.typhoon_wait_seconds,
-                              nankai_wait_seconds=settings.nankai_wait_seconds)
+        with Outbox(
+            settings.state_path, nostr.identity, settings.dedup_seconds, settings.retry_max_age, settings.max_pending
+        ) as outbox:
+            service = Service(
+                nostr,
+                outbox,
+                stop,
+                images=settings.images,
+                typhoon_wait_seconds=settings.typhoon_wait_seconds,
+                nankai_wait_seconds=settings.nankai_wait_seconds,
+            )
             thread_stop = threading.Event()
             receiver = GpsdReceiver(
-                settings.gpsd_host, settings.gpsd_port, _receive_on_loop(service, loop, thread_stop),
+                settings.gpsd_host,
+                settings.gpsd_port,
+                _receive_on_loop(service, loop, thread_stop),
                 lambda connected, error: loop.call_soon_threadsafe(service.receiver_state, connected, error),
-                thread_stop, read_timeout=settings.read_timeout,
+                thread_stop,
+                read_timeout=settings.read_timeout,
             )
             tasks = []
             receiver_task = None
             try:
                 await nostr.connect()
-                logger.info('Starting state=%s retry_max_age=%ss dedup=%ss',
-                            settings.state_path, settings.retry_max_age, settings.dedup_seconds)
+                logger.info(
+                    'Starting state=%s retry_max_age=%ss dedup=%ss',
+                    settings.state_path,
+                    settings.retry_max_age,
+                    settings.dedup_seconds,
+                )
                 service.save_status()
                 receiver_task = asyncio.create_task(asyncio.to_thread(receiver.run), name='gpsd')
-                tasks = [receiver_task, asyncio.create_task(service.publisher(), name='publisher'),
-                         asyncio.create_task(service.monitor(), name='monitor'),
-                         asyncio.create_task(stop.wait(), name='stop')]
+                tasks = [
+                    receiver_task,
+                    asyncio.create_task(service.publisher(), name='publisher'),
+                    asyncio.create_task(service.monitor(), name='monitor'),
+                    asyncio.create_task(stop.wait(), name='stop'),
+                ]
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     task.result()

@@ -69,10 +69,13 @@ class PreviewDiagnosticErrorTests(unittest.TestCase):
         self.assertIsNone(known_error_code(ValueError(123)))
 
     def test_asset_runtime_errors_are_not_relabelled_as_rendering_constraints(self):
-        for error in (RuntimeError('Missing regional geometry'),
-                      FileNotFoundError('No official position for this volcano'),
-                      TypeError('Complete sidebar does not fit'),
-                      'Unknown forecast region', None):
+        for error in (
+            RuntimeError('Missing regional geometry'),
+            FileNotFoundError('No official position for this volcano'),
+            TypeError('Complete sidebar does not fit'),
+            'Unknown forecast region',
+            None,
+        ):
             with self.subTest(error=type(error).__name__):
                 self.assertIsNone(known_error_code(error))
 

@@ -34,6 +34,7 @@ class RenderedWebP:
     decision: Decision
     mime: str = 'image/webp'
 
+
 DRAWERS = {
     dcr.Weather: regions.draw_weather,
     dcr.EarthquakeEarlyWarning: regions.draw_eew,
@@ -65,25 +66,27 @@ def verify_assets():
 def _decorate(fig):
     for label in fig.findobj(Text):
         if label.get_bbox_patch() is None:
-            label.set_path_effects([patheffects.withStroke(
-                linewidth=1.1, foreground=layout.SEA)])
+            label.set_path_effects([patheffects.withStroke(linewidth=1.1, foreground=layout.SEA)])
 
 
 def _finish(fig, category, decision):
     _decorate(fig)
     output = io.BytesIO()
-    fig.savefig(output, format='png', dpi=layout.DPI, facecolor=layout.SEA,
-                metadata={'Software': 'shirasu-image-preview'})
+    fig.savefig(
+        output, format='png', dpi=layout.DPI, facecolor=layout.SEA, metadata={'Software': 'shirasu-image-preview'}
+    )
     return RenderedPreview(output.getvalue(), category, decision)
 
 
 def verify_webp_encoder():
     from image_service.webp_w1 import verify_encoder
+
     return verify_encoder()
 
 
 def _finish_webp(fig, category, decision):
     from image_service.webp_w1 import encode
+
     _decorate(fig)
     return RenderedWebP(encode(fig, dpi=layout.DPI, facecolor=layout.SEA), category, decision)
 

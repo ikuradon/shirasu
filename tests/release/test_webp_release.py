@@ -31,12 +31,27 @@ def signed_id(event):
 def post():
     url = check.ORIGIN + image_protocol.make_path(ENTRIES, check.KEY_ID, check.KEY, version='v5', encoding='w1')
     alt = '検証用ALT'
-    return {'case': 'weather', 'number': 1, 'kind': 'single', 'text': TEXT,
-            'records': [list(row) for row in ENTRIES], 'record_indexes': [0], 'image_record_indexes': [0],
-            'url': url, 'alt': alt, 'event': signed_id({
-                'pubkey': 'a' * 64, 'sig': 'b' * 128, 'created_at': 1, 'kind': 1,
+    return {
+        'case': 'weather',
+        'number': 1,
+        'kind': 'single',
+        'text': TEXT,
+        'records': [list(row) for row in ENTRIES],
+        'record_indexes': [0],
+        'image_record_indexes': [0],
+        'url': url,
+        'alt': alt,
+        'event': signed_id(
+            {
+                'pubkey': 'a' * 64,
+                'sig': 'b' * 128,
+                'created_at': 1,
+                'kind': 1,
                 'content': url + '\n\n' + TEXT,
-                'tags': [['imeta', 'url ' + url, 'm image/webp', 'alt ' + alt]]})}
+                'tags': [['imeta', 'url ' + url, 'm image/webp', 'alt ' + alt]],
+            }
+        ),
+    }
 
 
 def sample():
@@ -49,11 +64,17 @@ def sample():
 
 
 def response(data):
-    return {'status': '200 OK', 'body': data, 'headers': {
-        'content-type': 'image/webp', 'content-length': str(len(data)),
-        'etag': '"' + hashlib.sha256(data).hexdigest() + '"',
-        'cache-control': 'public, max-age=31536000, immutable',
-        'x-content-type-options': 'nosniff'}}
+    return {
+        'status': '200 OK',
+        'body': data,
+        'headers': {
+            'content-type': 'image/webp',
+            'content-length': str(len(data)),
+            'etag': '"' + hashlib.sha256(data).hexdigest() + '"',
+            'cache-control': 'public, max-age=31536000, immutable',
+            'x-content-type-options': 'nosniff',
+        },
+    }
 
 
 class WebPReleaseTests(unittest.TestCase):
@@ -110,8 +131,7 @@ class WebPReleaseTests(unittest.TestCase):
             t_tags = [['t', 'qzss'], ['t', '気象情報']]
             metadata = row['event']['tags'] if image else []
             entries = ENTRIES if image else ()
-            row['event'].update(content=row['url'] + '\n\n' + text if image else text,
-                                tags=t_tags + metadata)
+            row['event'].update(content=row['url'] + '\n\n' + text if image else text, tags=t_tags + metadata)
             if not image:
                 row.update(url=None, alt=None)
             signed_id(row['event'])
@@ -133,8 +153,11 @@ class WebPReleaseTests(unittest.TestCase):
             for text in (TEXT, None):
                 check.attachment(source, image_protocol, entries=ENTRIES, text=text, encoding='w1')
             self.assertEqual(source, before)
-        for content in (TEXT + '\n\n' + row['url'], row['url'] + '\n' + TEXT,
-                        current['event']['content'] + '\n\n' + row['url']):
+        for content in (
+            TEXT + '\n\n' + row['url'],
+            row['url'] + '\n' + TEXT,
+            current['event']['content'] + '\n\n' + row['url'],
+        ):
             changed = deepcopy(current)
             changed['event']['content'] = content
             signed_id(changed['event'])
@@ -145,11 +168,27 @@ class WebPReleaseTests(unittest.TestCase):
     def test_case_reference_remains_separate_from_actual_post_inputs(self):
         png, _ = sample()
         metadata = {'path': 'image.png', 'sha256': hashlib.sha256(png).hexdigest(), 'alt': 'ALT'}
-        baseline = SimpleNamespace(_inputs=(('cancel', ('Weather', ENTRIES, ENTRIES)),),
-            _assets=(('image.png', 'image', png),), manifest={'cases': [{
-                'slug': 'cancel', 'images': {'preview': metadata}, 'preview_record_indexes': [0],
-                'posts': [{'image_enabled': True, 'image_record_indexes': [0], 'record_indexes': [0],
-                           'images': {'preview': metadata}}]}]})
+        baseline = SimpleNamespace(
+            _inputs=(('cancel', ('Weather', ENTRIES, ENTRIES)),),
+            _assets=(('image.png', 'image', png),),
+            manifest={
+                'cases': [
+                    {
+                        'slug': 'cancel',
+                        'images': {'preview': metadata},
+                        'preview_record_indexes': [0],
+                        'posts': [
+                            {
+                                'image_enabled': True,
+                                'image_record_indexes': [0],
+                                'record_indexes': [0],
+                                'images': {'preview': metadata},
+                            }
+                        ],
+                    }
+                ]
+            },
+        )
         rows = check.gallery_inputs(baseline)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]['cancel_reference'], ENTRIES)
@@ -159,21 +198,34 @@ class WebPReleaseTests(unittest.TestCase):
 
     def test_post_comparison_rejects_changed_source_text_and_approved_alt(self):
         row = post()
-        expected = {'kind': 'single', 'text': TEXT, 'record_indexes': [0], 'image_record_indexes': [0],
-                    'images': {'preview': {'alt': row['alt']}}}
-        baseline = SimpleNamespace(_inputs=(('weather', ('Weather', ENTRIES, ())),),
-                                  manifest={'cases': [{'slug': 'weather', 'posts': [expected]}]})
+        expected = {
+            'kind': 'single',
+            'text': TEXT,
+            'record_indexes': [0],
+            'image_record_indexes': [0],
+            'images': {'preview': {'alt': row['alt']}},
+        }
+        baseline = SimpleNamespace(
+            _inputs=(('weather', ('Weather', ENTRIES, ())),),
+            manifest={'cases': [{'slug': 'weather', 'posts': [expected]}]},
+        )
         self.assertEqual(len(check.compare_posts({'posts': [row]}, baseline, image_protocol)), 1)
-        for field, value in (('text', TEXT + 'changed'), ('records', [[NMEA, ENTRIES[0][1] + 1]]),
-                             ('alt', 'different')):
+        for field, value in (
+            ('text', TEXT + 'changed'),
+            ('records', [[NMEA, ENTRIES[0][1] + 1]]),
+            ('alt', 'different'),
+        ):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 check.compare_posts({'posts': [{**row, field: value}]}, baseline, image_protocol)
 
     def test_order_only_examples_are_separate_but_actual_posts_cannot_be_skipped(self):
         original = (('later', 2), ('earlier', 1))
         canonical = tuple(reversed(original))
-        row = {'records': original, 'cancel_reference': (),
-               'usages': [{'case': 'example', 'role': 'case', 'number': None}]}
+        row = {
+            'records': original,
+            'cancel_reference': (),
+            'usages': [{'case': 'example', 'role': 'case', 'number': None}],
+        }
         reason = check.offline_reason(row, canonical)
         self.assertEqual(reason['canonical_record_indexes'], [1, 0])
         self.assertIn('record order', reason['reason'])
@@ -189,8 +241,15 @@ class WebPReleaseTests(unittest.TestCase):
         received = []
 
         def app(environ, start_response):
-            received.append((environ['REQUEST_METHOD'], environ['PATH_INFO'], environ['QUERY_STRING'],
-                             environ.get('HTTP_ACCEPT'), environ.get('HTTP_IF_NONE_MATCH')))
+            received.append(
+                (
+                    environ['REQUEST_METHOD'],
+                    environ['PATH_INFO'],
+                    environ['QUERY_STRING'],
+                    environ.get('HTTP_ACCEPT'),
+                    environ.get('HTTP_IF_NONE_MATCH'),
+                )
+            )
             status = '304 Not Modified' if environ.get('HTTP_IF_NONE_MATCH') else '200 OK'
             body = b'hello' if status == '200 OK' else b''
             start_response(status, [('Content-Type', 'image/webp'), ('Content-Length', str(len(body)))])

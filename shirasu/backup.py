@@ -19,13 +19,23 @@ BACKUP_FORMAT_VERSION = '1'
 BACKUP_TIMEOUT_SECONDS = 60
 STATES = ('pending', 'sent', 'expired', 'rejected', 'corrupt')
 REQUIRED_COLUMNS = {
-    'events': {'identity', 'key', 'event_json', 'event_id', 'state', 'attempts',
-               'created_at', 'last_seen', 'next_attempt_at', 'sent_at', 'last_error'},
+    'events': {
+        'identity',
+        'key',
+        'event_json',
+        'event_id',
+        'state',
+        'attempts',
+        'created_at',
+        'last_seen',
+        'next_attempt_at',
+        'sent_at',
+        'last_error',
+    },
     'status': {'identity', 'name', 'value', 'updated_at'},
     'metadata': {'name', 'value'},
 }
-PRIMARY_KEYS = {'events': ('identity', 'key'), 'status': ('identity', 'name'),
-                'metadata': ('name',)}
+PRIMARY_KEYS = {'events': ('identity', 'key'), 'status': ('identity', 'name'), 'metadata': ('name',)}
 
 
 def _sidecars(path):
@@ -122,8 +132,7 @@ def _check_event(row):
 def _check_signature(row):
     try:
         event = Event.from_json(row['event_json'])
-        valid = (event.verify() and event.id().to_hex() == row['event_id']
-                 and event.author().to_hex() == row['identity'])
+        valid = event.verify() and event.id().to_hex() == row['event_id'] and event.author().to_hex() == row['identity']
     except Exception as error:
         raise ValueError('保存された署名イベントを読み取れません') from error
     if not valid:
@@ -169,6 +178,7 @@ def verify_backup(path):
         # metrics exporter import this module and must stay free of the decoder.
         from shirasu.reports.nankai import validate_storage as validate_nankai_storage
         from shirasu.reports.typhoon import validate_storage as validate_typhoon_storage
+
         validate_typhoon_storage(connection)
         validate_nankai_storage(connection)
         created_at = _created_at(connection)
@@ -177,20 +187,25 @@ def verify_backup(path):
 
         def account(value):
             value = _identity(value)
-            return accounts.setdefault(value, {'identity': value,
-                                               'counts': dict.fromkeys(STATES, 0),
-                                               'status_updated_at': None})
+            return accounts.setdefault(
+                value, {'identity': value, 'counts': dict.fromkeys(STATES, 0), 'status_updated_at': None}
+            )
 
         account(identity)
         total = _count_events(connection, account)
         updated_at = _status_updated_at(connection, account)
         # An archive made before rejected events existed keeps version 1.
         schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
-        return {'path': str(path), 'schema_version': schema_version,
-                'backup_created_at': created_at, 'status_updated_at': updated_at,
-                'identity': identity, 'counts': total,
-                'accounts': [accounts[key] for key in sorted(accounts)],
-                'events_verified': sum(total.values()) - total['corrupt']}
+        return {
+            'path': str(path),
+            'schema_version': schema_version,
+            'backup_created_at': created_at,
+            'status_updated_at': updated_at,
+            'identity': identity,
+            'counts': total,
+            'accounts': [accounts[key] for key in sorted(accounts)],
+            'events_verified': sum(total.values()) - total['corrupt'],
+        }
 
 
 def create_backup(source_path, destination_path):
@@ -222,11 +237,13 @@ def create_backup(source_path, destination_path):
                 raise RuntimeError('バックアップを単独ファイルに変換できません')
             target.execute('PRAGMA synchronous = FULL')
             with target:
-                target.executemany('''
+                target.executemany(
+                    """
                     INSERT INTO metadata (name, value) VALUES (?, ?)
                     ON CONFLICT(name) DO UPDATE SET value = excluded.value
-                ''', [('backup_format_version', BACKUP_FORMAT_VERSION),
-                      ('backup_created_at', str(time.time()))])
+                """,
+                    [('backup_format_version', BACKUP_FORMAT_VERSION), ('backup_created_at', str(time.time()))],
+                )
 
         summary = verify_backup(temporary)
         with temporary.open('rb') as handle:

@@ -37,7 +37,7 @@ class NankaiCollectorTests(unittest.TestCase):
     def test_pages_survive_restart_and_complete_immediately_in_page_order(self):
         body = 'A訓練用の架空の情報です。\n全文を保持します。'
         encoded = body.encode()
-        chunks = [encoded[offset:offset + 18] for offset in range(0, len(encoded), 18)]
+        chunks = [encoded[offset : offset + 18] for offset in range(0, len(encoded), 18)]
         box, collector = self.open()
         pages = {}
         for index in reversed(range(len(chunks))):
@@ -48,8 +48,11 @@ class NankaiCollectorTests(unittest.TestCase):
                 self.assertIsNone(collector.due(0))
                 box.close()
                 box, collector = self.open()
-        with patch.object(dcr.NankaiTroughEarthquake, 'extract_text_information',
-                          side_effect=AssertionError('No decoder shared state')):
+        with patch.object(
+            dcr.NankaiTroughEarthquake,
+            'extract_text_information',
+            side_effect=AssertionError('No decoder shared state'),
+        ):
             batch = self.finish(collector, 0)
             text = nankai_summary(batch)
             self.assertIn('\n\n' + body + f'\n\n{fixtures.NANKAI_FOOTER}\n---\n', text)
@@ -140,8 +143,7 @@ class NankaiCollectorTests(unittest.TestCase):
         collector.accept(original, 0)
         collector.accept(tail, 0)
         old_batch = self.finish(collector, 0, 'original')
-        old_json = box.connection.execute('SELECT event_json FROM events WHERE key=?',
-                                          (old_batch.key,)).fetchone()[0]
+        old_json = box.connection.execute('SELECT event_json FROM events WHERE key=?', (old_batch.key,)).fetchone()[0]
 
         changed = fixtures.nankai_page(b'new ', total=2)
         self.assertEqual(collector.accept(changed, 5), 'buffered')
@@ -159,8 +161,10 @@ class NankaiCollectorTests(unittest.TestCase):
         self.assertIn('【追加更新】', nankai_summary(updated))
         self.assertIn(f'\n\nnew tail\n\n{fixtures.NANKAI_FOOTER}\n---\n', nankai_summary(updated))
         self.assertNotIn(original.nmea, nankai_summary(updated))
-        self.assertEqual(box.connection.execute('SELECT event_json FROM events WHERE key=?',
-                                               (old_batch.key,)).fetchone()[0], old_json)
+        self.assertEqual(
+            box.connection.execute('SELECT event_json FROM events WHERE key=?', (old_batch.key,)).fetchone()[0],
+            old_json,
+        )
         self.assertEqual(box.connection.execute('SELECT COUNT(*) FROM events').fetchone()[0], 3)
         validate_storage(box.connection)
 
@@ -206,8 +210,9 @@ class NankaiCollectorTests(unittest.TestCase):
         validate_storage(box.connection)
         row = box.connection.execute('SELECT * FROM nankai_reports').fetchone()
         self.assertEqual(row['received_ms'], round(new_time.timestamp() * 1000))
-        self.assertEqual(collector.accept(fixtures.nankai_page(b'two', number=2, total=2,
-                                                              issued_at=new_time), later), 'buffered')
+        self.assertEqual(
+            collector.accept(fixtures.nankai_page(b'two', number=2, total=2, issued_at=new_time), later), 'buffered'
+        )
         batch = self.finish(collector, later)
         self.assertEqual(datetime.fromtimestamp(batch.issued_at, UTC).year, new_time.year)
         self.assertIn(f'\n\nonetwo\n\n{fixtures.NANKAI_FOOTER}\n---\n', nankai_summary(batch))
@@ -224,10 +229,10 @@ class NankaiCollectorTests(unittest.TestCase):
         later = 366 * 86400
         # A changed first page creates the new group while the unchanged second
         # page still exists as done data belonging to last year's group.
-        self.assertEqual(collector.accept(fixtures.nankai_page(b'new', total=2,
-                                                              issued_at=new_time), later), 'buffered')
-        self.assertEqual(collector.accept(fixtures.nankai_page(b'two', number=2, total=2,
-                                                              issued_at=new_time), later), 'buffered')
+        self.assertEqual(collector.accept(fixtures.nankai_page(b'new', total=2, issued_at=new_time), later), 'buffered')
+        self.assertEqual(
+            collector.accept(fixtures.nankai_page(b'two', number=2, total=2, issued_at=new_time), later), 'buffered'
+        )
         batch = self.finish(collector, later, 'new-year')
         self.assertNotEqual(batch.group_key, original.group_key)
         self.assertIn(f'\n\nnewtwo\n\n{fixtures.NANKAI_FOOTER}\n---\n', nankai_summary(batch))
@@ -265,8 +270,9 @@ class NankaiCollectorTests(unittest.TestCase):
             with self.subTest(information=information):
                 box, collector = self.open(identity=f'legacy-{information}')
                 original = fixtures.nankai_page(b'old', total=2)
-                newer = fixtures.nankai_page(b'new', total=2, information=information,
-                                             issued_at=fixtures.ISSUED_AT + timedelta(minutes=1))
+                newer = fixtures.nankai_page(
+                    b'new', total=2, information=information, issued_at=fixtures.ISSUED_AT + timedelta(minutes=1)
+                )
                 box.enqueue(report_key(newer), '{"old":"signed-event"}', 'old-event', 0)
                 collector.accept(original, 0)
                 self.assertEqual(collector.accept(newer, 1), 'duplicate')
@@ -320,7 +326,9 @@ class NankaiCollectorTests(unittest.TestCase):
         box, collector = self.open()
         collector.accept(fixtures.nankai_page(b'body'), 0)
         batch = collector.due(0)
-        box.connection.execute("CREATE TRIGGER fail_close BEFORE UPDATE OF state ON nankai_reports WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT,'crash'); END")
+        box.connection.execute(
+            "CREATE TRIGGER fail_close BEFORE UPDATE OF state ON nankai_reports WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT,'crash'); END"
+        )
         with self.assertRaises(sqlite3.IntegrityError):
             collector.complete(batch, '{}', 'event', 0)
         self.assertEqual(collector.pending_count(), 1)
@@ -330,8 +338,12 @@ class NankaiCollectorTests(unittest.TestCase):
 
     def test_invalid_input_does_not_create_a_collection_and_invalid_utf8_is_not_silently_dropped(self):
         box, collector = self.open()
-        for report in (typhoon_fixtures.report(), fixtures.nankai_page(number=0),
-                       fixtures.nankai_page(serial=7), fixtures.nankai_page(information=3)):
+        for report in (
+            typhoon_fixtures.report(),
+            fixtures.nankai_page(number=0),
+            fixtures.nankai_page(serial=7),
+            fixtures.nankai_page(information=3),
+        ):
             self.assertEqual(collector.accept(report, 0), 'immediate')
         self.assertEqual(collector.pending_count(), 0)
         collector.accept(fixtures.nankai_page(b'A\xffB'), 0)
@@ -363,10 +375,10 @@ class NankaiCollectorTests(unittest.TestCase):
             "UPDATE nankai_reports SET text=X'00'",
             "UPDATE nankai_reports SET report_key='wrong'",
             "UPDATE nankai_reports SET nmea='invalid'",
-            "UPDATE nankai_reports SET received_ms=received_ms+366*86400000",
-            "UPDATE nankai_groups SET deadline=NULL",
+            'UPDATE nankai_reports SET received_ms=received_ms+366*86400000',
+            'UPDATE nankai_groups SET deadline=NULL',
             "UPDATE nankai_groups SET state='done'",
-            "DELETE FROM nankai_reports",
+            'DELETE FROM nankai_reports',
             "UPDATE metadata SET value='999' WHERE name='nankai_schema_version'",
         )
         for mutation in mutations:

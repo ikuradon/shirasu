@@ -26,18 +26,26 @@ class NorthwestPacificReportTests(unittest.TestCase):
         self.assertEqual({n.code for n in plan.notices}, {1, 20, 29, 41, 84})
         self.assertEqual(first_notice(value).title, 'Ust-Kamchatsk')
         self.assertEqual(first_notice(value).lines, ('予想高 3〜5m', '到達予想 11/10 00:20 UTC'))
-        self.assertEqual(plan.notice_lines,
-                         ('There is a Possibility of a Destructive Ocean-Wide Tsunami.',))
+        self.assertEqual(plan.notice_lines, ('There is a Possibility of a Destructive Ocean-Wide Tsunami.',))
         self.assertIn('浸水範囲や国内の津波警報区分', plan.note)
         self.assertIn('未掲載地域の安全', plan.note)
-        self.assertEqual(len({n.color for n in plan.notices}), 1,
-                         'Height ranges must not become domestic warning classes')
+        self.assertEqual(
+            len({n.color for n in plan.notices}), 1, 'Height ranges must not become domestic warning classes'
+        )
         self.assertEqual(plan.legend, ())
         self.assertEqual(vars(value), before)
 
     def test_every_height_range_and_qualitative_unknown_value_is_preserved(self):
-        expected = {1: '0.3〜1m', 2: '1〜3m', 3: '3〜5m', 4: '5〜10m',
-                    508: '10m超', 509: '巨大（Huge）', 510: '高い（High）', 511: '不明'}
+        expected = {
+            1: '0.3〜1m',
+            2: '1〜3m',
+            3: '3〜5m',
+            4: '5〜10m',
+            508: '10m超',
+            509: '巨大（Huge）',
+            510: '高い（High）',
+            511: '不明',
+        }
         for code, label in expected.items():
             with self.subTest(code=code):
                 notice = first_notice(received((68, 9, code)))
@@ -63,12 +71,10 @@ class NorthwestPacificReportTests(unittest.TestCase):
 
     def test_day_carry_handles_month_and_year_boundaries(self):
         month_end = received((25, 5, 30))
-        self.assertEqual(month_end.expected_tsunami_arrival_times[0],
-                         datetime(2026, 12, 1, 0, 20, tzinfo=UTC))
+        self.assertEqual(month_end.expected_tsunami_arrival_times[0], datetime(2026, 12, 1, 0, 20, tzinfo=UTC))
         self.assertEqual(first_notice(month_end).lines[1], '到達予想 12/01 00:20 UTC')
         year_end = received((21, 4, 12), (25, 5, 31))
-        self.assertEqual(year_end.expected_tsunami_arrival_times[0],
-                         datetime(2027, 1, 1, 0, 20, tzinfo=UTC))
+        self.assertEqual(year_end.expected_tsunami_arrival_times[0], datetime(2027, 1, 1, 0, 20, tzinfo=UTC))
         self.assertEqual(first_notice(year_end).lines[1], '到達予想 01/01 00:20 UTC')
 
     def test_actual_midnight_is_not_the_domestic_release_placeholder(self):
@@ -79,8 +85,7 @@ class NorthwestPacificReportTests(unittest.TestCase):
         for hour, minute in ((24, 0), (31, 0), (0, 60), (23, 63)):
             with self.subTest(hour=hour, minute=minute), self.assertRaises(ValueError):
                 nwp_plan([received((57, 5, hour), (62, 6, minute))])
-        for value in (None, datetime(2026, 11, 10, 0, 20),
-                      datetime(2026, 11, 11, 0, 20, tzinfo=UTC)):
+        for value in (None, datetime(2026, 11, 10, 0, 20), datetime(2026, 11, 11, 0, 20, tzinfo=UTC)):
             inconsistent = received()
             inconsistent.expected_tsunami_arrival_times[0] = value
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -91,9 +96,12 @@ class NorthwestPacificReportTests(unittest.TestCase):
             nwp_plan([inconsistent])
 
     def test_malformed_raw_date_fields_do_not_get_silently_coerced(self):
-        for raw in ({'day': True, 'hour': 0, 'minute': 20},
-                    {'day': 2, 'hour': 0, 'minute': 20},
-                    {'day': 1, 'hour': 0}, {'day': 1, 'hour': '0', 'minute': 20}):
+        for raw in (
+            {'day': True, 'hour': 0, 'minute': 20},
+            {'day': 2, 'hour': 0, 'minute': 20},
+            {'day': 1, 'hour': 0},
+            {'day': 1, 'hour': '0', 'minute': 20},
+        ):
             value = received()
             value.expected_tsunami_arrival_times_raw[0] = raw
             with self.subTest(raw=raw), self.assertRaises(ValueError):
@@ -121,8 +129,12 @@ class NorthwestPacificReportTests(unittest.TestCase):
                 nwp_plan([original, received(*fields)])
 
     def test_bulletin_potential_is_preserved_and_mixed_bulletins_are_rejected(self):
-        for code, text in ((1, 'Ocean-Wide'), (2, 'Regional'), (3, 'Near the Epicenter'),
-                           (4, 'Very Small Possibility')):
+        for code, text in (
+            (1, 'Ocean-Wide'),
+            (2, 'Regional'),
+            (3, 'Near the Epicenter'),
+            (4, 'Very Small Possibility'),
+        ):
             with self.subTest(code=code):
                 self.assertIn(text, nwp_plan([received((53, 3, code))]).notice_lines[0])
         for fields in (((53, 3, 2),), ((35, 6, 51),), ((14, 3, 2),)):
@@ -146,8 +158,12 @@ class NorthwestPacificReportTests(unittest.TestCase):
     def test_empty_or_inconsistent_arrays_cannot_drop_received_values(self):
         with self.assertRaises(ValueError):
             nwp_plan([received((56, 140, 0))])
-        for name in ('coastal_regions_raw', 'tsunami_heights_raw',
-                     'expected_tsunami_arrival_times_raw', 'expected_tsunami_arrival_times'):
+        for name in (
+            'coastal_regions_raw',
+            'tsunami_heights_raw',
+            'expected_tsunami_arrival_times_raw',
+            'expected_tsunami_arrival_times',
+        ):
             value = received()
             getattr(value, name).pop()
             with self.subTest(name=name), self.assertRaises(ValueError):

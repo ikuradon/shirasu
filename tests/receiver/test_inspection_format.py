@@ -11,8 +11,10 @@ CREATED = datetime(2026, 11, 8, 3, 4, 5, tzinfo=UTC).timestamp()
 
 def summary(**values):
     result = {
-        'path': '/backups/manual.sqlite3', 'schema_version': 2,
-        'backup_created_at': CREATED, 'status_updated_at': CREATED - 60,
+        'path': '/backups/manual.sqlite3',
+        'schema_version': 2,
+        'backup_created_at': CREATED,
+        'status_updated_at': CREATED - 60,
         'identity': 'a' * 64,
         'counts': {'pending': 1, 'sent': 20, 'expired': 3, 'rejected': 4, 'corrupt': 5},
         'accounts': [{'identity': 'a' * 64}, {'identity': 'b' * 64}],
@@ -43,7 +45,7 @@ class BackupFormatTests(unittest.TestCase):
         columns = set()
         for line in lines[1:-1]:
             label = line.split(' ')[0]
-            rest = line[len(label):]
+            rest = line[len(label) :]
             columns.add(_width(label) + len(rest) - len(rest.lstrip(' ')))
         self.assertEqual(len(columns), 1)
 
@@ -53,8 +55,9 @@ class BackupFormatTests(unittest.TestCase):
         self.assertEqual(self.rows(text)['状態記録の最終更新(JST)'], '未記録')
 
     def test_unrepresentable_times_and_terminal_controls_stay_on_one_line(self):
-        text = format_backup(summary(backup_created_at=float('inf'), status_updated_at=1e300,
-                                     path='/backups/a\nfake\x1b[2Jrow.sqlite3'))
+        text = format_backup(
+            summary(backup_created_at=float('inf'), status_updated_at=1e300, path='/backups/a\nfake\x1b[2Jrow.sqlite3')
+        )
         rows = self.rows(text)
         self.assertEqual(rows['作成日時(JST)'], '不明')
         self.assertEqual(rows['状態記録の最終更新(JST)'], '不明')
@@ -83,8 +86,14 @@ class ClipTests(unittest.TestCase):
         self.assertEqual(_clip('a\nb\tc', 10), 'a b c')
 
     def test_history_clips_long_errors_to_their_column(self):
-        record = {'created_at': CREATED, 'report_type': 'Report', 'state': 'pending', 'attempts': 3,
-                  'event_id': 'f' * 64, 'last_error': 'x' * 100}
+        record = {
+            'created_at': CREATED,
+            'report_type': 'Report',
+            'state': 'pending',
+            'attempts': 3,
+            'event_id': 'f' * 64,
+            'last_error': 'x' * 100,
+        }
         text = format_history({'total': 1, 'events': [record]})
         row = text.splitlines()[3]
         self.assertTrue(row.endswith('x' * 47 + '…'))

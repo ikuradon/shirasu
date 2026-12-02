@@ -6,7 +6,6 @@ fallback conditions. Unreviewed messages, dynamic values, and asset failures
 remain unclassified; their text must never become a gallery diagnostic.
 """
 
-
 # Keep the literals explicit: substring matching would let paths or report
 # contents masquerade as a known constraint. Ambiguous source messages belong
 # to invalid_fields rather than claiming one particular field was missing.

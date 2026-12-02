@@ -31,8 +31,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.images = ImagePublisher('https://images.example.test', 'k1', bytes(range(32)))
         self.outbox = Outbox(self.path, self.nostr.identity)
         self.addCleanup(lambda: self.outbox.close())
-        self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock,
-                                    images=self.images)
+        self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock, images=self.images)
         self.enterContext(patch.object(main, 'logger'))
         for name, value in (('completed', False), ('reports', {}), ('announcement', None)):
             self.enterContext(patch.object(dcr.NankaiTroughEarthquake, name, value))
@@ -40,8 +39,9 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
     def reopen(self, *, images=True):
         self.outbox.close()
         self.outbox = Outbox(self.path, self.nostr.identity)
-        self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock,
-                                    images=self.images if images else None)
+        self.service = main.Service(
+            self.nostr, self.outbox, self.stop, clock=self.clock, images=self.images if images else None
+        )
 
     def assert_complete_body(self, event, name, pages):
         body, separator, records = event.content().partition('\n---\n')
@@ -51,24 +51,28 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('情報種別：巨大地震注意', body)
         self.assertNotIn('受信中', body)
         self.assertNotIn('\ufffd', body)
-        self.assertEqual(records.splitlines(),
-                         ['NMEA: ' + page.nmea for page in sorted(pages, key=lambda r: r.page_number)])
+        self.assertEqual(
+            records.splitlines(), ['NMEA: ' + page.nmea for page in sorted(pages, key=lambda r: r.page_number)]
+        )
         self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
         self.assertTrue(event.verify())
 
     async def test_all_27_pages_form_one_post_after_restart_in_received_or_reverse_order(self):
         for name, reverse, date in (
-                ('dcr_archive_20260821', False, '8月21日'),
-                ('dcr_receiver_20260924', True, '9月24日')):
+            ('dcr_archive_20260821', False, '8月21日'),
+            ('dcr_receiver_20260924', True, '9月24日'),
+        ):
             with self.subTest(recording=name):
-                pages = [report for report in decode_reports(name)
-                         if isinstance(report, dcr.NankaiTroughEarthquake)]
+                pages = [report for report in decode_reports(name) if isinstance(report, dcr.NankaiTroughEarthquake)]
                 self.assertEqual(len(pages), 27)
                 order = list(reversed(pages)) if reverse else pages
                 sent_before = self.nostr.send.await_count
                 # The service must use its durable pages, never decoder-global assembly.
-                with patch.object(dcr.NankaiTroughEarthquake, 'extract_text_information',
-                                  side_effect=AssertionError('Decoder assembly is not durable')):
+                with patch.object(
+                    dcr.NankaiTroughEarthquake,
+                    'extract_text_information',
+                    side_effect=AssertionError('Decoder assembly is not durable'),
+                ):
                     for index, page in enumerate(order):
                         self.assertEqual(self.service.accept(page), 'buffered')
                         self.assertEqual(self.service.accept(page), 'duplicate')
@@ -86,15 +90,14 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(await self.service.publish_one())
                     self.assertEqual(self.nostr.send.await_count, sent_before + 1)
                     row = self.outbox.connection.execute(
-                        'SELECT event_json FROM events WHERE event_id = ?',
-                        (event.id().to_hex(),)).fetchone()
+                        'SELECT event_json FROM events WHERE event_id = ?', (event.id().to_hex(),)
+                    ).fetchone()
                     self.assertEqual(row['event_json'], saved)
 
     async def test_missing_real_page_notifies_once_and_late_page_completes_exact_text(self):
         name = 'dcr_receiver_20260924'
         self.reopen(images=False)
-        pages = [report for report in decode_reports(name)
-                 if isinstance(report, dcr.NankaiTroughEarthquake)]
+        pages = [report for report in decode_reports(name) if isinstance(report, dcr.NankaiTroughEarthquake)]
         missing = next(report for report in pages if report.page_number == 17)
         received = [report for report in pages if report.page_number != 17]
         for page in received:
@@ -160,8 +163,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_guidance_saved(report, 'c10')
 
     async def test_mtinfo_additional_directions_survive_image_disable_and_url_failure(self):
-        for slug, direction in (('dcx-mtinfo-leave', '範囲から離れる'),
-                                ('dcx-mtinfo-head', '範囲へ向かう')):
+        for slug, direction in (('dcx-mtinfo-leave', '範囲から離れる'), ('dcx-mtinfo-head', '範囲へ向かう')):
             with self.subTest(slug=slug):
                 report = self.evacuation_report(slug)
                 text = report_message(report)
@@ -173,8 +175,9 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         before = str(report), report.camf.get_params(), report.nmea
         expected = report_message(report)
         self.assertIn('【訓練・試験】', expected.splitlines()[0])
-        self.assertNotIn('黄色', expected.partition('\n\n')[0],
-                         'Guidance cannot depend on an attached or successfully rendered map')
+        self.assertNotIn(
+            '黄色', expected.partition('\n\n')[0], 'Guidance cannot depend on an attached or successfully rendered map'
+        )
         broken_images = Mock()
         broken_images.url.side_effect = ValueError('synthetic URL failure')
         for index, images in enumerate((None, self.images, broken_images)):
@@ -185,8 +188,9 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(service.accept(report), 'queued')
                     self.assertTrue(await service.publish_one())
                     event = nostr.send.await_args.args[0]
-                    expected_content = (with_image(expected, images.url((image_entry(report),)))
-                                        if images is self.images else expected)
+                    expected_content = (
+                        with_image(expected, images.url((image_entry(report),))) if images is self.images else expected
+                    )
                     self.assertEqual(event.content(), expected_content)
                     self.assertTrue(event.verify())
                     self.assertTrue(event.content().endswith('\n---\nNMEA: ' + report.nmea))
@@ -194,7 +198,9 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
                     saved = box.connection.execute('SELECT event_json FROM events').fetchone()['event_json']
                     self.assertEqual(service.accept(report), 'duplicate')
-                    self.assertEqual(box.connection.execute('SELECT event_json FROM events').fetchone()['event_json'], saved)
+                    self.assertEqual(
+                        box.connection.execute('SELECT event_json FROM events').fetchone()['event_json'], saved
+                    )
                     self.assertFalse(await service.publish_one())
                     self.assertEqual(nostr.send.await_count, 1)
         self.assertEqual((str(report), report.camf.get_params(), report.nmea), before)
@@ -203,8 +209,9 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         report = self.evacuation_report()
         legacy = self.nostr.build_event(f'{report}\n---\nNMEA: {report.nmea}')
         self.assertNotEqual(legacy.content(), report_message(report))
-        self.assertEqual(self.outbox.enqueue(main.report_key(report), legacy.as_json(),
-                                            legacy.id().to_hex(), self.clock()), 'queued')
+        self.assertEqual(
+            self.outbox.enqueue(main.report_key(report), legacy.as_json(), legacy.id().to_hex(), self.clock()), 'queued'
+        )
         self.assertEqual(self.service.accept(report), 'duplicate')
         self.assertTrue(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_args.args[0].as_json(), legacy.as_json())

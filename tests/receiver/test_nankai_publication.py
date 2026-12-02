@@ -25,16 +25,23 @@ ISSUED_AT = datetime(2026, 11, 10, 0, 10, tzinfo=UTC)
 NANKAI_FOOTER = '#QZSS #南海トラフ #訓練'
 
 
-def nankai_page(content=b'', *, number=1, total=1, classification=7,
-                 information=0, serial=5, issued_at=ISSUED_AT):
+def nankai_page(content=b'', *, number=1, total=1, classification=7, information=0, serial=5, issued_at=ISSUED_AT):
     """Build a real decoded frame with both protocol checksums recalculated."""
     if len(content) > 18:
         raise ValueError('One Nankai page has only 18 text bytes')
-    fields = [(14, 3, classification), (17, 4, 4),
-              (21, 4, issued_at.month), (25, 5, issued_at.day),
-              (30, 5, issued_at.hour), (35, 6, issued_at.minute),
-              (41, 2, information), (43, 171, 0), (53, 4, serial),
-              (201, 6, number), (207, 6, total)]
+    fields = [
+        (14, 3, classification),
+        (17, 4, 4),
+        (21, 4, issued_at.month),
+        (25, 5, issued_at.day),
+        (30, 5, issued_at.hour),
+        (35, 6, issued_at.minute),
+        (41, 2, information),
+        (43, 171, 0),
+        (53, 4, serial),
+        (201, 6, number),
+        (207, 6, total),
+    ]
     fields.extend((57 + index * 8, 8, value) for index, value in enumerate(content))
     return encoded_fixtures.report(changes=fields, received_ms=round(issued_at.timestamp() * 1000))
 
@@ -51,11 +58,13 @@ class NankaiTextTests(unittest.TestCase):
     def test_single_page_preserves_the_original_text_under_a_clear_header(self):
         report = nankai_page('訓練です。'.encode(), classification=3)
         self.assertIsInstance(report, dcr.NankaiTroughEarthquake)
-        self.assertEqual(report_message(report),
-                         '【南海トラフ地震関連情報】発表（通常）\n'
-                         '情報種別：巨大地震注意\n'
-                         '発表時刻：11月10日 09:10 JST\n\n'
-                         f'訓練です。\n\n{post_footer(report)}\n---\nNMEA: ' + report.nmea)
+        self.assertEqual(
+            report_message(report),
+            '【南海トラフ地震関連情報】発表（通常）\n'
+            '情報種別：巨大地震注意\n'
+            '発表時刻：11月10日 09:10 JST\n\n'
+            f'訓練です。\n\n{post_footer(report)}\n---\nNMEA: ' + report.nmea,
+        )
 
     def test_training_correction_cancellation_and_priority_remain_explicit(self):
         cases = (
@@ -68,8 +77,7 @@ class NankaiTextTests(unittest.TestCase):
         )
         for classification, information, header in cases:
             with self.subTest(classification=classification, information=information):
-                report = nankai_page(b'original', classification=classification,
-                                     information=information)
+                report = nankai_page(b'original', classification=classification, information=information)
                 text = report_message(report)
                 self.assertEqual(text.splitlines()[0], header)
                 self.assertIn(f'\n\noriginal\n\n{post_footer(report)}\n---\n', text)
@@ -79,15 +87,14 @@ class NankaiTextTests(unittest.TestCase):
     def test_undefined_codes_are_retained_instead_of_being_relabelled(self):
         report = nankai_page(b'original', classification=4, information=3, serial=7)
         text = report_message(report)
-        for label in (report.report_classification, report.information_type,
-                      report.information_serial_code):
+        for label in (report.report_classification, report.information_type, report.information_serial_code):
             self.assertIn(label, text)
         self.assertIn('地震関連情報(コード番号：7)', text)
 
     def test_reversed_pages_join_utf8_bytes_before_formatting_without_truncation(self):
         original = 'A訓練用の架空の情報です。\n原文の改行を保持。'
         encoded = original.encode()
-        chunks = [encoded[start:start + 18] for start in range(0, len(encoded), 18)]
+        chunks = [encoded[start : start + 18] for start in range(0, len(encoded), 18)]
         with self.assertRaises(UnicodeDecodeError):
             chunks[0].decode('utf-8')  # The fixture must split a multibyte character.
         for count, index in enumerate(reversed(range(len(chunks))), start=1):
@@ -108,8 +115,7 @@ class NankaiTextTests(unittest.TestCase):
         self.assertNotIn('\n\noriginal', report_message(report))
 
     def test_jst_year_boundary_and_formatting_do_not_mutate_assembly(self):
-        report = nankai_page(b'original', issued_at=datetime(2026, 12, 31, 16, 5,
-                                                            tzinfo=UTC))
+        report = nankai_page(b'original', issued_at=datetime(2026, 12, 31, 16, 5, tzinfo=UTC))
         before = copy.deepcopy(report.__dict__)
         pages = dict(dcr.NankaiTroughEarthquake.reports)
         announcement = dcr.NankaiTroughEarthquake.announcement
@@ -132,25 +138,28 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(lambda: self.outbox.close())
         self.stop = asyncio.Event()
         self.images = ImagePublisher('https://images.example.test', 'k1', bytes(range(32)))
-        self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock,
-                                    images=self.images)
+        self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock, images=self.images)
         self.enterContext(patch.object(main, 'logger'))
 
     def reopen(self, *, images=True, **options):
         self.outbox.close()
         self.outbox = Outbox(self.path, self.nostr.identity, **options)
-        self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock,
-                                    images=self.images if images else None)
+        self.service = main.Service(
+            self.nostr, self.outbox, self.stop, clock=self.clock, images=self.images if images else None
+        )
 
     async def test_new_posts_are_text_only_with_images_enabled_or_disabled(self):
         for enabled in (True, False):
             with self.subTest(images_enabled=enabled):
                 self.reopen(images=enabled)
                 self.service.state['last_image_error'] = 'prior unrelated image failure'
-                report = nankai_page(b'enabled' if enabled else b'disabled',
-                                     issued_at=ISSUED_AT.replace(minute=10 if enabled else 20))
-                with patch.object(main, 'image_entry', side_effect=AssertionError('No image input')), \
-                        patch.object(ImagePublisher, 'url', side_effect=AssertionError('No image URL')):
+                report = nankai_page(
+                    b'enabled' if enabled else b'disabled', issued_at=ISSUED_AT.replace(minute=10 if enabled else 20)
+                )
+                with (
+                    patch.object(main, 'image_entry', side_effect=AssertionError('No image input')),
+                    patch.object(ImagePublisher, 'url', side_effect=AssertionError('No image URL')),
+                ):
                     self.assertEqual(self.service.accept(report), 'buffered')
                     self.assertIsNone(self.outbox.next_due(self.clock()))
                     self.assertTrue(await self.service.publish_one())
@@ -166,7 +175,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.reopen(images=False)
         original = 'A訓練用の架空の情報です。'
         encoded = original.encode()
-        chunks = [encoded[start:start + 18] for start in range(0, len(encoded), 18)]
+        chunks = [encoded[start : start + 18] for start in range(0, len(encoded), 18)]
         received = []
         for count, index in enumerate(reversed(range(len(chunks))), start=1):
             report = nankai_page(chunks[index], number=index + 1, total=len(chunks))
@@ -181,8 +190,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
                 dcr.NankaiTroughEarthquake.reports = {}
                 dcr.NankaiTroughEarthquake.announcement = None
                 dcr.NankaiTroughEarthquake.completed = False
-                nankai_page(b'unrelated', number=1, total=2,
-                            issued_at=datetime(2026, 11, 10, 1, tzinfo=UTC))
+                nankai_page(b'unrelated', number=1, total=2, issued_at=datetime(2026, 11, 10, 1, tzinfo=UTC))
                 self.assertEqual(self.service.accept(report), 'duplicate')
             else:
                 self.assertTrue(await self.service.publish_one())
@@ -276,8 +284,13 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         # The first page was already listed by the missing-page notice.
         self.assertEqual(self.nostr.send.await_count, 2)
         content = self.nostr.send.await_args.args[0].content()
-        for expected in ('【訓練・試験】', '発表時刻：11月10日 09:10 JST', '2/2ページ', '続きです',
-                         'NMEA: ' + second.nmea):
+        for expected in (
+            '【訓練・試験】',
+            '発表時刻：11月10日 09:10 JST',
+            '2/2ページ',
+            '続きです',
+            'NMEA: ' + second.nmea,
+        ):
             self.assertIn(expected, content)
         self.assertNotIn(first.nmea, content)
 
@@ -321,8 +334,11 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_completed_pages_damaged_later_are_repaired_for_backups(self):
         self.reopen(images=False)
-        pages = [nankai_page(b'FIRST', number=1, total=3), nankai_page(b'SECOND', number=2, total=3),
-                 nankai_page(b'THIRD', number=3, total=3)]
+        pages = [
+            nankai_page(b'FIRST', number=1, total=3),
+            nankai_page(b'SECOND', number=2, total=3),
+            nankai_page(b'THIRD', number=3, total=3),
+        ]
         for page in pages:
             self.service.accept(page)
         self.assertTrue(await self.service.publish_one())
@@ -336,8 +352,9 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         await self.service.monitor()
         validate_storage(self.outbox.connection)
         rows = self.outbox.connection.execute('SELECT page, text FROM nankai_reports ORDER BY page').fetchall()
-        self.assertEqual([(row['page'], row['text']) for row in rows],
-                         [(1, b'FIRST' + bytes(13)), (3, b'THIRD' + bytes(13))])
+        self.assertEqual(
+            [(row['page'], row['text']) for row in rows], [(1, b'FIRST' + bytes(13)), (3, b'THIRD' + bytes(13))]
+        )
         # Including the removed page: a completed issuance is not posted again.
         for page in pages[1:]:
             self.assertEqual(self.service.accept(page), 'duplicate')
@@ -452,8 +469,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         for call in self.nostr.send.await_args_list:
             self.assertEqual(call.args[0].as_json(), old_json)
             self.assertTrue(call.args[0].verify())
-        self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
-                         {'pending': 0, 'sent': 1, 'expired': 0})
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts'], {'pending': 0, 'sent': 1, 'expired': 0})
 
 
 if __name__ == '__main__':

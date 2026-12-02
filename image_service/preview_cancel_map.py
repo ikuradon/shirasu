@@ -20,16 +20,18 @@ from image_service import preview_wide_layout as wide
 class MapFrame:
     limits: tuple
     visible_limits: tuple
-    position: tuple = (0., 0., 1., 1.)
+    position: tuple = (0.0, 0.0, 1.0, 1.0)
     locator_limits: tuple | None = None
     locator_position: tuple | None = None
     places: tuple = ()
 
 
 def _numbers(values, label):
-    if (not isinstance(values, (tuple, list)) or len(values) != 4
-            or any(isinstance(value, bool) or not isinstance(value, Real)
-                   or not math.isfinite(value) for value in values)):
+    if (
+        not isinstance(values, (tuple, list))
+        or len(values) != 4
+        or any(isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) for value in values)
+    ):
         raise ValueError(f'Invalid cancellation map {label}')
     return tuple(float(value) for value in values)
 
@@ -60,24 +62,26 @@ def _obstacles(values):
 
 def _locator_limits(limits, main, position):
     """Keep the former locator coverage and include the now-visible full map."""
-    if (limits[0] <= main[0] and main[1] <= limits[1]
-            and limits[2] <= main[2] and main[3] <= limits[3]):
+    if limits[0] <= main[0] and main[1] <= limits[1] and limits[2] <= main[2] and main[3] <= limits[3]:
         return limits
     corners = lambda bounds: ((bounds[0], bounds[2]), (bounds[1], bounds[3]))
-    return wide._limits((corners(limits), corners(main)), (.05, .05, .95, .95),
-                        minimum=.1, position=position)
+    return wide._limits((corners(limits), corners(main)), (0.05, 0.05, 0.95, 0.95), minimum=0.1, position=position)
 
 
 def _locator_obstacle(position):
     left, bottom, width, height = position
-    return (max(0., left - .01), max(0., bottom - .01),
-            min(1., left + width + .01), min(1., bottom + height + .04))
+    return (
+        max(0.0, left - 0.01),
+        max(0.0, bottom - 0.01),
+        min(1.0, left + width + 0.01),
+        min(1.0, bottom + height + 0.04),
+    )
 
 
 def _right_locator(position):
     """Move the locator to the full canvas' right edge without resizing it."""
     _, bottom, width, height = position
-    return (max(0., .96 - width), bottom, width, height)
+    return (max(0.0, 0.96 - width), bottom, width, height)
 
 
 def frame_from_view(view):
@@ -85,7 +89,8 @@ def frame_from_view(view):
     locator = view.locator
     return MapFrame(
         tuple(view.ax.get_xlim()) + tuple(view.ax.get_ylim()),
-        tuple(view.visible_limits), tuple(view.ax.get_position(original=True).bounds),
+        tuple(view.visible_limits),
+        tuple(view.ax.get_position(original=True).bounds),
         tuple(locator.get_xlim()) + tuple(locator.get_ylim()) if locator is not None else None,
         tuple(locator.get_position(original=True).bounds) if locator is not None else None,
         tuple(view.places),
@@ -103,11 +108,10 @@ def capture_frame(drawer, reports):
     try:
         drawer(fig, tuple(reports))
         wide.validate(fig)
-        views = [ax._wide_map_view for ax in fig.axes
-                 if getattr(ax, '_wide_map_view', None) is not None]
+        views = [ax._wide_map_view for ax in fig.axes if getattr(ax, '_wide_map_view', None) is not None]
         if len(views) != 1:
             raise ValueError('Cancellation reference has no unique map frame')
-        view, = views
+        (view,) = views
         if view.ax not in fig.axes or (view.locator is not None and view.locator not in fig.axes):
             raise ValueError('Cancellation reference map frame is incomplete')
         return frame_from_view(view)
@@ -122,16 +126,13 @@ def draw_frame(fig, frame, *, obstacles=()):
     limits = _bounds(frame.limits, 'limits')
     visible = _bounds(frame.visible_limits, 'visible limits')
     position = _position(frame.position)
-    if (visible[0] < limits[0] or visible[1] > limits[1]
-            or visible[2] < limits[2] or visible[3] > limits[3]):
+    if visible[0] < limits[0] or visible[1] > limits[1] or visible[2] < limits[2] or visible[3] > limits[3]:
         raise ValueError('Cancellation visible map leaves the original frame')
     extra_obstacles = _obstacles(obstacles)
     if (frame.locator_limits is None) != (frame.locator_position is None):
         raise ValueError('Incomplete cancellation locator frame')
-    locator_limits = (_bounds(frame.locator_limits, 'locator limits')
-                      if frame.locator_limits is not None else None)
-    locator_position = (_right_locator(_position(frame.locator_position))
-                        if frame.locator_position is not None else None)
+    locator_limits = _bounds(frame.locator_limits, 'locator limits') if frame.locator_limits is not None else None
+    locator_position = _right_locator(_position(frame.locator_position)) if frame.locator_position is not None else None
     # Cancellation cards have no right panel. Its former underlying geography
     # is visible now, so the locator must describe the full main axes extent.
     visible = limits
@@ -145,19 +146,46 @@ def draw_frame(fig, frame, *, obstacles=()):
         locator = wide._axes(fig, locator_limits, position=locator_position, graticule=False)
         locator.set_gid('preview-locator')
         locator.set_zorder(10)
-        locator.add_patch(Rectangle((0, 0), 1, 1, transform=locator.transAxes,
-                                    facecolor=wide.SEA, edgecolor='#536777', linewidth=.7,
-                                    zorder=0, gid='preview-locator-frame'))
-        locator.add_patch(Rectangle((visible[0], visible[2]), visible[1] - visible[0],
-                                    visible[3] - visible[2], fill=False, edgecolor=wide.WHITE,
-                                    linewidth=1.1, zorder=8, gid='preview-main-extent'))
+        locator.add_patch(
+            Rectangle(
+                (0, 0),
+                1,
+                1,
+                transform=locator.transAxes,
+                facecolor=wide.SEA,
+                edgecolor='#536777',
+                linewidth=0.7,
+                zorder=0,
+                gid='preview-locator-frame',
+            )
+        )
+        locator.add_patch(
+            Rectangle(
+                (visible[0], visible[2]),
+                visible[1] - visible[0],
+                visible[3] - visible[2],
+                fill=False,
+                edgecolor=wide.WHITE,
+                linewidth=1.1,
+                zorder=8,
+                gid='preview-main-extent',
+            )
+        )
         left, bottom, width, height = locator_position
         fixed += (_locator_obstacle(locator_position),)
         # These belong to the background, below the cancellation card's veil.
-        wide.text(fig, left, bottom + height + .015, '表示位置', 12, wide.MUTED,
-                  gid='wide-locator', zorder=12)
-        wide.text(fig, left + width, bottom + height + .015, '枠は主図範囲', 10, wide.MUTED,
-                  ha='right', gid='wide-locator', zorder=12)
+        wide.text(fig, left, bottom + height + 0.015, '表示位置', 12, wide.MUTED, gid='wide-locator', zorder=12)
+        wide.text(
+            fig,
+            left + width,
+            bottom + height + 0.015,
+            '枠は主図範囲',
+            10,
+            wide.MUTED,
+            ha='right',
+            gid='wide-locator',
+            zorder=12,
+        )
     view = wide.MapView(ax, locator, limits, visible, fixed + extra_obstacles, tuple(frame.places))
     ax._wide_map_view = view
     return view
@@ -184,7 +212,7 @@ def draw_scope(fig, sequences, *, full=(), obstacles=()):
         fitted = _locator_limits(limits, visible, position)
         locator.set_xlim(*fitted[:2])
         locator.set_ylim(*fitted[2:])
-        extent, = [patch for patch in locator.patches if patch.get_gid() == 'preview-main-extent']
+        (extent,) = [patch for patch in locator.patches if patch.get_gid() == 'preview-main-extent']
         extent.set_xy((visible[0], visible[2]))
         extent.set_width(visible[1] - visible[0])
         extent.set_height(visible[3] - visible[2])
@@ -196,6 +224,5 @@ def draw_scope(fig, sequences, *, full=(), obstacles=()):
             label.set_zorder(12)
             if view.locator is not None:
                 left, bottom, width, height = position
-                label.set_position((left + width if label.get_ha() == 'right' else left,
-                                    bottom + height + .015))
+                label.set_position((left + width if label.get_ha() == 'right' else left, bottom + height + 0.015))
     return view

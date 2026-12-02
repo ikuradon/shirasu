@@ -26,8 +26,12 @@ AREA_CREDIT = '情報：みちびき DCX / 区域：気象庁（加工） / 地�
 SECONDARY_COLOUR = '#d1b6f6'
 EVACUATION_COLOUR = '#ffd166'
 LEAVE_COLOUR = '#f5a66b'
-CHANNELS = {dcx.LAlert: 'Lアラート', dcx.JAlert: 'Jアラート',
-            dcx.MTInfo: '自治体からの情報', dcx.OutsideJapan: '海外の災害情報'}
+CHANNELS = {
+    dcx.LAlert: 'Lアラート',
+    dcx.JAlert: 'Jアラート',
+    dcx.MTInfo: '自治体からの情報',
+    dcx.OutsideJapan: '海外の災害情報',
+}
 
 
 def _colour(report):
@@ -52,27 +56,41 @@ def _sidebar(fig, report, plan, *, mode):
             names = tuple(area.name for area in areas)
         else:
             names = (f'{len(areas)}区域', '区域名の一覧は投稿本文を参照')
-        rows.append(wide.Row('通知対象（実線）', names, color=_colour(report))
-                    if plan.additional_ellipse else wide.Row('受信した対象区域', names))
+        rows.append(
+            wide.Row('通知対象（実線）', names, color=_colour(report))
+            if plan.additional_ellipse
+            else wide.Row('受信した対象区域', names)
+        )
     if mode == 'geometry':
         if any(isinstance(item, SecondaryEllipse) for item in plan.geometries):
-            evacuation = any(isinstance(item, SecondaryEllipse) and item.role == 'evacuation_destination'
-                             for item in plan.geometries)
-            rows.extend((wide.Row('主範囲（実線）', color=_colour(report)),
-                         wide.Row('避難先の指定（破線）', ('通報で指定された範囲',), color=EVACUATION_COLOUR)
-                         if evacuation else
-                         wide.Row('第2範囲（破線）', ('個別指示は投稿本文へ',), color=SECONDARY_COLOUR)))
+            evacuation = any(
+                isinstance(item, SecondaryEllipse) and item.role == 'evacuation_destination' for item in plan.geometries
+            )
+            rows.extend(
+                (
+                    wide.Row('主範囲（実線）', color=_colour(report)),
+                    wide.Row('避難先の指定（破線）', ('通報で指定された範囲',), color=EVACUATION_COLOUR)
+                    if evacuation
+                    else wide.Row('第2範囲（破線）', ('個別指示は投稿本文へ',), color=SECONDARY_COLOUR),
+                )
+            )
         elif any(isinstance(item, Ellipse) for item in plan.geometries):
-            rows.append(wide.Row('通知対象（実線）', color=_colour(report))
-                        if plan.additional_ellipse else
-                        wide.Row('地図の表示', ('通報の対象範囲',)))
+            rows.append(
+                wide.Row('通知対象（実線）', color=_colour(report))
+                if plan.additional_ellipse
+                else wide.Row('地図の表示', ('通報の対象範囲',))
+            )
         if any(isinstance(item, Point) for item in plan.geometries):
             rows.append(wide.Row('受信した地点', ('災害中心位置',)))
     if mode != 'topic' and plan.additional_ellipse:
         leave = plan.additional_ellipse.role == 'evacuate_from'
-        rows.append(wide.Row('追加範囲（破線）',
-                             ('範囲から離れる指示' if leave else '範囲へ向かう指示',),
-                             color=LEAVE_COLOUR if leave else EVACUATION_COLOUR))
+        rows.append(
+            wide.Row(
+                '追加範囲（破線）',
+                ('範囲から離れる指示' if leave else '範囲へ向かう指示',),
+                color=LEAVE_COLOUR if leave else EVACUATION_COLOUR,
+            )
+        )
     footnote = None if mode == 'topic' else '詳細・指示内容は投稿本文を参照'
     if mode == 'geometry' and any(isinstance(item, SecondaryEllipse) for item in plan.geometries):
         footnote = '重なる区域は主範囲の指示を優先\n詳細・指示内容は投稿本文を参照'
@@ -82,8 +100,11 @@ def _sidebar(fig, report, plan, *, mode):
 def _nearby_locator(items):
     """An overseas locator shows the surrounding region, not a fixed Japan."""
     lon, lat = items[0].lon, items[0].lat
-    return (np.asarray(((lon - 25, float(base._my(max(-84., lat - 20)))),
-                        (lon + 25, float(base._my(min(84., lat + 20)))))),)
+    return (
+        np.asarray(
+            ((lon - 25, float(base._my(max(-84.0, lat - 20)))), (lon + 25, float(base._my(min(84.0, lat + 20)))))
+        ),
+    )
 
 
 def _additional_ring(plan, reference):
@@ -91,14 +112,22 @@ def _additional_ring(plan, reference):
     if item is None:
         return None
     if not isinstance(item, Ellipse) or item.role not in ('evacuate_from', 'evacuate_to'):
-        raise PreviewFallback('unsupported_geometry', stage='geometry', detail='未対応の追加避難範囲の役割',
-                              technical='Unsupported DCX additional evacuation ellipse')
+        raise PreviewFallback(
+            'unsupported_geometry',
+            stage='geometry',
+            detail='未対応の追加避難範囲の役割',
+            technical='Unsupported DCX additional evacuation ellipse',
+        )
     if isinstance(item.lat, (int, float)) and 85 <= abs(item.lat) <= 90:
         # These are valid transmitted latitudes outside this map projection.
         # ellipse_ring's combined axis/projection error cannot distinguish
         # them from malformed axes, so state the known limitation here.
-        raise PreviewFallback('projection_unavailable', stage='geometry', detail='EX3-EX7: 追加範囲の中心緯度',
-                              technical='Unprojectable MTInfo additional ellipse latitude')
+        raise PreviewFallback(
+            'projection_unavailable',
+            stage='geometry',
+            detail='EX3-EX7: 追加範囲の中心緯度',
+            technical='Unprojectable MTInfo additional ellipse latitude',
+        )
     # EX3-EX7 define an independent centre and ENU frame. A B3 transform
     # about the primary ellipse would change the transmitted region.
     try:
@@ -107,8 +136,7 @@ def _additional_ring(plan, reference):
         # Its failure remains a geometry issue even when the notification
         # target is a municipality rather than the primary ellipse.
         failure = error_reason(error, stage='geometry')
-        raise PreviewFallback(failure.code, stage=failure.stage, detail=failure.detail,
-                              technical=str(error)) from error
+        raise PreviewFallback(failure.code, stage=failure.stage, detail=failure.detail, technical=str(error)) from error
 
 
 def _draw_additional(view, plan, ring):
@@ -116,9 +144,18 @@ def _draw_additional(view, plan, ring):
         colour = LEAVE_COLOUR if plan.additional_ellipse.role == 'evacuate_from' else EVACUATION_COLOUR
         # A destination is a received instruction, not a guarantee of safety.
         # Keep both full boundaries without inventing routes or mixed fills.
-        view.ax.add_patch(Polygon(ring, closed=True, facecolor='none', edgecolor=colour,
-                                  linewidth=2.3, linestyle='--', zorder=5.2,
-                                  gid='dcx-additional-ellipse'))
+        view.ax.add_patch(
+            Polygon(
+                ring,
+                closed=True,
+                facecolor='none',
+                edgecolor=colour,
+                linewidth=2.3,
+                linestyle='--',
+                zorder=5.2,
+                gid='dcx-additional-ellipse',
+            )
+        )
 
 
 def _geometry(fig, report, plan):
@@ -131,13 +168,20 @@ def _geometry(fig, report, plan):
             secondaries.append((item, secondary_ellipse_ring(item, reference=reference)))
         elif isinstance(item, Point) and item.role == 'hazard_center':
             if not -85 < item.lat < 85 or not np.isfinite((item.lon, item.lat)).all():
-                raise PreviewFallback('projection_unavailable', stage='geometry', detail='災害中心位置',
-                                      technical='Unprojectable DCX hazard position')
-            points.append((item.lon + round((reference - item.lon) / 360) * 360,
-                           float(base._my(item.lat))))
+                raise PreviewFallback(
+                    'projection_unavailable',
+                    stage='geometry',
+                    detail='災害中心位置',
+                    technical='Unprojectable DCX hazard position',
+                )
+            points.append((item.lon + round((reference - item.lon) / 360) * 360, float(base._my(item.lat))))
         else:
-            raise PreviewFallback('unsupported_geometry', stage='geometry', detail='未対応の位置・範囲の役割',
-                                  technical='Unsupported DCX geometry role')
+            raise PreviewFallback(
+                'unsupported_geometry',
+                stage='geometry',
+                detail='未対応の位置・範囲の役割',
+                technical='Unsupported DCX geometry role',
+            )
     sequences = (*rings, *(ring for _, ring in secondaries), *((np.asarray(points),) if points else ()))
     if not sequences:
         raise PreviewFallback('no_geometry', stage='geometry', technical='No DCX geometry')
@@ -150,25 +194,49 @@ def _geometry(fig, report, plan):
     for index, (item, ring) in enumerate(secondaries):
         # Do not blend fills into a third apparent warning level in the
         # intersection. The main range's instructions take priority there.
-        view.ax.add_patch(Polygon(ring, closed=True, facecolor='none',
-                                  edgecolor=EVACUATION_COLOUR if item.role == 'evacuation_destination' else SECONDARY_COLOUR,
-                                  linewidth=2.3,
-                                  linestyle='--', zorder=4.9, gid=f'dcx-secondary-ellipse-{index}'))
+        view.ax.add_patch(
+            Polygon(
+                ring,
+                closed=True,
+                facecolor='none',
+                edgecolor=EVACUATION_COLOUR if item.role == 'evacuation_destination' else SECONDARY_COLOUR,
+                linewidth=2.3,
+                linestyle='--',
+                zorder=4.9,
+                gid=f'dcx-secondary-ellipse-{index}',
+            )
+        )
     for index, ring in enumerate(rings):
-        view.ax.add_patch(Polygon(ring, closed=True, facecolor=colour + '24',
-                                  edgecolor=colour, linewidth=2.3,
-                                  linestyle='--' if report.camf.a1 == 3 and not secondaries and additional is None else '-',
-                                  zorder=5, gid=f'dcx-target-ellipse-{index}'))
+        view.ax.add_patch(
+            Polygon(
+                ring,
+                closed=True,
+                facecolor=colour + '24',
+                edgecolor=colour,
+                linewidth=2.3,
+                linestyle='--' if report.camf.a1 == 3 and not secondaries and additional is None else '-',
+                zorder=5,
+                gid=f'dcx-target-ellipse-{index}',
+            )
+        )
     _draw_additional(view, plan, additional)
     for index, point in enumerate(points):
-        view.ax.scatter(*point, marker='x', s=170, linewidth=2.2, color=colour,
-                        zorder=7, gid=f'dcx-hazard-point-{index}')
-    scope = ('通報対象範囲・災害中心位置' if rings and points else
-             '通報の対象範囲 / 災害の被害範囲ではありません' if rings else '受信した災害中心位置')
+        view.ax.scatter(
+            *point, marker='x', s=170, linewidth=2.2, color=colour, zorder=7, gid=f'dcx-hazard-point-{index}'
+        )
+    scope = (
+        '通報対象範囲・災害中心位置'
+        if rings and points
+        else '通報の対象範囲 / 災害の被害範囲ではありません'
+        if rings
+        else '受信した災害中心位置'
+    )
     if secondaries:
-        scope = ('通報の主範囲・避難先の指定'
-                 if any(item.role == 'evacuation_destination' for item, _ in secondaries)
-                 else '通報の主範囲・第2範囲 / 被害範囲ではありません')
+        scope = (
+            '通報の主範囲・避難先の指定'
+            if any(item.role == 'evacuation_destination' for item, _ in secondaries)
+            else '通報の主範囲・第2範囲 / 被害範囲ではありません'
+        )
     if additional is not None:
         scope = '通知対象・追加の避難指示範囲'
     wide.header(fig, report, CHANNELS[type(report)], scope, credit=MAP_CREDIT)
@@ -184,15 +252,26 @@ def _area(fig, report, plan):
             feature = preview_dcx_areas.municipality(area.code)
             features = (feature,) if feature else None
         else:
-            raise PreviewFallback('unknown_area', stage='area', detail='未対応の区域レイヤー',
-                                  technical='Unsupported DCX target area layer')
+            raise PreviewFallback(
+                'unknown_area',
+                stage='area',
+                detail='未対応の区域レイヤー',
+                technical='Unsupported DCX target area layer',
+            )
         if not features:
-            detail = (f'{area.layer}: code={area.code}'
-                      if type(area.code) is int and 0 <= area.code < 10_000_000 else area.layer)
-            raise PreviewFallback('missing_boundary', stage='area', detail=detail,
-                                  technical='A received DCX target area is missing from the pinned map')
+            detail = (
+                f'{area.layer}: code={area.code}'
+                if type(area.code) is int and 0 <= area.code < 10_000_000
+                else area.layer
+            )
+            raise PreviewFallback(
+                'missing_boundary',
+                stage='area',
+                detail=detail,
+                technical='A received DCX target area is missing from the pinned map',
+            )
         for feature in features:
-            parts = cached_geometry.geometry(feature, 'prefectures', 139.)
+            parts = cached_geometry.geometry(feature, 'prefectures', 139.0)
             # Compile each feature before visiting the next one, preserving
             # which invalid boundary is reported first. Only the final cheap
             # concatenation across features remains specific to this render.
@@ -200,7 +279,7 @@ def _area(fig, report, plan):
             sequences.extend(ring for part in parts for ring in part)
     if not sequences:
         raise PreviewFallback('no_area', stage='area', technical='No DCX target areas')
-    additional = _additional_ring(plan, 139.)
+    additional = _additional_ring(plan, 139.0)
     if additional is not None:
         sequences.append(additional)
     # Every component belongs to the received scope. Fit the complete union,
@@ -210,9 +289,16 @@ def _area(fig, report, plan):
     # Japan contains over 114,000 island polygons. Batch by received region,
     # retaining every subpath and hole without allocating one artist per island.
     for code, parts in paths.items():
-        view.ax.add_patch(PathPatch(Path.make_compound_path(*parts),
-                                   facecolor=colour + '24', edgecolor=colour,
-                                   linewidth=1.4, zorder=5, gid=f'region-area-dcx-{code}'))
+        view.ax.add_patch(
+            PathPatch(
+                Path.make_compound_path(*parts),
+                facecolor=colour + '24',
+                edgecolor=colour,
+                linewidth=1.4,
+                zorder=5,
+                gid=f'region-area-dcx-{code}',
+            )
+        )
     _draw_additional(view, plan, additional)
     scope = '通知対象・追加の避難指示範囲' if additional is not None else '受信した通報の対象区域'
     wide.header(fig, report, CHANNELS[type(report)], scope, credit=AREA_CREDIT)
@@ -220,37 +306,44 @@ def _area(fig, report, plan):
 
 
 def _topic(fig, report, plan):
-    wide.header(fig, report, CHANNELS[type(report)], '詳細・指示内容は投稿本文を参照',
-                credit='情報：みちびき DCX')
+    wide.header(fig, report, CHANNELS[type(report)], '詳細・指示内容は投稿本文を参照', credit='情報：みちびき DCX')
     colour = _colour(report)
-    centre = (.375, .54)
+    centre = (0.375, 0.54)
     # A fixed information symbol carries no geographic or severity meaning.
-    fig.add_artist(SymbolEllipse(centre, .10, .10 * wide.WIDTH / wide.HEIGHT, transform=fig.transFigure,
-                          facecolor='none', edgecolor=colour, linewidth=2.2,
-                          gid='dcx-topic-symbol'))
+    fig.add_artist(
+        SymbolEllipse(
+            centre,
+            0.10,
+            0.10 * wide.WIDTH / wide.HEIGHT,
+            transform=fig.transFigure,
+            facecolor='none',
+            edgecolor=colour,
+            linewidth=2.2,
+            gid='dcx-topic-symbol',
+        )
+    )
     wide.text(fig, *centre, 'i', 49, colour, ha='center', va='center', bold=True)
     for size in (48, 42, 36, 30, 25, 21):
-        lines = wide._wrap(fig, plan.headline, size, wide.WIDTH * .63, True)
+        lines = wide._wrap(fig, plan.headline, size, wide.WIDTH * 0.63, True)
         if len(lines) <= 2:
             break
     else:
-        raise PreviewFallback('layout_unavailable', stage='layout', detail='DCXトピック見出し',
-                              technical='DCX topic title does not fit')
+        raise PreviewFallback(
+            'layout_unavailable', stage='layout', detail='DCXトピック見出し', technical='DCX topic title does not fit'
+        )
     for index, line in enumerate(lines):
-        wide.text(fig, .375, .365 - index * .075, line, size,
-                  ha='center', va='center', bold=True, gid='dcx-topic')
+        wide.text(fig, 0.375, 0.365 - index * 0.075, line, size, ha='center', va='center', bold=True, gid='dcx-topic')
     _sidebar(fig, report, plan, mode='topic')
 
 
 def draw_dcx(fig, reports):
     reports = tuple(reports)
     plan = dcx_plan(reports)
-    report, = reports
+    (report,) = reports
     # Record only decisions needed to reach the selected mode. For example,
     # an absent administrative fallback is irrelevant when geometry succeeds.
     reasons = [item for item in plan.reasons if item.stage == 'selection']
-    candidates = (('geometry', plan.geometries, _geometry),
-                  ('area', plan.areas, _area), ('topic', True, _topic))
+    candidates = (('geometry', plan.geometries, _geometry), ('area', plan.areas, _area), ('topic', True, _topic))
     for mode, available, draw in candidates:
         if not available:
             reasons.extend(item for item in plan.reasons if item.stage == mode)
@@ -268,8 +361,9 @@ def draw_dcx(fig, reports):
                 # every failed candidate even though this drawer cannot return
                 # a plan; arbitrary exception text stays technical-only.
                 last = reasons[-1]
-                raise PreviewFallback(last.code, stage=last.stage, detail=last.detail,
-                                      previous_reasons=reasons[:-1], technical=str(error)) from error
+                raise PreviewFallback(
+                    last.code, stage=last.stage, detail=last.detail, previous_reasons=reasons[:-1], technical=str(error)
+                ) from error
         else:
             return replace(plan, scope_kind=mode, reasons=unique_reasons(reasons))
 

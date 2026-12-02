@@ -44,14 +44,20 @@ def _load_wards():
     features = {}
     for feature in collection['features']:
         code = int(feature['properties']['code'])
-        if (code in features or feature.get('type') != 'Feature'
-                or feature['geometry']['type'] not in ('Polygon', 'MultiPolygon')):
+        if (
+            code in features
+            or feature.get('type') != 'Feature'
+            or feature['geometry']['type'] not in ('Polygon', 'MultiPolygon')
+        ):
             raise RuntimeError('Duplicate or invalid DCX ward feature')
         features[code] = feature
     manifest = json.loads((ASSETS / 'dcx_wards_manifest.json').read_text())['dcx_wards.geojson.zlib']
-    if (len(features) != 171 or set(features) != set(manifest['codes'])
-            or len(raw) != manifest['uncompressed_bytes']
-            or not set(features).isdisjoint(ash_map._municipalities())):
+    if (
+        len(features) != 171
+        or set(features) != set(manifest['codes'])
+        or len(raw) != manifest['uncompressed_bytes']
+        or not set(features).isdisjoint(ash_map._municipalities())
+    ):
         raise RuntimeError('Invalid or overlapping DCX ward coverage')
     return features
 
