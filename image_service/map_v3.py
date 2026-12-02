@@ -15,10 +15,9 @@ from matplotlib.colors import to_rgba
 from matplotlib.patches import Rectangle
 import numpy as np
 
-from image_service import map_base_v3 as terrain
 from image_service import region_map as style
 from image_service import render as base
-
+from image_service import map_base_v3 as terrain
 
 ASSETS = Path(__file__).parent / 'assets' / 'v3'
 LAYERS = ('weather', 'eew')

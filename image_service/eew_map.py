@@ -13,6 +13,7 @@ The fixed depth 10 km and magnitude 1.0 are not estimated earthquake values.
 from dataclasses import dataclass
 from datetime import datetime
 
+from azarashi.reports import dcr
 from azarashi.definitions.qzss.dcr.depth_of_hypocenter import depth_of_hypocenter
 from azarashi.definitions.qzss.dcr.eew_forecast_region import eew_forecast_region
 from azarashi.definitions.qzss.dcr.eew_magnitude import eew_magnitude
@@ -22,10 +23,8 @@ from azarashi.definitions.qzss.dcr.long_period_ground_motion_upper_limit import 
 from azarashi.definitions.qzss.dcr.notification_on_disaster_prevention import notification_on_disaster_prevention
 from azarashi.definitions.qzss.dcr.seismic_intensity_lower_limit import seismic_intensity_lower_limit
 from azarashi.definitions.qzss.dcr.seismic_intensity_upper_limit import seismic_intensity_upper_limit
-from azarashi.reports import dcr
 
 from image_service.regional_reports import RegionMap, RegionNotice, _date, _reports
-
 
 WARNING_COLOR = '#ffce6c'
 
