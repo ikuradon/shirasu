@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import hashlib
 import json
 from types import SimpleNamespace
+from typing import NamedTuple
 
 from azarashi.definitions.qzss.dcr.information_serial_code import information_serial_code
 from azarashi.definitions.qzss.dcr.information_type import information_type
@@ -50,6 +51,17 @@ def _group_key(issued, classification, information, serial, total):
     return hashlib.sha256(json.dumps(fields, separators=(',', ':')).encode()).hexdigest()
 
 
+class PageMetadata(NamedTuple):
+    group_key: str
+    issued_at: float
+    classification: int
+    information: int
+    serial: int
+    page: int
+    total: int
+    received_ms: int
+
+
 def _metadata(report):
     if not isinstance(report, NankaiTroughEarthquake):
         raise ValueError('Not a Nankai report')
@@ -64,9 +76,9 @@ def _metadata(report):
         if not isinstance(value, datetime) or value.utcoffset() is None:
             raise ValueError('A timezone-aware report time is required')
     issued = report.report_time.astimezone(UTC)
-    return (_group_key(issued, classification, information, serial, total),
-            issued.timestamp(), classification, information, serial, page, total,
-            round(report.timestamp.timestamp() * 1000))
+    return PageMetadata(_group_key(issued, classification, information, serial, total),
+                        issued.timestamp(), classification, information, serial, page, total,
+                        round(report.timestamp.timestamp() * 1000))
 
 
 @dataclass(frozen=True)
@@ -246,23 +258,27 @@ class NankaiCollector:
         with self.connection:
             self._maintain(now)
             self.outbox.maintain_in_transaction(now)
-            known = self._group(metadata[0])
-            # Never turn a previously signed page into a second publication.
+            known = self._group(metadata.group_key)
+            # Never turn a page already saved in the Outbox (sent or not) into
+            # a second publication.
             if self.outbox.refresh_in_transaction(key, now):
-                return self._accept_signed(known, metadata, now)
-            return self._seen_outcome(key, known, metadata, now) or self._collect(report, key, known, metadata, now)
+                return self._accept_saved(known, metadata, now)
+            outcome = self._seen_outcome(key, known, metadata, now)
+            if outcome is not None:
+                return outcome
+            return self._collect(report, key, known, metadata, now)
 
-    def _accept_signed(self, known, metadata, now):
-        """A page already posted on its own: mark the entire issuance as legacy.
+    def _accept_saved(self, known, metadata, now):
+        """A page already saved in the Outbox on its own: mark the entire issuance as legacy.
 
-        This holds even if its other pages were buffered before the previously
-        posted one arrived.
+        This holds even if its other pages were buffered before the saved one
+        arrived.
         """
-        group, issued, classification, information, serial, _, total, _ = metadata
+        group, issued, information = metadata.group_key, metadata.issued_at, metadata.information
         if known is not None and known['state'] == 'failed':
-            return 'duplicate'  # A page already posted singly after a failed summary.
-        self._supersede(classification, issued, information)
-        self._store_group(group, issued, classification, information, serial, total, now)
+            return 'duplicate'  # A page already saved singly after a failed summary.
+        self._supersede(metadata.classification, issued, information)
+        self._store_group(group, issued, metadata.classification, information, metadata.serial, metadata.total, now)
         self.connection.execute('''
             UPDATE nankai_groups SET legacy=1,state='done',deadline=NULL WHERE identity=? AND group_key=?
         ''', (self.identity, group))
@@ -271,7 +287,7 @@ class NankaiCollector:
 
     def _seen_outcome(self, key, known, metadata, now):
         """The outcome for a page that is already decided, or None to collect it."""
-        group, issued, classification, information, _, _, _, _ = metadata
+        group, issued, information = metadata.group_key, metadata.issued_at, metadata.information
         if known is not None and (known['legacy'] or known['state'] in ('superseded','cancelled','expired')):
             self._touch_group(group, now)
             return 'duplicate'
@@ -279,7 +295,7 @@ class NankaiCollector:
             SELECT 1 FROM nankai_groups
             WHERE identity=? AND classification=?
             AND (issued_at>? OR (issued_at=? AND information_type>?)) LIMIT 1
-        ''', (self.identity, classification, issued, issued, information)).fetchone()
+        ''', (self.identity, metadata.classification, issued, issued, information)).fetchone()
         if obsolete:
             return 'duplicate'
         existing = self.connection.execute('''
@@ -297,7 +313,8 @@ class NankaiCollector:
         return None
 
     def _collect(self, report, key, known, metadata, now):
-        group, issued, classification, information, serial, page, total, received_ms = metadata
+        group, issued, information, page = metadata.group_key, metadata.issued_at, metadata.information, metadata.page
+        classification = metadata.classification
         generation = known['generation'] if known is not None else 0
         conflict = self.connection.execute('''
             SELECT 1 FROM nankai_reports
@@ -319,7 +336,7 @@ class NankaiCollector:
         if self.outbox.pending_count() - released >= self.outbox.max_pending:
             return 'full'
         self._supersede(classification, issued, information)
-        self._store_group(group, issued, classification, information, serial, total, now)
+        self._store_group(group, issued, classification, information, metadata.serial, metadata.total, now)
         if conflict:
             generation += 1
             self._restart(group, generation, information, now)
@@ -332,7 +349,7 @@ class NankaiCollector:
                 text=excluded.text,nmea=excluded.nmea,received_ms=excluded.received_ms,
                 created_at=excluded.created_at,last_seen=excluded.last_seen,state='pending'
         ''', (self.identity, key, group, generation, page, report.text_information,
-              report.nmea, received_ms, now, now))
+              report.nmea, metadata.received_ms, now, now))
         return 'buffered'
 
     def _restart(self, group, generation, information, now):
@@ -539,10 +556,8 @@ def nankai_page_message(batch, page, text, nmea):
 
 def late_page_message(report):
     """A page that arrived after its text's summary failed, without the decoder's assembly."""
-    _, issued, classification, information, serial, page, total, _ = _metadata(report)
-    issuance = SimpleNamespace(issued_at=issued, classification=classification, information=information,
-                               serial=serial, total=total)
-    return nankai_page_message(issuance, page, report.text_information, report.nmea)
+    metadata = _metadata(report)
+    return nankai_page_message(metadata, metadata.page, report.text_information, report.nmea)
 
 
 def nankai_summary(batch):
