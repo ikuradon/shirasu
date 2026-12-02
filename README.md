@@ -31,8 +31,13 @@ test -e secrets/shirasu_nsec || ( umask 077; read -rs nsec && printf '%s\n' "$ns
 `.env`の`SHIRASU_RELAY_URLS`に投稿先リレーを設定し、`COMPOSE_FILE=compose.yaml:compose.secrets.yaml`の行を有効にします。
 既存の`config.py`がある場合はそのまま使えます（非推奨。[移行手順](docs/operations.md#configpyから環境変数への移行)）。
 
+コンテナは非rootのUID 10001で動きます。初回は、ビルドしたあと[所有者の設定](docs/operations.md#所有者の設定)の
+ブロックで`backups/`・`config.py`・`secrets/`を10001が使えるようにしてから起動します。
+
 ```sh
-docker compose up -d --build
+docker compose build
+# ここで docs/operations.md の「所有者の設定」のブロックを実行する
+docker compose up -d --no-build
 docker compose logs --tail 50 -f shirasu
 ```
 

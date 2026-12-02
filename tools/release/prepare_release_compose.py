@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
-from tools.release.layout import commands, healthchecks, is_legacy
+from tools.release.layout import RUNTIME_USER, commands, healthchecks, is_legacy
 from tools.release.prepare_release_candidate import verify_bundle
 
 
@@ -58,7 +58,15 @@ def _docker(arguments, *, input=None):
     return result.stdout
 
 
-def inspect_image(image, *, legacy=False):
+ROOT_USERS = (None, '', 'root', '0')
+
+
+def runtime_users(manifest):
+    """Schema 5 receivers run as the fixed non-root user; older ones as root."""
+    return (RUNTIME_USER,) if manifest['schema_version'] >= 5 else ROOT_USERS
+
+
+def inspect_image(image, *, legacy=False, users=(RUNTIME_USER,)):
     if (not isinstance(image, str) or len(image) > 512
             or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:/@-]*', image) is None):
         raise ValueError('Expected a local Docker image reference')
@@ -75,7 +83,7 @@ def inspect_image(image, *, legacy=False):
     if not isinstance(image_id, str) or IMAGE_ID.fullmatch(image_id) is None:
         raise ValueError('Docker did not return a full image ID')
     if (workdir != '/app' or command != commands(legacy)['shirasu']
-            or entrypoint not in (None, []) or user not in (None, '', 'root', '0')
+            or entrypoint not in (None, []) or user not in users
             or volumes not in (None, {})):
         raise ValueError('Receiver image startup configuration differs from the candidate Dockerfile')
     return image_id
@@ -112,7 +120,7 @@ def prepare(bundle, image, output):
         raise FileExistsError('Compose override already exists: ' + str(output))
     manifest = verify_bundle(bundle)
     legacy = is_legacy(manifest)
-    image_id = inspect_image(image, legacy=legacy)
+    image_id = inspect_image(image, legacy=legacy, users=runtime_users(manifest))
     expected = {name.removeprefix('receiver/'): digest
                 for name, digest in manifest['files'].items() if name.startswith('receiver/')}
     result = json.loads(_docker(

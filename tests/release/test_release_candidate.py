@@ -19,10 +19,12 @@ from tools.release import prepare_release_candidate as candidate
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = {'commit': 'a' * 40, 'working_tree': True}
 # SHA-256 of the sorted, newline-joined file paths in published candidate
-# manifests: flat schema 1 from images-v5-r1/r2, schema 3 from images-v5-r3 to r6.
+# manifests: flat schema 1 from images-v5-r1/r2, schema 3 from images-v5-r3 to r6,
+# schema 4 from images-v5-r7.
 PUBLISHED_PATHS_SHA256 = {
     'flat': 'c14966a72d52e8008c2d425a55f4df011fca796184d2cdcb389a2d1da800dad2',
     3: '875c45e146ab1d2602ec2c0baa9e4136623dd548114fa1414b745ec35d7cc7a8',
+    4: '8ae4987a31bf31b9a9828885d5bf8967f85f58c27705da2e8af0b78c63dc3948',
 }
 
 
@@ -79,7 +81,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         result = candidate.verify_bundle(self.output)
         self.assertEqual(result['source'], SOURCE)
         self.assertEqual((result['schema_version'], result['candidate_version'], result['rollback_version']),
-                         (4, 'v5', 'v4'))
+                         (5, 'v5', 'v4'))
         actual = {str(path.relative_to(self.output)) for path in self.output.rglob('*') if path.is_file()}
         self.assertEqual(actual, set(result['files']) | {candidate.MANIFEST_NAME})
         self.assertEqual(result['manifest_sha256'], hashlib.sha256(
@@ -96,9 +98,16 @@ class ReleaseCandidateTests(unittest.TestCase):
                          (self.source / 'requirements/receiver.txt').read_bytes())
         self.assertEqual((self.output / 'images/requirements.txt').read_bytes(),
                          (self.source / 'image_service/requirements.txt').read_bytes())
+        # The receiver package is the production image's /app: no test-only
+        # files, but the build inputs a restored candidate must reproduce.
+        self.assertFalse((self.output / 'receiver/requirements/test.txt').exists())
+        self.assertFalse((self.output / 'receiver/tests').exists())
+        for name in ('Dockerfile', '.dockerignore'):
+            self.assertTrue((self.output / 'receiver' / name).is_file())
 
     def test_retained_schema_bundles_verify_without_rewriting_or_extending_them(self):
-        for legacy, schema, count in ((True, 1, 121), (False, 1, 130), (False, 2, 136), (False, 3, 138)):
+        for legacy, schema, count in ((True, 1, 121), (False, 1, 130), (False, 2, 136), (False, 3, 138),
+                                      (False, 4, 135)):
             with self.subTest(flat=legacy, schema=schema):
                 output = self.root / (('flat' if legacy else 'packaged') + str(schema))
                 files = {}
@@ -331,7 +340,8 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
     def test_manifest_types_duplicate_keys_and_excess_size_fail_closed(self):
         self.make()
         original = self.manifest()
-        for changed in ({'schema_version': True}, {'schema_version': 5}, {'candidate_version': 'v6'},
+        for changed in ({'schema_version': True}, {'schema_version': 6}, {'schema_version': 4},
+                        {'candidate_version': 'v6'},
                         {'rollback_version': 'v5'}, {'files': []},
                         {'source': {'commit': 'a' * 40, 'working_tree': 1}},
                         {'source': {'commit': None, 'working_tree': False}},
