@@ -380,11 +380,7 @@ class Service:
             self.typhoons.maintain(now)
         result = self.nankai.accept(report, now)
         if result not in ('immediate', 'page'):
-            if result == 'full':
-                self._full()
-            elif result == 'buffered':
-                self.wake.set()
-            return result
+            return self._collected(result)
         # A later page of a text whose summary failed is posted on its own,
         # without the decoder's shared assembly of earlier pages.
         page = result == 'page'
@@ -396,11 +392,22 @@ class Service:
             if result == 'text':
                 include_image = False
             elif result != 'immediate':
-                if result == 'full':
-                    self._full()
-                elif result == 'buffered':
-                    self.wake.set()
-                return result
+                return self._collected(result)
+        event = self._report_event(report, page, include_image)
+        if event is None:
+            return 'failed'
+        return self._enqueue(report, report_key(report), event, now)
+
+    def _collected(self, result):
+        """Act on a collector's answer for a report it kept (or refused as full)."""
+        if result == 'full':
+            self._full()
+        elif result == 'buffered':
+            self.wake.set()
+        return result
+
+    def _report_event(self, report, page, include_image):
+        """Sign one report on its own, falling back to plain text; None when it cannot be published."""
         entries: tuple = ()
         if self.images is not None and include_image:
             # On failure _build_event records the error and preserves the text.
@@ -419,14 +426,35 @@ class Service:
             except Exception:
                 logger.exception('Report discarded report=%s; it cannot be published', type(report).__name__)
                 self._count('discarded_reports')
-                return 'failed'
-        return self._enqueue(report, report_key(report), event, now)
+                return None
+        return event
 
     async def publish_one(self):
         now = self.clock()
         self.nankai.maintain(now)
         if self.typhoons is not None:
             self.typhoons.maintain(now)
+        self._summarize_nankai(now)
+        if self.typhoons is not None:
+            self._summarize_typhoons(self.typhoons)
+        maintenance = self.outbox.maintain(self.clock())
+        if maintenance['expired']:
+            logger.warning('Expired %s undelivered reports; retry deadline reached', maintenance['expired'])
+        record = self.outbox.next_due(self.clock())
+        if record is None:
+            return False
+        event = _verified_event(record)
+        if event is None:
+            # A damaged saved event can never be sent; resending would hold
+            # every later report behind it, and backups could not verify it.
+            self.outbox.mark_corrupt(record['key'], self.clock())
+            logger.error('Invalid signed event in outbox event=%s; quarantined', record['event_id'])
+            return True
+        await self._send(record, event)
+        return True
+
+    def _summarize_nankai(self, now):
+        """Sign the first due Nankai summary into the outbox, if any."""
         batch = None
         if now >= self.signing_retry_at.get('Nankai', 0):
             batch = self.nankai.due(now)
@@ -444,35 +472,22 @@ class Service:
             self._summarize(self.nankai, batch, lambda: nankai_summary(batch), entries,
                             lambda row: nankai_page_message(batch, row['page'], row['text'], row['nmea']),
                             'Nankai', now)
-        if self.typhoons is not None:
-            batch = None
-            if self.clock() >= self.signing_retry_at.get('typhoon', 0):
-                batch = self.typhoons.due(self.clock())
-                if batch is None:  # Idle: forget this kind's waiting-summary log markers.
-                    self._forget_full_summaries('typhoon')
-            if batch is not None:
-                self._summarize(
-                    self.typhoons, batch, lambda: typhoon_summary(batch.reports, update=batch.update),
-                    batch.entries, lambda row: self._text(azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(
-                        row['received_ms'] / 1000, UTC))), 'typhoon', self.clock())
-        maintenance = self.outbox.maintain(self.clock())
-        if maintenance['expired']:
-            logger.warning('Expired %s undelivered reports; retry deadline reached', maintenance['expired'])
-        record = self.outbox.next_due(self.clock())
-        if record is None:
-            return False
-        try:
-            event = Event.from_json(record['event_json'])
-            valid = (event.id().to_hex() == record['event_id'] and event.verify()
-                     and event.author().to_hex() == record['identity'])
-        except Exception:
-            valid = False
-        if not valid:
-            # A damaged saved event can never be sent; resending would hold
-            # every later report behind it, and backups could not verify it.
-            self.outbox.mark_corrupt(record['key'], self.clock())
-            logger.error('Invalid signed event in outbox event=%s; quarantined', record['event_id'])
-            return True
+
+    def _summarize_typhoons(self, typhoons):
+        """Sign the first due typhoon summary into the outbox, if any."""
+        batch = None
+        if self.clock() >= self.signing_retry_at.get('typhoon', 0):
+            batch = typhoons.due(self.clock())
+            if batch is None:  # Idle: forget this kind's waiting-summary log markers.
+                self._forget_full_summaries('typhoon')
+        if batch is not None:
+            self._summarize(
+                typhoons, batch, lambda: typhoon_summary(batch.reports, update=batch.update),
+                batch.entries, lambda row: self._text(azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(
+                    row['received_ms'] / 1000, UTC))), 'typhoon', self.clock())
+
+    async def _send(self, record, event):
+        """Send the outbox head once and record the outcome."""
         try:
             await self.nostr.send(event)
         except RejectedError as error:
@@ -501,7 +516,6 @@ class Service:
             self.state['last_published'] = self.clock()
             self.state['last_delivery_error'] = None
             logger.info('Published event=%s', record['event_id'])
-        return True
 
     async def publisher(self):
         while not self.stop.is_set():
@@ -567,6 +581,37 @@ class Service:
                 await asyncio.wait_for(self.stop.wait(), timeout=10)
 
 
+def _verified_event(record):
+    """The saved event when its ID, signature and author match the record, else None."""
+    try:
+        event = Event.from_json(record['event_json'])
+        valid = (event.id().to_hex() == record['event_id'] and event.verify()
+                 and event.author().to_hex() == record['identity'])
+    except Exception:
+        valid = False
+    return event if valid else None
+
+
+def _receive_on_loop(service, loop, thread_stop):
+    """The receiver thread's callback: run accept on the loop that owns the service state and database."""
+    async def accept_on_loop(report):
+        return service.accept(report)
+
+    def receive(report):
+        future = asyncio.run_coroutine_threadsafe(accept_on_loop(report), loop)
+        while True:
+            try:
+                return future.result(timeout=0.5)
+            except FutureTimeout:
+                if future.done():
+                    return future.result()
+                if thread_stop.is_set():
+                    future.cancel()
+                    return
+
+    return receive
+
+
 async def run(settings, stop=None):
     stop = stop or asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -580,25 +625,8 @@ async def run(settings, stop=None):
                               typhoon_wait_seconds=settings.typhoon_wait_seconds,
                               nankai_wait_seconds=settings.nankai_wait_seconds)
             thread_stop = threading.Event()
-
-            async def accept_on_loop(report):
-                # Run accept on the loop that owns the service state and database.
-                return service.accept(report)
-
-            def receive(report):
-                future = asyncio.run_coroutine_threadsafe(accept_on_loop(report), loop)
-                while True:
-                    try:
-                        return future.result(timeout=0.5)
-                    except FutureTimeout:
-                        if future.done():
-                            return future.result()
-                        if thread_stop.is_set():
-                            future.cancel()
-                            return
-
             receiver = GpsdReceiver(
-                settings.gpsd_host, settings.gpsd_port, receive,
+                settings.gpsd_host, settings.gpsd_port, _receive_on_loop(service, loop, thread_stop),
                 lambda connected, error: loop.call_soon_threadsafe(service.receiver_state, connected, error),
                 thread_stop, read_timeout=settings.read_timeout,
             )
