@@ -32,6 +32,7 @@ class ImageAppTests(unittest.TestCase):
         self.enterContext(patch.dict('os.environ', {'SHIRASU_IMAGE_KEYS': json.dumps({'k1': KEY.hex()})}))
         self.path = protocol.make_path(RECORDS, 'k1', KEY, version='v1')
         self.etag = '"' + hashlib.sha256(PNG).hexdigest() + '"'
+        self.addCleanup(app_module.preload.note_render, False)
 
     def request(self, path, **environ):
         response = {}

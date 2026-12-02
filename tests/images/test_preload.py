@@ -29,6 +29,9 @@ class PreloadTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(preload._ready.set)
         self.addCleanup(setattr, preload, '_failed', False)
+        # Other tests may call the app on this thread and leave its mark.
+        preload.note_render(False)
+        self.addCleanup(preload.note_render, False)
 
     def test_every_cached_map_loader_is_preloaded(self):
         loaded = {(module, function) for module, function, _ in preload.loaders(ALL)}
