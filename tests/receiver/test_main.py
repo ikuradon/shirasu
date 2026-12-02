@@ -175,19 +175,13 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         main.logger.error.assert_called_once()
         self.assertIn('Removed %s damaged saved %s reports', main.logger.error.call_args.args[0])
 
-    def test_failed_collection_keeps_its_reports_when_the_signer_itself_fails(self):
-        collector = Mock(fail=Mock(side_effect=RuntimeError('signer unavailable')))
-        self.service._fail_batch(collector, SimpleNamespace(key='batch'), Mock(), 'Nankai', 50.0)
-        self.assertEqual(self.service.state['last_signing_error'], 'RuntimeError: signer unavailable')
-        self.assertEqual(self.service.signing_retry_at['Nankai'], 51.0)
-        self.assertNotIn('text_fallbacks', self.service.state)
-        self.assertNotIn('discarded_reports', self.service.state)
-        self.assertFalse(self.service.wake.is_set())
-        collector.fail.side_effect = sqlite3.OperationalError('disk I/O error')
-        # Storage failures are not signing failures: they stop the service.
+    def test_storage_failure_while_failing_a_collection_stops_the_service(self):
+        collector = Mock(fail=Mock(side_effect=sqlite3.OperationalError('disk I/O error')))
+        # Storage failures are not signing failures: they propagate and stop the service.
         with self.assertRaises(sqlite3.OperationalError):
             self.service._fail_batch(collector, SimpleNamespace(key='batch'), Mock(), 'Nankai', 52.0)
-        self.assertEqual(self.service.signing_failures['Nankai'], 1)
+        self.assertNotIn('Nankai', self.service.signing_failures)
+        self.assertIsNone(self.service.state['last_signing_error'])
 
     def test_status_is_saved_in_one_transaction(self):
         self.service.state['last_received'] = 5.0
@@ -816,6 +810,31 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.service.publish_one())
         self.assertIsNone(self.service.state['last_signing_error'])
         self.assertIn('受信した2時点', self.nostr.send.await_args.args[0].content())
+
+    async def test_failed_summary_keeps_its_points_while_the_signer_fails(self):
+        for report in self.typhoons:
+            self.service.accept(report)
+        self.clock.now += 180
+        build_event = self.nostr.build_event.side_effect
+        self.nostr.build_event.side_effect = RuntimeError('signer unavailable')
+        with patch('shirasu.service.typhoon_summary', side_effect=ValueError('broken summary')):
+            self.assertFalse(await self.service.publish_one())
+        # Signing each point failed, so the collection and its points stay saved.
+        self.assertEqual(self.service.typhoons.pending_count(), 2)
+        self.assertEqual(self.outbox.connection.execute('SELECT COUNT(*) FROM events').fetchone()[0], 0)
+        self.assertEqual(self.service.state['last_signing_error'], 'RuntimeError: signer unavailable')
+        self.assertNotIn('discarded_reports', self.service.state)
+        self.assertNotIn('text_fallbacks', self.service.state)
+        self.nostr.build_event.side_effect = build_event
+        self.clock.now += 1
+        with patch('shirasu.service.typhoon_summary', side_effect=ValueError('broken summary')):
+            self.assertTrue(await self.service.publish_one())
+        self.assertTrue(await self.service.publish_one())
+        self.assertFalse(await self.service.publish_one())
+        contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
+        self.assertCountEqual(contents, [main.report_message(report) for report in self.typhoons])
+        self.assertIsNone(self.service.state['last_signing_error'])
+        self.assertEqual(self.service.typhoons.pending_count(), 0)
 
     def test_signing_failure_stays_reported_until_every_kind_recovers(self):
         self.service._signing_failed('Nankai', RuntimeError('signer unavailable'), self.clock())

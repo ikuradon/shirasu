@@ -25,8 +25,12 @@ class TemporaryState(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.path = self.root / 'state.sqlite3'
         self.backups = self.root / 'backups'
+        # Fix every setting main() reads, whatever the environment running the tests holds.
         self.enterContext(patch.dict(os.environ, {'SHIRASU_STATE_PATH': str(self.path),
-                                                  'SHIRASU_BACKUP_DIR': str(self.backups)}))
+                                                  'SHIRASU_BACKUP_DIR': str(self.backups),
+                                                  'SHIRASU_BACKUP_INTERVAL_SECONDS': '3600',
+                                                  'SHIRASU_BACKUP_KEEP_COUNT': '168',
+                                                  'SHIRASU_LOG_LEVEL': 'INFO'}))
         self.enterContext(patch('logging.basicConfig'))
 
     def save_backup_status(self, now, **values):
@@ -163,17 +167,19 @@ class MetricsMainTests(TemporaryState):
             thread.start()
             self.assertTrue(started.wait(5))
             server = server_holder['server']
-            self.assertEqual(server.collector.path, str(self.path))
-            self.assertEqual(server.collector.backup_dir, str(self.backups))
-            connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
-            connection.request('GET', '/healthz')
-            self.assertEqual(connection.getresponse().read(), b'ok\n')
-            connection.close()
-            self.assertIn(signal.SIGTERM, handlers)
-            with self.assertRaises(KeyboardInterrupt):
-                handlers[signal.SIGTERM](signal.SIGTERM, None)
-            server.shutdown()
-            thread.join(5)
+            try:
+                self.assertEqual(server.collector.path, str(self.path))
+                self.assertEqual(server.collector.backup_dir, str(self.backups))
+                connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+                self.addCleanup(connection.close)
+                connection.request('GET', '/healthz')
+                self.assertEqual(connection.getresponse().read(), b'ok\n')
+                self.assertIn(signal.SIGTERM, handlers)
+                with self.assertRaises(KeyboardInterrupt):
+                    handlers[signal.SIGTERM](signal.SIGTERM, None)
+            finally:
+                server.shutdown()
+                thread.join(5)
         self.assertFalse(thread.is_alive())
         self.assertEqual(result, {'code': 0})
         self.assertIn(f'Metrics listening on 127.0.0.1:{server.server_port}', logs.output[0])

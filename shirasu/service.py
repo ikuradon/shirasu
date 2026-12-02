@@ -326,6 +326,8 @@ class Service:
 
         A waiting summary whose collection expired or was replaced is never
         completed under its key again; without this its key would stay forever.
+        While other collections of the kind keep waiting, such a key stays until
+        the kind is idle again (nothing due); it is only a log-once marker.
         """
         self.full_summaries = {entry for entry in self.full_summaries if entry[0] != label}
 
@@ -428,7 +430,7 @@ class Service:
         batch = None
         if now >= self.signing_retry_at.get('Nankai', 0):
             batch = self.nankai.due(now)
-            if batch is None:
+            if batch is None:  # Idle: forget this kind's waiting-summary log markers.
                 self._forget_full_summaries('Nankai')
         if batch is not None:
             entries = ()
@@ -446,7 +448,7 @@ class Service:
             batch = None
             if self.clock() >= self.signing_retry_at.get('typhoon', 0):
                 batch = self.typhoons.due(self.clock())
-                if batch is None:
+                if batch is None:  # Idle: forget this kind's waiting-summary log markers.
                     self._forget_full_summaries('typhoon')
             if batch is not None:
                 self._summarize(
