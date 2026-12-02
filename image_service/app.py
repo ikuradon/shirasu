@@ -4,6 +4,7 @@ import hashlib
 from importlib import import_module
 import os
 
+from image_service import preload
 from shirasu.images.protocol import (
     MAX_PATH_LENGTH,
     SUPPORTED_VERSIONS,
@@ -40,6 +41,12 @@ def app(environ, start_response):
     except ValueError:
         return error('503 Service Unavailable', 'image service is not configured')
     if path == '/healthz':
+        state = preload.status()
+        if state == 'loading':
+            # Images are still served meanwhile; the first ones just wait for the data.
+            return error('503 Service Unavailable', 'renderer is loading map data', [('Retry-After', '10')])
+        if state == 'failed':
+            return error('503 Service Unavailable', 'renderer is unavailable')
         try:
             for version, module in RENDERERS.items():
                 renderer = import_module(module)

@@ -37,12 +37,15 @@ def main():
         env=dict(os.environ, SHIRASU_IMAGE_KEYS=json.dumps({'check': key.hex()})))
     try:
         status = None
-        for _ in range(120):
+        # The server answers 503 while it preloads map data (about 20 s).
+        for _ in range(240):
             try:
                 status, _, _ = get('/healthz')
-                break
             except OSError:
-                time.sleep(0.5)
+                status = None
+            if status not in (None, 503):
+                break
+            time.sleep(0.5)
         if status != 200:
             raise SystemExit('/healthz returned ' + str(status))
         checked = []
