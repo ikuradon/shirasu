@@ -101,7 +101,7 @@ def _integer(value, maximum, label):
     return value
 
 
-def _nmea(value):
+def validate_nmea(value):
     if not isinstance(value, str) or len(value) != 76 or _NMEA.fullmatch(value) is None:
         raise ProtocolError('Invalid QZQSM sentence')
     checksum = 0
@@ -112,7 +112,7 @@ def _nmea(value):
     return value
 
 
-def _records(reports):
+def image_records(reports):
     records: list[tuple[str, int]] = []
     try:
         iterator = iter(reports)
@@ -124,7 +124,7 @@ def _records(reports):
         if not isinstance(record, (tuple, list)) or len(record) != 2:
             raise ProtocolError('Invalid image report entry')
         sentence, timestamp = record
-        records.append((_nmea(sentence), _integer(timestamp, MAX_TIMESTAMP_MS, 'receipt timestamp')))
+        records.append((validate_nmea(sentence), _integer(timestamp, MAX_TIMESTAMP_MS, 'receipt timestamp')))
     if not records:
         raise ProtocolError('At least one image report is required')
     records.sort(key=lambda item: (item[1], item[0]))
@@ -162,7 +162,8 @@ def _decode64(value, maximum):
 def _signature(key_id, payload, secret, version, encoding='png'):
     if encoding == 'png':
         # Preserve every already-issued PNG signature byte for byte.
-        message = _DOMAIN + version.encode('ascii') + b'\x00' + key_id.encode('ascii') + b'\x00' + payload.encode('ascii')
+        message = (_DOMAIN + version.encode('ascii') + b'\x00' + key_id.encode('ascii') + b'\x00'
+                   + payload.encode('ascii'))
     elif encoding == 'w1':
         message = _ENCODING_DOMAIN + b'\x00'.join(
             value.encode('ascii') for value in (version, key_id, payload, 'w1', 'webp'))
@@ -221,7 +222,7 @@ def make_path(reports, key_id, secret, *, version=VERSION, encoding='png'):
     version = validate_version(version)
     encoding = validate_encoding(encoding, version)
     key_id, secret = _key_id(key_id), _secret(secret)
-    raw = _json(_records(reports))
+    raw = _json(image_records(reports))
     if len(raw) > MAX_EXPANDED_BYTES:
         raise ProtocolError('Image JSON exceeds the size limit')
     compressed = zlib.compress(raw, level=9)
@@ -277,7 +278,7 @@ def parse_path(path, keys):
         offset, sentence = item
         offset = _integer(offset, MAX_SPAN_MS, 'receipt offset')
         records.append((sentence, base + offset))
-    reports = _records(records)
+    reports = image_records(records)
     if _json(reports) != raw:
         raise ProtocolError('Noncanonical image JSON')
     return reports

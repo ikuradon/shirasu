@@ -1,17 +1,13 @@
 """Posting text shared by live delivery and offline previews."""
 
-from datetime import timedelta, timezone
-
 from azarashi.reports import dcr
 
+from shirasu.common import JST
 from shirasu.reports.dcx import MtInfoEvacuationError, is_evacuation_destination, mtinfo_evacuation
 from shirasu.reports.publication import post_message, report_hashtags
 
 
-JST = timezone(timedelta(hours=9), 'JST')
-
-
-def _header(report, title):
+def report_header(report, title):
     training = report.report_classification_no == 7
     cancelled = report.information_type_no == 2
     markers = ('【訓練・試験】' if training else '') + ('【取消】' if cancelled else '')
@@ -37,7 +33,7 @@ def _marine_text(report):
     if report.report_time is None or report.report_time.utcoffset() is None:
         raise ValueError('Marine report time must be timezone-aware')
     at = report.report_time.astimezone(JST)
-    lines = [_header(report, '海上警報'), f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST']
+    lines = [report_header(report, '海上警報'), f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST']
     groups: dict[tuple, list] = {}
     for code, label, region in zip(report.marine_warning_codes_raw,
                                    report.marine_warning_codes,
@@ -59,7 +55,7 @@ def _nankai_text(report):
     # supplies the received-page count when the announcement is incomplete.
     body = report.extract_text_information()
     return '\n'.join((
-        _header(report, '南海トラフ地震関連情報'),
+        report_header(report, '南海トラフ地震関連情報'),
         f'情報種別：{report.information_serial_code}',
         f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST',
         '', body,

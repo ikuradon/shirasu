@@ -1,6 +1,7 @@
 """Expose saved delivery state without relying on the receiver process."""
 
 import argparse
+import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
 import math
@@ -10,8 +11,9 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from shirasu.backup_worker import _archive_path
-from shirasu.backup_worker import _read_status as read_backup_status
+from shirasu.backup_worker import archive_path, state_healthy
+from shirasu.backup_worker import read_status as read_backup_status
+from shirasu.common import backup_dir, state_path
 from shirasu.health import delivery_error_active, healthy
 from shirasu.outbox import read_status
 
@@ -30,7 +32,8 @@ METRICS = {
     'relay_connected': ('gauge', 'Whether the receiver last recorded a relay connection.'),
     'pending_reports': ('gauge', 'Reports waiting for acknowledged delivery.'),
     'oldest_pending_age_seconds': ('gauge', 'Age of the oldest pending report; zero when empty.'),
-    'retrying_head_age_seconds': ('gauge', 'Age of the first pending report while its delivery is retried; zero otherwise.'),
+    'retrying_head_age_seconds': ('gauge', 'Age of the first pending report while its delivery is retried; '
+                                  'zero otherwise.'),
     'delivery_failed': ('gauge', 'Whether an unresolved delivery error is recorded.'),
     'dropped_reports_total': ('counter', 'Reports that could not be saved because the outbox was full.'),
     'expired_reports': ('gauge', 'Expired reports still retained in the outbox.'),
@@ -44,8 +47,10 @@ METRICS = {
     'backup_healthy': ('gauge', 'Whether the saved backup worker state passes its health check.'),
     'backup_process_running': ('gauge', 'Whether the backup worker last recorded itself as running.'),
     'backup_heartbeat_timestamp_seconds': ('gauge', 'Unix time of the last backup worker heartbeat.'),
-    'backup_last_attempt_timestamp_seconds': ('gauge', 'Unix time of the last backup attempt; zero if never attempted.'),
-    'backup_last_success_timestamp_seconds': ('gauge', 'Unix time of the last successful backup; zero if never successful.'),
+    'backup_last_attempt_timestamp_seconds': ('gauge', 'Unix time of the last backup attempt; '
+                                              'zero if never attempted.'),
+    'backup_last_success_timestamp_seconds': ('gauge', 'Unix time of the last successful backup; '
+                                              'zero if never successful.'),
     'backup_has_success': ('gauge', 'Whether a successful backup has been recorded.'),
     'backup_interval_seconds': ('gauge', 'Interval configured in the running backup worker.'),
     'backup_failed': ('gauge', 'Whether an unresolved backup creation or validation error is recorded.'),
@@ -136,7 +141,7 @@ class Collector:
             number(state['keep_count'])
             if state.get('next_attempt_at') is not None:
                 number(state['next_attempt_at'])
-            file_present = _archive_path(self.backup_dir, state.get('last_file')) is not None
+            file_present = archive_path(self.backup_dir, state.get('last_file')) is not None
             values = {
                 'backup_state_readable': 1,
                 'backup_process_running': int(state['running']),
@@ -148,15 +153,9 @@ class Collector:
                 'backup_failed': int(bool(state.get('last_error'))),
                 'backup_retention_failed': int(bool(state.get('retention_error'))),
                 'backup_last_file_present': int(file_present),
-                # Match backup_worker.healthy using this same saved snapshot;
-                # the persisted interval describes the worker actually running.
-                'backup_healthy': int(bool(
-                    state['running'] and 0 <= now - heartbeat <= 90
-                    and success is not None and 0 <= now - success <= interval + 120
-                    and (attempt is None or attempt <= now)
-                    and not state.get('last_error') and not state.get('retention_error')
-                    and file_present
-                )),
+                # The worker's own check on this same saved snapshot; the
+                # persisted interval describes the worker actually running.
+                'backup_healthy': int(state_healthy(state, now, self.backup_dir, interval)),
             }
         except Exception as error:
             with self._lock:
@@ -234,19 +233,15 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=os.environ.get('SHIRASU_LOG_LEVEL', 'INFO'),
                         format='%(asctime)s %(levelname)s %(name)s %(message)s')
-    path = os.environ.get('SHIRASU_STATE_PATH', 'state/shirasu.sqlite3')
-    backup_dir = os.environ.get('SHIRASU_BACKUP_DIR', 'backups/auto')
 
     def stop(signum, frame):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)
-    with MetricsServer((args.host, args.port), Collector(path, backup_dir=backup_dir)) as server:
+    with MetricsServer((args.host, args.port), Collector(state_path(), backup_dir=backup_dir())) as server:
         logger.info('Metrics listening on %s:%s', args.host, server.server_port)
-        try:
+        with contextlib.suppress(KeyboardInterrupt):
             server.serve_forever()
-        except KeyboardInterrupt:
-            pass
     return 0
 
 

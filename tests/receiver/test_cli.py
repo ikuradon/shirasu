@@ -15,6 +15,7 @@ import azarashi
 from nostr_sdk import EventBuilder, Keys, Kind
 
 from shirasu.outbox import Outbox, read_status
+from tests.posting_helpers import seed_sent
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -211,7 +212,7 @@ class InspectionCliTests(unittest.TestCase):
         report = azarashi.decode(MARINE_NMEA, timestamp=datetime(2026, 11, 8, tzinfo=UTC))
         content = f'{report}\n---\nNMEA: {MARINE_NMEA}'
         event = EventBuilder(Kind(1), content).finalize(self.keys)
-        self.box.seed_sent('old-marine', event.as_json(), event.id().to_hex(), self.now - 30, self.now)
+        seed_sent(self.box, 'old-marine', event.as_json(), event.id().to_hex(), self.now - 30, self.now)
         text = self.run_cli('--show', event.id().to_hex())
         self.assert_success(text)
         self.assertIn(content, text.stdout)

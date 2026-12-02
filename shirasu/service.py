@@ -2,6 +2,7 @@
 
 import asyncio
 from concurrent.futures import TimeoutError as FutureTimeout
+import contextlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -30,13 +31,23 @@ from nostr_sdk import (
     Tag,
 )
 
+from shirasu.common import DEFAULT_COLLECTION_WAIT_SECONDS, DEFAULT_STATE_PATH, state_path
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.nankai import nankai_topic_entries
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
-from shirasu.outbox import DEFAULT_RETRY_MAX_AGE_SECONDS, MAX_ATTEMPTS, Outbox, report_key
+from shirasu.outbox import (
+    DEFAULT_DEDUP_SECONDS,
+    DEFAULT_MAX_PENDING,
+    DEFAULT_RETRY_MAX_AGE_SECONDS,
+    MAX_ATTEMPTS,
+    Outbox,
+    report_key,
+)
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
+from shirasu.reports.nankai import NankaiCollector, late_page_message, nankai_page_message, nankai_summary
 from shirasu.reports.publication import message_hashtags, post_message
+from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 
 
 logger = logging.getLogger('shirasu')
@@ -48,27 +59,28 @@ class Settings:
     relay_urls: str
     gpsd_host: str
     gpsd_port: int
-    state_path: str = 'state/shirasu.sqlite3'
+    state_path: str = DEFAULT_STATE_PATH
     retry_max_age: float = DEFAULT_RETRY_MAX_AGE_SECONDS
-    dedup_seconds: float = 86400
-    max_pending: int = 1000
+    dedup_seconds: float = DEFAULT_DEDUP_SECONDS
+    max_pending: int = DEFAULT_MAX_PENDING
     read_timeout: float = 30
     images: ImagePublisher | None = None
-    typhoon_wait_seconds: float = 180
-    nankai_wait_seconds: float = 180
+    typhoon_wait_seconds: float = DEFAULT_COLLECTION_WAIT_SECONDS
+    nankai_wait_seconds: float = DEFAULT_COLLECTION_WAIT_SECONDS
 
     @classmethod
     def load(cls, config):
+        # The field defaults above apply to every setting that is not given.
         settings = cls(
             config.SECRET_KEY, config.RELAY_URLS, config.GPSD_HOST, config.GPSD_PORT,
-            state_path=os.environ.get('SHIRASU_STATE_PATH', 'state/shirasu.sqlite3'),
-            retry_max_age=float(getattr(config, 'RETRY_MAX_AGE_SECONDS', DEFAULT_RETRY_MAX_AGE_SECONDS)),
-            dedup_seconds=float(getattr(config, 'DEDUP_SECONDS', 86400)),
-            max_pending=int(getattr(config, 'MAX_PENDING', 1000)),
-            read_timeout=float(getattr(config, 'GPSD_READ_TIMEOUT', 30)),
+            state_path=state_path(),
+            retry_max_age=float(getattr(config, 'RETRY_MAX_AGE_SECONDS', cls.retry_max_age)),
+            dedup_seconds=float(getattr(config, 'DEDUP_SECONDS', cls.dedup_seconds)),
+            max_pending=int(getattr(config, 'MAX_PENDING', cls.max_pending)),
+            read_timeout=float(getattr(config, 'GPSD_READ_TIMEOUT', cls.read_timeout)),
             images=ImagePublisher.from_environment(os.environ),
-            typhoon_wait_seconds=float(os.environ.get('SHIRASU_TYPHOON_WAIT_SECONDS', '180')),
-            nankai_wait_seconds=float(os.environ.get('SHIRASU_NANKAI_WAIT_SECONDS', '180')),
+            typhoon_wait_seconds=float(os.environ.get('SHIRASU_TYPHOON_WAIT_SECONDS', cls.typhoon_wait_seconds)),
+            nankai_wait_seconds=float(os.environ.get('SHIRASU_NANKAI_WAIT_SECONDS', cls.nankai_wait_seconds)),
         )
         if (not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
                 or settings.retry_max_age < 0 or settings.dedup_seconds <= 0
@@ -188,27 +200,23 @@ def is_publishable(report):
 
 class Service:
     def __init__(self, nostr, outbox, stop, clock=time.time, *, images=None,
-                 typhoon_wait_seconds=180, nankai_wait_seconds=180):
+                 typhoon_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
+                 nankai_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS):
         self.nostr = nostr
         self.outbox = outbox
         self.stop = stop
         self.clock = clock
         self.images = images
-        from shirasu.reports.nankai import NankaiCollector
         self.nankai = NankaiCollector(outbox, wait_seconds=nankai_wait_seconds)
         self.typhoons = None
-        saved_collection = outbox.connection.execute('''
-            SELECT 1 FROM metadata WHERE name = 'typhoon_schema_version'
-            UNION ALL SELECT 1 FROM sqlite_master
-            WHERE type = 'table' AND name = 'typhoon_reports' LIMIT 1
-        ''').fetchone()
-        if images is not None or saved_collection is not None:
-            from shirasu.reports.typhoon import TyphoonCollector
+        if images is not None or TyphoonCollector.has_saved_state(outbox):
             self.typhoons = TyphoonCollector(outbox, wait_seconds=typhoon_wait_seconds,
                                              collect=images is not None)
         self.wake = asyncio.Event()
         # Per collection kind: failed signing attempts and when to try again.
         self.signing_failures = {}
+        # Per collection kind: the summary last refused because the outbox was full.
+        self.full_summaries = {}
         self.signing_retry_at = {}
         self.signing_errors = {}
         self.state = outbox.snapshot(clock())['status']
@@ -235,13 +243,8 @@ class Service:
                     # the readable report; retries reuse the signed fallback.
                     logger.warning('Image description unavailable: %s; using default', type(error).__name__)
                     alt = DEFAULT_IMAGE_ALT
-                # Keep the existing PNG call contract, while signing the MIME
-                # selected by the WebP URL profile for newly created events.
-                image_options = {'image_url': image_url, 'image_alt': alt}
-                image_mime = getattr(self.images, 'mime', 'image/png')
-                if image_mime != 'image/png':
-                    image_options['image_mime'] = image_mime
-                return self.nostr.build_event(with_image(message, image_url), **image_options)
+                return self.nostr.build_event(with_image(message, image_url), image_url=image_url,
+                                              image_alt=alt, image_mime=self.images.mime)
         return self.nostr.build_event(message)
 
     def _count(self, name):
@@ -305,6 +308,14 @@ class Service:
             self._count('text_fallbacks')
         self._signing_ok(label)
         result = collector.complete(batch, event.as_json(), event.id().to_hex(), now)
+        if result == 'full':
+            # The collection stays saved and is tried again on every pass:
+            # count and log each refused summary once, not every retry.
+            if self.full_summaries.get(label) != batch.key:
+                self.full_summaries[label] = batch.key
+                self._full()
+            return
+        self.full_summaries.pop(label, None)
         if result == 'queued':
             self.state['last_queued'] = now
             logger.info('Queued %s summary event=%s', label, event.id().to_hex())
@@ -347,7 +358,7 @@ class Service:
             self._full()
         return result
 
-    async def accept(self, report):
+    def accept(self, report):
         now = self.clock()
         self.state['last_received'] = now
         if not is_publishable(report):
@@ -381,16 +392,11 @@ class Service:
                 return result
         entries: tuple = ()
         if self.images is not None and include_image:
-            try:
+            # On failure _build_event records the error and preserves the text.
+            with contextlib.suppress(Exception):
                 entries = (image_entry(report),)
-            except Exception:
-                pass  # _build_event records the error and preserves the text.
         try:
-            if page:
-                from shirasu.reports.nankai import late_page_message
-                message = late_page_message(report)
-            else:
-                message = report_message(report)
+            message = late_page_message(report) if page else report_message(report)
             event = self._build_event(message, entries, include_image=include_image)
         except Exception:
             # One malformed report must not stop reception of every other
@@ -406,7 +412,6 @@ class Service:
         return self._enqueue(report, report_key(report), event, now)
 
     async def publish_one(self):
-        from shirasu.reports.nankai import nankai_page_message, nankai_summary
         now = self.clock()
         self.nankai.maintain(now)
         if self.typhoons is not None:
@@ -414,7 +419,7 @@ class Service:
         batch = self.nankai.due(now) if now >= self.signing_retry_at.get('Nankai', 0) else None
         if batch is not None:
             entries = ()
-            if self.images is not None and getattr(self.images, 'supports_nankai_topic', False) is True:
+            if self.images is not None and self.images.supports_nankai_topic:
                 try:
                     entries = nankai_topic_entries(batch)
                 except Exception as error:
@@ -425,7 +430,6 @@ class Service:
                             lambda row: nankai_page_message(batch, row['page'], row['text'], row['nmea']),
                             'Nankai', now)
         if self.typhoons is not None:
-            from shirasu.reports.typhoon import typhoon_summary
             batch = (self.typhoons.due(self.clock())
                      if self.clock() >= self.signing_retry_at.get('typhoon', 0) else None)
             if batch is not None:
@@ -485,10 +489,8 @@ class Service:
         while not self.stop.is_set():
             self.wake.clear()
             if not await self.publish_one():
-                try:
+                with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self.wake.wait(), timeout=1)
-                except TimeoutError:
-                    pass
 
     def receiver_state(self, connected, error):
         self.state['gpsd_connected'] = connected
@@ -501,9 +503,7 @@ class Service:
             self.state['typhoon_buffered_reports'] = self.typhoons.pending_count()
         else:
             self.state['typhoon_buffered_reports'] = 0
-        for name, value in self.state.items():
-            self.outbox.set_status(name, value, now)
-        self.outbox.set_status('heartbeat', now, now)
+        self.outbox.set_status_many({**self.state, 'heartbeat': now}, now)
 
     async def monitor(self):
         last_log = 0
@@ -545,10 +545,8 @@ class Service:
                             snapshot['counts']['pending'], snapshot['counts']['expired'],
                             self.state.get('last_received'), self.state.get('last_published'))
                 last_log = now
-            try:
+            with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.stop.wait(), timeout=10)
-            except TimeoutError:
-                pass
 
 
 async def run(settings, stop=None):
@@ -565,8 +563,12 @@ async def run(settings, stop=None):
                               nankai_wait_seconds=settings.nankai_wait_seconds)
             thread_stop = threading.Event()
 
+            async def accept_on_loop(report):
+                # Run accept on the loop that owns the service state and database.
+                return service.accept(report)
+
             def receive(report):
-                future = asyncio.run_coroutine_threadsafe(service.accept(report), loop)
+                future = asyncio.run_coroutine_threadsafe(accept_on_loop(report), loop)
                 while True:
                     try:
                         return future.result(timeout=0.5)

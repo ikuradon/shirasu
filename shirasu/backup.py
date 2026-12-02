@@ -12,7 +12,9 @@ import time
 
 from nostr_sdk import Event
 
-from shirasu.outbox import _read_connection
+from shirasu.outbox import read_connection
+from shirasu.reports.nankai import validate_storage as validate_nankai_storage
+from shirasu.reports.typhoon import validate_storage as validate_typhoon_storage
 
 
 BACKUP_FORMAT_VERSION = '1'
@@ -84,12 +86,10 @@ def verify_backup(path):
     if header[18:20] != b'\x01\x01':
         raise ValueError('WALに依存しない単独のバックアップファイルを指定してください')
 
-    with _read_connection(path, None) as (connection, identity):
+    with read_connection(path, None) as (connection, identity):
         _validate_schema(connection)
         # Collections share this database and must survive a restore too.
-        from shirasu.reports.typhoon import validate_storage
-        validate_storage(connection)
-        from shirasu.reports.nankai import validate_storage as validate_nankai_storage
+        validate_typhoon_storage(connection)
         validate_nankai_storage(connection)
         result = connection.execute('PRAGMA integrity_check').fetchall()
         if [row[0] for row in result] != ['ok']:
@@ -187,7 +187,7 @@ def create_backup(source_path, destination_path):
         # Opening and reading this transaction fixes the source snapshot. WAL
         # writers remain free to commit; the source transaction ends immediately
         # after copying, before validation or fsync of the resulting archive.
-        with _read_connection(source_path, None) as (source, _):
+        with read_connection(source_path, None) as (source, _):
             descriptor, name = tempfile.mkstemp(prefix=f'.{destination.name}.tmp-', dir=destination.parent)
             os.close(descriptor)
             temporary = Path(name)
