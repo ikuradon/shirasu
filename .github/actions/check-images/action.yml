@@ -33,12 +33,15 @@ runs:
       shell: bash
       run: |
         require_bytes=${{ inputs.compare-image-bytes == 'false' && '0' || '1' }}
+        # As deployed: non-root, read-only root filesystem, no capabilities.
         for group in images assets release; do
-          docker run --rm --network none --volume "$PWD:/source:ro" --workdir /source \
+          docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            --volume "$PWD:/source:ro" --workdir /source \
             --env SHIRASU_REQUIRE_IMAGE_BYTES="$require_bytes" \
             shirasu-images:preview python -B -m unittest discover -s "tests/$group" -v
         done
-        docker run --rm --network none --volume "$PWD:/source:ro" --workdir /source \
+        docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+          --volume "$PWD:/source:ro" --workdir /source \
           shirasu-images:preview python -B -m unittest -v \
           tests.receiver.test_image_protocol tests.receiver.test_image_versions \
           tests.receiver.test_webp_protocol tests.receiver.test_image_alt tests.receiver.test_nankai_image
@@ -58,11 +61,15 @@ runs:
         docker run --rm --network none --volume "$PWD:/checks:ro" \
           shirasu-images:rehearsal python -B /checks/tools/release/check_licenses.py \
           --requirements /app/requirements.txt
-    - name: Start the release image service and fetch signed images
+    - name: Start the release image service as deployed and fetch signed images
       shell: bash
-      run: >-
-        docker run --rm --network none --volume "$PWD:/checks:ro" --env PYTHONPATH=/app
-        shirasu-images:rehearsal python -B /checks/tools/release/check_image_container.py
+      # Non-root (the image's 10001), read-only, no capabilities, /tmp only.
+      run: |
+        test "$(docker image inspect --format '{{.Config.User}}' shirasu-images:rehearsal)" = 10001:10001
+        test "$(docker image inspect --format '{{.Config.User}}' shirasu:rehearsal)" = 10001:10001
+        docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+          --volume "$PWD:/checks:ro" --env PYTHONPATH=/app \
+          shirasu-images:rehearsal python -B /checks/tools/release/check_image_container.py
     - name: Verify release Compose merge, startup and PNG cutback
       shell: bash
       run: |
@@ -75,19 +82,19 @@ runs:
       run: |
         docker run --rm --network none \
           --volume "$PWD/dist/release-check/candidate:/candidate:ro" \
-          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" \
+          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" --user "$(id -u):$(id -g)" \
           --workdir /candidate/receiver --env PYTHONPATH=/candidate/receiver:/checks \
           shirasu:rehearsal python -B -m tools.release.check_release_receiver \
           --bundle /candidate --output /output/posts.json
         docker run --rm --network none \
           --volume "$PWD/dist/release-check/legacy:/legacy:ro" \
-          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" \
+          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" --user "$(id -u):$(id -g)" \
           --workdir /legacy --env PYTHONPATH=/legacy:/checks \
           shirasu-images:rehearsal python -B -m tools.release.check_release_images \
           --legacy-package /legacy --events /output/posts.json --output /output/legacy.json
         docker run --rm --network none \
           --volume "$PWD/dist/release-check/candidate:/candidate:ro" \
-          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" \
+          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" --user "$(id -u):$(id -g)" \
           --workdir /candidate/images --env PYTHONPATH=/candidate/images:/checks \
           shirasu-images:rehearsal python -B -m tools.release.check_release_images \
           --bundle /candidate --events /output/posts.json --legacy-result /output/legacy.json \
@@ -98,18 +105,18 @@ runs:
       run: |
         docker run --rm --network none \
           --volume "$PWD/dist/release-check/candidate:/candidate:ro" \
-          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" \
+          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" --user "$(id -u):$(id -g)" \
           --workdir /candidate/receiver --env PYTHONPATH=/candidate/receiver:/checks \
           shirasu:rehearsal python -B -m tools.release.check_webp_release receiver \
           --bundle /candidate --output /output/webp-posts.json
         docker run --rm --network none \
-          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" \
+          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" --user "$(id -u):$(id -g)" \
           --workdir /checks --env PYTHONPATH=/checks \
           shirasu-images:rehearsal python -B -m tools.preview.render_gallery \
           --preview-only --output /output/png-gallery
         docker run --rm --network none \
           --volume "$PWD/dist/release-check/candidate:/candidate:ro" \
-          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" \
+          --volume "$PWD:/checks:ro" --volume "$PWD/dist/release-check/results:/output" --user "$(id -u):$(id -g)" \
           --workdir /candidate/images --env PYTHONPATH=/candidate/images:/checks \
           shirasu-images:rehearsal python -B -m tools.release.check_webp_release images \
           --bundle /candidate --events /output/webp-posts.json --gallery /output/png-gallery \

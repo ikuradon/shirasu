@@ -45,6 +45,18 @@ runs:
       shell: bash
       run: docker run --rm --network none shirasu:integration python -B -m unittest discover -s tests/integration -v
 
+    - name: Build production image
+      shell: bash
+      run: docker build --target production --tag shirasu:runtime .
+
+    - name: Run the hardened Compose services as non-root, with health checks and backups
+      shell: bash
+      # Migrates state left by a root receiver with the documented ownership
+      # change, then requires shirasu, metrics and backup to become healthy.
+      run: >-
+        python3 -B -m tools.release.check_hardened_compose
+        --image shirasu:runtime --test-image shirasu:integration
+
     - name: Check alert firing and recovery
       shell: bash
       run: >-

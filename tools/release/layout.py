@@ -307,6 +307,22 @@ SCHEMA3_RECEIVER_FILES = (
 )
 
 
+# Schema 4 (images-v5-r7) is frozen as published: the images no longer carried
+# the Vercel entrypoint and added the background preload; the receiver added
+# shared helpers. Later package changes must not alter its restorable paths.
+SCHEMA4_IMAGE_FILES = (
+    *(name for name in SCHEMA3_IMAGE_FILES
+      if name not in ('.python-version', 'api/image.py', 'vercel.json',
+                      'image_service/preview_labels.py', 'image_service/preview_points.py')),
+    'image_service/preload.py',
+)
+SCHEMA4_RECEIVER_FILES = (*SCHEMA3_RECEIVER_FILES, 'shirasu/common.py')
+
+# Since schema 5 the receiver runs as this fixed non-root user (Dockerfile,
+# compose.yaml). Older releases ran as root.
+RUNTIME_USER = '10001:10001'
+
+
 def is_legacy(manifest):
     return 'receiver/main.py' in manifest['files']
 

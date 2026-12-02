@@ -71,6 +71,12 @@ COMPOSE_FILE=compose.yaml:compose.override.yaml:/absolute/path/to/compose.releas
 固定設定は受信・監視・バックアップを同じimage IDへ揃え、通常ビルドやpullへの代替を禁止します。
 `docker compose config --quiet`で合成を確認します。設定全体には鍵が入るため画面へ出さないでください。
 
+### 非rootのイメージへの更新
+
+この変更を含む版から、受信機のイメージは非root（UID/GID 10001）で動きます。rootで動いていた版からの更新では、
+新しい版を起動する前に既存のvolumeと`backups/auto/`の所有者を変えます（[非rootへの移行](operations.md#非rootへの移行)）。
+下の設定の移行が済んでいなければ、同じ作業で続けて行えます。
+
 ### config.pyからの移行
 
 この変更を含む版からは、受信機の設定を`.env`と`secrets/`のファイルで渡します（[運用の「設定」](operations.md#設定)）。
@@ -143,7 +149,17 @@ services:
     cpus: 1.5
     mem_limit: 1g
     restart: unless-stopped
+    # Since the non-root images: UID/GID 10001, caches only in /tmp.
+    user: '10001:10001'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
 ```
+
+- イメージは非rootのUID/GID 10001で動き、書き込むのは`/tmp`のキャッシュ（matplotlib・fontconfig）だけです。
+  上の例のように読み取り専用・権限なしで動かせます（CIでこの条件で起動・`/healthz`・署名URLの描画を確認しています）。
+  状態を持たないので、以前のrootのイメージからの更新は再作成だけです。Traefikの経路・ポートは変わりません。
 
 - `SHIRASU_IMAGE_KEYS`は[上記](#画像の設定と切替)と同じJSONです。旧URLに必要な鍵も残します。
 - 描画は1枚数秒のCPUを使います。受信機と同じホストでは、`cpus`・`mem_limit`で受信側の余裕を残します。

@@ -26,11 +26,152 @@ Dockerの`unhealthy`だけでは再起動されません。通信断はアプリ
 プロセス終了はComposeの`restart: always`が再起動します。
 ログは各コンテナ10MB×3世代に制限しています。
 
+## 実行ユーザーと所有者
+
+受信機のイメージ（shirasu・metrics・backup）と画像サービスのイメージは、固定の非rootユーザー
+**UID 10001・GID 10001**（名前`shirasu`）で動きます。`compose.yaml`は3サービスとも
+`user: "10001:10001"`・`read_only: true`（ルートファイルシステムは読み取り専用）・`cap_drop: [ALL]`・
+`no-new-privileges`にしています。`user`をComposeでも指定しているので、切り戻しで以前のrootのイメージを
+固定した場合も10001で動きます。書き込めるのは次の場所だけです。
+
+| 場所（コンテナ） | ホスト | 書くサービス |
+| --- | --- | --- |
+| `/data` | Docker volume `shirasu-state`（状態DB） | shirasu（metrics・backupもSQLiteの補助ファイルを作ることがある） |
+| `/backups` | `backups/auto/` | backup（metricsは読み取り専用） |
+| `/tmp` | tmpfs（コンテナごと・再起動で消える） | 全サービス（SQLiteの一時ファイル） |
+
+ホストのファイルの所有者と権限は次のとおりです。`.env`はホストの`docker compose`が読むだけなので変えません。
+
+| ホストのパス | 所有者:グループ | 権限 |
+| --- | --- | --- |
+| volume `shirasu-state`の中身、`backups/auto/` | 10001:10001 | ファイルは作成時のまま（バックアップは600） |
+| `backups/manual/`（手動バックアップ） | 10001:10001 | 700 |
+| `config.py`（移行期間）、`secrets/shirasu_nsec`、`secrets/shirasu_image_signing_key` | 運用者:10001 | 640 |
+| `.env`、`backups/config-migration/` | 運用者 | 600・700 |
+
+### 所有者の設定
+
+次のブロックが上の所有者・権限にそろえます。何度実行しても同じ結果になります。
+この`run`だけは受信機のイメージをroot（`--user 0:0`）で動かしますが、使う権限は所有者の変更に要る
+`CHOWN`・`FOWNER`・`DAC_OVERRIDE`だけで、ネットワークもありません（backupサービス）。
+`sudo`は要りません（`docker`を使える運用者が実行します）。
+
+- rootで動いていた版から移るとき（[非rootへの移行](#非rootへの移行)）、新しく設置するとき、
+  `secrets/`のファイルを作ったとき、rootで動く版へ切り戻したあと再び更新するときに実行します。
+- `config.py`は移行期間中は空でも必要です。`secrets/`はリポジトリにあるディレクトリです。
+- 最後に、10001として状態・バックアップに書けることと、`config.py`と秘密のファイルを読めることを確かめます。
+
+```sh
+( set -euo pipefail
+  stop() { echo "中止: $*" >&2; exit 1; }
+  if [ ! -f config.py ]; then stop 'config.py がない（使わない場合も空のファイルを置く）'; fi
+  if [ ! -d secrets ]; then stop 'secrets/ がない'; fi
+  docker compose config --quiet
+  docker compose run --rm --no-deps -T --user 0:0 --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
+    -e OPERATOR="$(id -u):$(id -g)" -v "$PWD/backups:/host/backups" -v "$PWD/config.py:/host/config.py" \
+    -v "$PWD/secrets:/host/secrets" --entrypoint sh backup -ec '
+    chown -R 10001:10001 /data /backups
+    mkdir -p /host/backups/manual /host/backups/config-migration
+    chown -R 10001:10001 /host/backups/manual
+    chmod 700 /host/backups/manual
+    chown "$OPERATOR" /host/backups/config-migration
+    chmod 700 /host/backups/config-migration
+    for f in /host/config.py /host/secrets/shirasu_nsec /host/secrets/shirasu_image_signing_key; do
+      if [ -e "$f" ]; then chgrp 10001 "$f"; chmod 640 "$f"; fi
+    done
+  '
+  docker compose run --rm --no-deps -T --entrypoint sh backup -ec '
+    test -z "$(find /data /backups ! -user 10001 -print -quit)"
+    touch /data/.write-check /backups/.write-check
+    rm /data/.write-check /backups/.write-check
+  '
+  docker compose run --rm --no-deps -T shirasu python -c \
+    "import pathlib; [p.open('rb').close() for p in (pathlib.Path('/app/config.py'), *pathlib.Path('/run/secrets').glob('*'))]"
+  ls -ld backups/manual backups/config-migration; ls -l config.py secrets/
+  echo ok )
+```
+
+`ls`は`backups/manual`が`10001 10001`、`config.py`と`secrets/`の2つが`-rw-r----- … <運用者> 10001`であることを示します
+（グループ10001の名前はホストにないので数字で出ます）。CIはこのブロックと同じコマンドを、rootの版が残した状態から
+実行し、3サービスがhealthyになりバックアップを作成・検証できることを確かめています（`tools/release/check_hardened_compose.py`）。
+
+### 非rootへの移行
+
+rootで動いていた版から、この変更を含む版へ移る手順です。既存のvolumeと`backups/auto/`はroot所有なので、
+**新しい版を起動する前に**一度だけ所有者を変えます。[設定の移行](#configpyから環境変数への移行)（`config.py`→`.env`と`secrets/`）も
+まだなら、同じ作業の中で続けて行えます（下の手順4）。順番は次のとおりです。
+
+| 手順 | 内容 | 受信 |
+| --- | --- | --- |
+| 準備 | 新しい版のcheckoutで、リリースの復元と`compose.release.yaml`の生成（[配布・デプロイ](deployment.md#受信機へ取得)） | 動いたまま |
+| 1 | 3サービスを止め、今の`COMPOSE_FILE`を控える | 停止 |
+| 2 | [所有者の設定](#所有者の設定) | 停止 |
+| 3 | `COMPOSE_FILE`を新しい版へ替えて起動し、確認する | 再開 |
+| 4 | [設定の移行](#configpyから環境変数への移行)の手順2〜9（済んでいれば不要） | 手順7・8の再作成の間だけ止まる |
+
+止まるのは手順1〜3の間で、所有者の変更は数秒（DBの大きさによる）、起動とhealthyまで1分ほどなので、
+確認を含めて5分程度を見込みます。手順4は設定の移行の手順7・8で受信サービスを2回再作成します（各10〜30秒）。
+画像サービスは状態を持たないので、所有者の移行は要りません（新しいイメージで再作成するだけです）。
+
+ブロックの形と約束（`ok`と出たときだけ次へ進む、`中止:`で止まったら先へ進まない、`&&`・`||`につながない）は
+[設定の移行](#configpyから環境変数への移行)と同じです。
+
+- 準備のあと手順3までは、`docker compose up`や`run`で旧版を起動しないでください。新しい`compose.yaml`は旧版のイメージも
+  10001で動かすので、所有者を変える前はDBに書けずに失敗します（手順2の`run`は除く）。
+
+1. 3サービスを止め、今の`COMPOSE_FILE`の行を控える（切り戻しで使います）。
+
+   ```sh
+   ( set -euo pipefail; umask 077
+     stop() { echo "中止: $*" >&2; exit 1; }
+     if [ -e backups/compose-file-before-nonroot ]; then stop 'backups/compose-file-before-nonroot が既にある'; fi
+     grep '^COMPOSE_FILE=' .env > backups/compose-file-before-nonroot || stop '.env に COMPOSE_FILE がない'
+     docker compose stop shirasu metrics backup
+     if [ -n "$(docker compose ps --status running --quiet shirasu metrics backup)" ]; then stop 'まだ動いている'; fi
+     echo ok )
+   ```
+
+   `backups/`がroot所有で書けない場合は、控えをホームディレクトリなど別の場所に置いて構いません（`.env`と同じく600）。
+
+2. [所有者の設定](#所有者の設定)のブロックを実行する（このときは旧版のイメージで動きます）。
+
+3. `.env`の`COMPOSE_FILE`を新しい版の`compose.release.yaml`へ替えて起動し、10001で動いていること・healthy・
+   受信と配送・メトリクスを確かめる（healthyになるまで1分ほど待ってから実行します）。
+
+   ```sh
+   ( set -euo pipefail
+     stop() { echo "中止: $*" >&2; exit 1; }
+     docker compose config --quiet
+     docker compose up -d --no-build --pull never shirasu metrics backup
+     for name in shirasu metrics backup; do
+       if [ "$(docker compose exec -T "$name" id -u)" != 10001 ]; then stop "$name が 10001 で動いていない"; fi
+     done
+     docker compose ps
+     docker compose exec -T shirasu python -m shirasu --status --format text
+     curl -fsS http://127.0.0.1:9016/metrics > /dev/null || stop 'メトリクスが取れない'
+     echo ok )
+   ```
+
+   `docker compose ps`で3つとも`healthy`になったことと、Alloy（Prometheus）の取得が続いていることも確かめます。
+   ポート（metricsの`127.0.0.1:9016`）・gpsd（hostネットワーク）・Traefikの設定は変わりません。
+
+4. 設定の移行がまだなら、[設定の移行](#configpyから環境変数への移行)の手順2から続ける（手順1は手順3で済んでいます）。
+
+切り戻し:
+
+- **この版のまま**の問題（書き込みの権限など）は、[所有者の設定](#所有者の設定)をもう一度実行し、
+  `docker compose up -d --no-build --pull never shirasu metrics backup`で再作成します。
+- **rootで動く旧版へ戻す**ときは、3サービスを止め、旧版のcheckoutに戻して（旧い`compose.yaml`）、
+  手順1の控えで`.env`の`COMPOSE_FILE`を戻し、`docker compose up -d --no-build --pull never shirasu metrics backup`で起動します。
+  rootは10001の所有するファイルも読み書きできるので、所有者は戻さなくて構いません。設定の移行も済ませていた場合は、
+  先に設定の移行の切り戻し（控えの`config.py`と`.env`）を行います。旧版で作られたファイルはroot所有になるので、
+  再び更新するときは手順1から行います。
+
 ## 設定
 
 受信機の設定は環境変数（`.env`、例は[`.env.example`](../.env.example)）で渡し、秘密は
 Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.secrets.yaml`）で渡します。
-`.env`と`secrets/`のファイルは権限600にし、中身を画面に出さないでください。
+`.env`は権限600、`secrets/`のファイルは受信機（UID 10001）が読めるようグループ10001・権限640にし（[所有者の設定](#所有者の設定)）、中身を画面に出さないでください。
 
 | 旧`config.py` | 環境変数 | 既定 |
 | --- | --- | --- |
@@ -148,6 +289,9 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
      echo ok )
    ```
 
+   続けて[所有者の設定](#所有者の設定)のブロックを実行し、2つのファイルを受信機（10001）が読めるようにする
+   （グループ10001・640。受信機は動いたままで構いません）。
+
 4. 秘密でない設定を、受信機の実効設定から新しい名前で書き出して表示する。
    `GPSD_HOST`の`host.docker.internal`は`compose.yaml`の`extra_hosts`で引き続き使えます。
    リレーURLに資格情報（ユーザー情報やqueryのトークン）を含む場合、この表示とファイルは共有しないでください。
@@ -241,7 +385,9 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
   stop() { echo "中止: $*" >&2; exit 1; }
   dir=backups/config-migration
   if [ ! -s "$dir/config.py" ] || [ ! -s "$dir/.env" ]; then stop '控えがない'; fi
-  cp -p "$dir/config.py" config.py
+  if [ ! -f config.py ]; then stop 'config.py がない'; fi
+  # 上書きで config.py の所有者・権限（グループ10001・640）を保つ（-p は付けない）
+  cp "$dir/config.py" config.py
   cp -p "$dir/.env" .env
   docker compose config --quiet
   docker compose up -d --no-build --pull never --force-recreate shirasu
@@ -271,16 +417,20 @@ docker compose logs --tail 50 backup
 
 手動バックアップは自動世代管理の対象外です。
 
+受信機は10001で動くので、手動バックアップは10001の所有する`backups/manual/`へ書きます
+（[所有者の設定](#所有者の設定)が作ります。ファイルは600なので、ホストで読むには`sudo`が要ります）。
+
 ```sh
-mkdir -p backups
 backup_name="manual-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
 docker compose run --rm --no-deps -T \
-  -v "$PWD/backups:/backups" \
+  -v "$PWD/backups/manual:/backups" \
   shirasu python -m shirasu --backup "/backups/$backup_name"
 docker compose run --rm --no-deps -T \
-  -v "$PWD/backups:/backups:ro" \
+  -v "$PWD/backups/manual:/backups:ro" \
   shirasu python -m shirasu --verify-backup "/backups/$backup_name"
 ```
+
+以前の版でrootが`backups/`の直下に作った手動バックアップは、そのまま残して構いません。
 
 SQLiteのオンラインバックアップAPIでWAL内の確定済み変更もコピーし、
 DB整合性・スキーマ・保存済みイベントの署名とIDを検証します。
@@ -298,7 +448,8 @@ DB整合性・スキーマ・保存済みイベントの署名とIDを検証し�
 2. 元DBが読める場合は停止後の最新版をバックアップし、復元元を`--verify-backup`で検証する。
 3. 空の新規Docker volumeへ単体SQLiteを`shirasu.sqlite3`として配置する。元volumeとバックアップを残し、`-wal`・`-shm`はコピーしない。
 4. 既存の`compose.override.yaml`へ下記のvolume割当を統合する。既存のネットワーク等は維持する。
-5. `docker compose config --quiet`で構文を確認して起動し、状態・履歴を確認する。
+5. `docker compose config --quiet`で構文を確認し、[所有者の設定](#所有者の設定)で新しいvolumeの中身を10001の所有にしてから
+   起動し、状態・履歴を確認する。
 
 ```yaml
 volumes:
