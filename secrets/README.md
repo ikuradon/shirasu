@@ -26,8 +26,12 @@
 test -e secrets/shirasu_nsec || ( umask 077; read -rs nsec && printf '%s\n' "$nsec" > secrets/shirasu_nsec )
 ```
 
-作ったら[所有者の設定](../docs/operations.md#所有者の設定)のブロックを実行し、受信機（UID 10001）が読めるようにします
-（所有者はそのまま、グループ10001・権限640）。
+作ったら受信機（UID 10001）が読めるようにします（所有者はそのまま、グループ10001・権限640。
+[所有者の設定](../docs/operations.md#所有者の設定と移行の道具)）。
+
+```sh
+python3 -m tools.ops.nonroot_migration secrets --fresh
+```
 
 ```sh
 ls -l secrets/   # -rw-r----- … 10001 であること。cat しない
