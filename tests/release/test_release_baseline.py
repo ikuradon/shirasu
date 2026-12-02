@@ -1,9 +1,12 @@
 """Legacy reference export stays allowlisted and rejects changed rendering code."""
 
+import ast
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -160,6 +163,68 @@ class ReleaseBaselineTests(unittest.TestCase):
             with patch.object(baseline, '_git', side_effect=git), self.assertRaises(ValueError):
                 baseline.prepare(root / 'legacy')
             self.assertFalse((root / 'legacy').exists())
+
+
+ROOT = Path(__file__).resolve().parents[2]
+# The .py files of the 43e0fa4 public allowlist (prepare_release_baseline --ref 43e0fa4).
+PUBLISHED_SOURCES = frozenset(
+    {
+        'image_protocol.py',
+        'image_service/__init__.py',
+        'image_service/__main__.py',
+        'image_service/app.py',
+        'image_service/eew_map.py',
+        'image_service/map_base_v3.py',
+        'image_service/map_v3.py',
+        'image_service/map_v4.py',
+        'image_service/marine_regions.py',
+        'image_service/region_map.py',
+        'image_service/regional_reports.py',
+        'image_service/render.py',
+        'image_service/render_v2.py',
+        'image_service/render_v3.py',
+        'image_service/render_v4.py',
+        'image_service/volcano_map.py',
+        'image_service/weather_map.py',
+        'image_service/weather_map_v4.py',
+    }
+)
+
+
+class FormatExclusionTests(unittest.TestCase):
+    """ruff format must never touch a source the release check compares with 43e0fa4."""
+
+    def setUp(self):
+        with (ROOT / 'pyproject.toml').open('rb') as file:
+            self.ruff = tomllib.load(file)['tool']['ruff']
+
+    def test_format_excludes_exactly_the_frozen_published_sources(self):
+        excluded = set(self.ruff['format']['exclude'])
+        routing = baseline.PROFILE_FILES | baseline.SERVER_FILES
+        self.assertEqual(excluded, set(PUBLISHED_SOURCES - routing))
+        self.assertLessEqual(set(baseline.REVISED_RENDERERS), excluded)
+        self.assertTrue(self.ruff['force-exclude'])
+        # The lint exemption covers the same renderers (the package docstring is not linted away).
+        frozen_lint = {name for name, codes in self.ruff['lint']['per-file-ignores'].items() if codes == ['ALL']}
+        self.assertEqual(frozen_lint, excluded - {'image_service/__init__.py'})
+
+    def test_published_sources_match_the_43e0fa4_allowlist(self):
+        try:
+            source = subprocess.run(
+                ['git', '-C', str(ROOT), 'show', '43e0fa4:scripts/prepare_image_service.py'],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            self.skipTest('43e0fa4 is not in this checkout')
+        tree = ast.parse(source)
+        [files] = [
+            node.value
+            for node in tree.body
+            if isinstance(node, ast.Assign) and any(getattr(target, 'id', None) == 'FILES' for target in node.targets)
+        ]
+        self.assertEqual({name for name in ast.literal_eval(files) if name.endswith('.py')}, PUBLISHED_SOURCES)
 
 
 if __name__ == '__main__':

@@ -142,8 +142,14 @@ max-complexity = 10
 quote-style = "single"
 indent-style = "space"
 line-ending = "lf"
-# Frozen renderers and the other 43e0fa4 public sources compared byte for byte by the release
-# check (tools/release/prepare_release_baseline.py, REVISED_RENDERERS): never reformatted.
+# Never reformatted: the frozen renderers that draw the images of already published URLs
+# (v1-v4), so those images keep their exact bytes. The release check
+# (tools/release/prepare_release_baseline.py, compare_sources) compares them with the
+# 43e0fa4 sources: only an identical file, the same AST, or an exact SHA-256 pinned in
+# REVISED_RENDERERS passes, so a reformat would either fail the check or need the owner's
+# approval. Listed: the .py files of the 43e0fa4 allowlist, except image_protocol.py,
+# image_service/app.py and image_service/__main__.py (live routing code, checked at runtime).
+# tests/release/test_release_baseline.py keeps this list and those frozen lists in step.
 exclude = [
     "image_service/__init__.py",
     "image_service/eew_map.py",
