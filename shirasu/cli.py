@@ -182,10 +182,9 @@ def run_inspection(args):
 
 def run_receiver():
     try:
-        # The deployment's config.py is read only to run the receiver; the
-        # inspection, preview and backup commands work without it.
-        import config
-        asyncio.run(service.run(service.Settings.load(config)))
+        # Settings (and the deprecated config.py) are read only to run the
+        # receiver; the inspection, preview and backup commands work without them.
+        asyncio.run(service.run(service.Settings.load()))
         return 0
     except Exception:
         service.logger.exception('Shirasu stopped with an error')

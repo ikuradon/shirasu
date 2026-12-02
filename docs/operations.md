@@ -26,6 +26,127 @@ Dockerの`unhealthy`だけでは再起動されません。通信断はアプリ
 プロセス終了はComposeの`restart: always`が再起動します。
 ログは各コンテナ10MB×3世代に制限しています。
 
+## 設定
+
+受信機の設定は環境変数（`.env`、例は[`.env.example`](../.env.example)）で渡し、秘密は
+Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.secrets.yaml`）で渡します。
+`.env`と`secrets/`のファイルは権限600にし、中身を画面に出さないでください。
+
+| 旧`config.py` | 環境変数 | 既定 |
+| --- | --- | --- |
+| `SECRET_KEY` | `SHIRASU_NOSTR_SECRET_KEY`（秘密。ファイル`/run/secrets/shirasu_nsec`か`SHIRASU_NOSTR_SECRET_KEY_FILE`で渡す） | 必須 |
+| `RELAY_URLS` | `SHIRASU_RELAY_URLS` | 必須 |
+| `GPSD_HOST` | `SHIRASU_GPSD_HOST` | 必須 |
+| `GPSD_PORT` | `SHIRASU_GPSD_PORT` | 必須 |
+| `GPSD_READ_TIMEOUT` | `SHIRASU_GPSD_READ_TIMEOUT` | 30 |
+| `RETRY_MAX_AGE_SECONDS` | `SHIRASU_RETRY_MAX_AGE_SECONDS` | 3600 |
+| `DEDUP_SECONDS` | `SHIRASU_DEDUP_SECONDS` | 86400 |
+| `MAX_PENDING` | `SHIRASU_MAX_PENDING` | 1000 |
+| （環境変数のまま） | `SHIRASU_IMAGE_SIGNING_KEY`（秘密。`/run/secrets/shirasu_image_signing_key`か`SHIRASU_IMAGE_SIGNING_KEY_FILE`でも渡せる） | 空（画像なし） |
+
+画像・待ち時間・パス・バックアップの環境変数（`SHIRASU_IMAGE_*`、`SHIRASU_*_WAIT_SECONDS`など）は今までどおりです。
+値の検証（範囲、重複抑制が配送期限より60秒以上長いことなど）も変わりません。
+
+設定ごとに、次の順で最初に見つかったものを使います。空の値は「なし」として扱います。
+
+1. 環境変数（`SHIRASU_NOSTR_SECRET_KEY`など）
+2. 秘密だけ: `<名前>_FILE`が指すファイル、次に`/run/secrets/`のファイル
+3. `config.py`（非推奨。旧い名前）
+4. 既定値
+
+起動時のログに、設定ごとの読み込み元（`Setting SHIRASU_RELAY_URLS from environment`など。値は出しません）と、
+`config.py`から読んだ名前（`config.py is deprecated: move …`）、環境変数に上書きされた`config.py`の名前
+（`config.py also sets …`）が出ます。
+
+### config.pyから環境変数への移行
+
+`config.py`は移行期間だけ読みます。移行するまでは`config.py`のままで今までどおり動きます。
+移行期間中は`compose.yaml`が`./config.py`を読み取り専用でマウントするので、
+`config.py`を使わない場合も空のファイル（`: > config.py`）を置いてください。空の`config.py`は何も設定しません。
+
+本番（satori）での手順です。受信が止まるのは手順6・7の再作成の間だけです。
+コマンドはどれも秘密の値を画面・端末の履歴に出しません。
+
+1. この変更を含む版へ更新し、`config.py`のままで動いていることと、ログに非推奨の警告が出ていることを確認する。
+
+   ```sh
+   docker compose logs --tail 200 shirasu | grep -F 'config.py is deprecated'
+   ```
+
+2. 手動バックアップ（[バックアップ](#バックアップ)）を取り、`config.py`と`.env`の控えを権限600で残す。
+
+   ```sh
+   cp -p config.py config.py.bak && chmod 600 config.py.bak
+   cp -p .env .env.bak && chmod 600 .env.bak
+   ```
+
+3. Nostr秘密鍵をsecretのファイルへ移す（出力はファイルへ直接書く）。画像の署名鍵は`.env`に残してもよく、
+   その場合も空のファイルを作る。移す場合は`.env`の値が引用符で囲まれていないことを確かめてから、下の2行で移して`.env`側を空にする。
+
+   ```sh
+   umask 077; mkdir -p secrets
+   docker compose run --rm --no-deps -T shirasu python -c 'import runpy
+   print(runpy.run_path("/app/config.py")["SECRET_KEY"])' > secrets/shirasu_nsec
+   # 画像の署名鍵を移す場合（移さない場合は : > secrets/shirasu_image_signing_key）
+   sed -n 's/^SHIRASU_IMAGE_SIGNING_KEY=//p' .env > secrets/shirasu_image_signing_key
+   sed -i 's/^SHIRASU_IMAGE_SIGNING_KEY=.*/SHIRASU_IMAGE_SIGNING_KEY=/' .env
+   ls -l secrets/   # 2つとも -rw------- であること
+   ```
+
+4. 秘密でない設定を`.env`へ書く。次のコマンドは`config.py`のうち秘密鍵以外を新しい名前で表示するので、
+   確かめてから`.env`の末尾へ追記する（`>> .env`）。`GPSD_HOST`の`host.docker.internal`は`compose.yaml`の
+   `extra_hosts`で引き続き使えます。
+
+   ```sh
+   docker compose run --rm --no-deps -T shirasu python -c 'import runpy
+   c = runpy.run_path("/app/config.py")
+   for old in ("RELAY_URLS", "GPSD_HOST", "GPSD_PORT", "GPSD_READ_TIMEOUT",
+               "RETRY_MAX_AGE_SECONDS", "DEDUP_SECONDS", "MAX_PENDING"):
+       old in c and print(f"SHIRASU_{old}={c[old]}")'
+   ```
+
+5. `.env`の`COMPOSE_FILE`へ、`compose.yaml`の直後に`compose.secrets.yaml`を加え、構成と鍵を確かめる。
+   鍵の確認は「同じ鍵」「違う鍵」だけを表示します。
+
+   ```dotenv
+   COMPOSE_FILE=compose.yaml:compose.secrets.yaml:compose.override.yaml:/absolute/path/to/compose.release.yaml
+   ```
+
+   ```sh
+   docker compose config --quiet
+   docker compose run --rm --no-deps -T shirasu python -c 'import runpy
+   from pathlib import Path
+   from nostr_sdk import Keys
+   new = Keys.parse(Path("/run/secrets/shirasu_nsec").read_text().strip()).public_key().to_hex()
+   old = Keys.parse(runpy.run_path("/app/config.py")["SECRET_KEY"]).public_key().to_hex()
+   print("同じ鍵" if new == old else "違う鍵")'
+   ```
+
+6. 受信サービスを再作成する。ログで全項目が`environment`か`/run/secrets/...`から読まれ、
+   `config.py also sets …`（`config.py`は使われていない）が出ることを確かめ、`--status`で受信・配送を確かめる。
+
+   ```sh
+   docker compose up -d --no-build --pull never shirasu
+   docker compose logs --tail 50 shirasu | grep -F -e 'Setting ' -e 'config.py'
+   docker compose exec -T shirasu python -m shirasu --status --format text
+   ```
+
+7. `config.py`を空にして、もう一度再作成し、ログに`config.py`の行が出ないこと、`--status`が正常なことを確かめる。
+
+   ```sh
+   : > config.py
+   docker compose up -d --no-build --pull never --force-recreate shirasu
+   ```
+
+8. しばらく（新しい投稿が届くまで）様子を見てから、`config.py.bak`と`.env.bak`を消す（`shred -u`など）。
+
+切り戻し:
+
+- 手順6・7の後でこの版のまま戻す: `cp -p config.py.bak config.py`、`cp -p .env.bak .env`（`COMPOSE_FILE`も元に戻る）で
+  再作成する。環境変数は`config.py`より優先されるので、`.env`を戻さずに`config.py`だけ戻しても`config.py`は使われません。
+- この変更より前の版へ戻す: 旧版は`config.py`だけを読むので、必ず`config.py.bak`を`config.py`へ戻してから
+  その版の手順で戻す。`secrets/`と`.env`の追加分は旧版では無視されます。
+
 ## バックアップ
 
 `backup`サービスは既定で1時間ごとに取得し、`backups/auto/`に168世代を保持します。
@@ -58,7 +179,7 @@ docker compose run --rm --no-deps -T \
 SQLiteのオンラインバックアップAPIでWAL内の確定済み変更もコピーし、
 DB整合性・スキーマ・保存済みイベントの署名とIDを検証します。
 出力は単体SQLiteファイルです。稼働中のDBファイルだけを通常コピーしないでください。
-`config.py`、`.env`、秘密鍵、gpsd設定は含まれないため別途保管します。
+`config.py`、`.env`、`secrets/`、秘密鍵、gpsd設定は含まれないため別途保管します。
 ホスト障害に備える場合は、検証済みファイルを別の保存先にもコピーします。
 
 ## DBの復元

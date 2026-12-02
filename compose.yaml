@@ -12,9 +12,18 @@ services:
     logging: *bounded-logging
     # gpsd listens on the Linux host's loopback interface.
     network_mode: host
+    # Settings come from .env (see .env.example). An empty value is unset: the
+    # setting then comes from a secret file, the deprecated config.py or its default.
     environment:
       PYTHONUNBUFFERED: "1"
       SHIRASU_STATE_PATH: /data/shirasu.sqlite3
+      SHIRASU_RELAY_URLS: "${SHIRASU_RELAY_URLS:-}"
+      SHIRASU_GPSD_HOST: "${SHIRASU_GPSD_HOST:-}"
+      SHIRASU_GPSD_PORT: "${SHIRASU_GPSD_PORT:-}"
+      SHIRASU_GPSD_READ_TIMEOUT: "${SHIRASU_GPSD_READ_TIMEOUT:-}"
+      SHIRASU_RETRY_MAX_AGE_SECONDS: "${SHIRASU_RETRY_MAX_AGE_SECONDS:-}"
+      SHIRASU_DEDUP_SECONDS: "${SHIRASU_DEDUP_SECONDS:-}"
+      SHIRASU_MAX_PENDING: "${SHIRASU_MAX_PENDING:-}"
       SHIRASU_IMAGE_BASE_URL: "${SHIRASU_IMAGE_BASE_URL:-}"
       SHIRASU_IMAGE_KEY_ID: "${SHIRASU_IMAGE_KEY_ID:-}"
       SHIRASU_IMAGE_VERSION: "${SHIRASU_IMAGE_VERSION:-v1}"
@@ -30,6 +39,8 @@ services:
       start_period: 30s
       retries: 3
     volumes:
+      # Deprecated: read until every deployment has moved to .env and secret
+      # files (docs/operations.md). An empty config.py sets nothing.
       - type: bind
         source: ./config.py
         target: /app/config.py
@@ -94,3 +105,11 @@ services:
 
 volumes:
   shirasu-state:
+
+# Secret files, mounted at /run/secrets/<name> only when compose.secrets.yaml is
+# added to COMPOSE_FILE: a secret a service names must exist as a file.
+secrets:
+  shirasu_nsec:
+    file: ./secrets/shirasu_nsec
+  shirasu_image_signing_key:
+    file: ./secrets/shirasu_image_signing_key

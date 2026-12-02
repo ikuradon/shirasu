@@ -13,7 +13,6 @@ import runpy
 import sys
 import tempfile
 import time
-from types import ModuleType
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -240,28 +239,27 @@ class PreviewTests(CliTestCase):
 
 
 class DaemonTests(CliTestCase):
-    def test_without_a_command_the_receiver_runs_with_the_deployment_config(self):
-        config = ModuleType('config')
+    def test_without_a_command_the_receiver_runs_with_the_deployment_settings(self):
         settings = object()
-        with patch.dict(sys.modules, {'config': config}), \
-                patch.object(cli.service.Settings, 'load', return_value=settings) as load, \
+        with patch.object(cli.service.Settings, 'load', return_value=settings) as load, \
                 patch.object(cli.service, 'run', new=AsyncMock()) as run:
             code, stdout, stderr = self.run_cli()
         self.assertEqual((code, stdout, stderr), (0, '', ''))
-        load.assert_called_once_with(config)
+        load.assert_called_once_with()
         run.assert_awaited_once_with(settings)
 
     def test_a_receiver_failure_is_logged_and_exits_with_status_1(self):
-        with patch.dict(sys.modules, {'config': ModuleType('config')}), \
-                patch.object(cli.service.Settings, 'load', return_value=object()), \
+        with patch.object(cli.service.Settings, 'load', return_value=object()), \
                 patch.object(cli.service, 'run', new=AsyncMock(side_effect=RuntimeError('relay key'))), \
                 patch.object(cli.service, 'logger') as logger:
             code, _, _ = self.run_cli()
         self.assertEqual(code, 1)
         logger.exception.assert_called_once_with('Shirasu stopped with an error')
 
-    def test_missing_deployment_config_is_a_logged_failure(self):
-        with patch.dict(sys.modules, {'config': None}), patch.object(cli.service, 'logger') as logger, \
+    def test_missing_settings_are_a_logged_failure(self):
+        with patch.object(cli.service.configuration, 'legacy_config', return_value=None), \
+                patch.object(cli.service.configuration, 'SECRETS_DIR', Path('/nonexistent')), \
+                patch.dict(os.environ, {}, clear=True), patch.object(cli.service, 'logger') as logger, \
                 patch.object(cli.service, 'run', new=Mock()) as run:
             code, _, _ = self.run_cli()
         self.assertEqual(code, 1)
