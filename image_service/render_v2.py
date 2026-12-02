@@ -1,7 +1,5 @@
 """Version 2: regional warning maps, retaining the immutable v1 renderer."""
 
-import io
-
 from azarashi.reports import dcr
 
 from image_service import render as v1
@@ -65,33 +63,23 @@ def _footer(fig, plan):
 
 def render(records):
     records = tuple(records)
-    # v1 and v2 share the same pinned decoder and Matplotlib process. Use the
-    # same lock so multipart state and font rendering never cross requests.
-    with v1._LOCK:
-        verify_assets()
-        v1._reset_assembly()
-        fig = None
+
+    # v1 and v2 share the same pinned decoder and Matplotlib process, and so
+    # v1's lock: multipart state and font rendering never cross requests.
+    def draw(fig, reports):
+        first = reports[0]
+        adapter = ADAPTERS.get(type(first))
+        if adapter is None or first.information_type_no == 2:
+            return v1.render(records)
         try:
-            reports = v1._decode(records)
-            first = reports[0]
-            adapter = ADAPTERS.get(type(first))
-            if adapter is None or first.information_type_no == 2:
-                return v1.render(records)
-            try:
-                plan = adapter(reports)
-                fig = v1._figure()
-                draw_map(fig, plan)
-                _header(fig, first, plan)
-                _footer(fig, plan)
-            except ValueError:
-                # Unknown regions, conflicting overlaps or unreadable layouts
-                # must not produce a misleading partial map.
-                return v1.render(records)
-            output = io.BytesIO()
-            fig.savefig(output, format='png', dpi=v1.DPI, facecolor=v1.SEA,
-                        metadata={'Software': 'shirasu-image-v2'})
-            return v1.RenderedImage(output.getvalue(), type(first).__name__)
-        finally:
-            if fig is not None:
-                fig.clear()
-            v1._reset_assembly()
+            plan = adapter(reports)
+            draw_map(fig, plan)
+            _header(fig, first, plan)
+            _footer(fig, plan)
+        except ValueError:
+            # Unknown regions, conflicting overlaps or unreadable layouts
+            # must not produce a misleading partial map.
+            return v1.render(records)
+        return None
+
+    return v1.render_frame(records, 'shirasu-image-v2', verify_assets, draw)

@@ -24,6 +24,7 @@ from azarashi.reports import dcr, dcx
 from azarashi.definitions.qzss.dcr.latitude_and_longitude import is_position
 import matplotlib
 matplotlib.use('Agg')
+from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
@@ -190,6 +191,24 @@ def _figure():
     return fig
 
 
+class FixedMapAxes(Axes):
+    """Avoid scanning patch vertices for a map whose view is already fitted.
+
+    Both limits are set before adding geography and aspect adjusts the axes
+    box, so patch data limits cannot affect this view or any pixel. Keep normal
+    add_patch bookkeeping (transforms, clipping and removal) and leave other
+    axes alone. If a caller later needs autoscaling, enable it *before* calling
+    relim() and autoscale_view() to rebuild bounds for the skipped patches.
+    Every map generation (v1-v5) uses it; tests/images/test_image_bytes.py
+    pins their published bytes.
+    """
+
+    def _update_patch_limits(self, patch):
+        if (self.get_autoscalex_on() or self.get_autoscaley_on()
+                or self.get_adjustable() != 'box'):
+            super()._update_patch_limits(patch)
+
+
 def _map(fig, positions, *, japan_context=False):
     longitudes = np.degrees(np.unwrap(np.radians([position[0] for position in positions])))
     latitudes = [position[1] for position in positions]
@@ -208,7 +227,7 @@ def _map(fig, positions, *, japan_context=False):
     centre_y = (min_y + max_y) / 2 + height * .08
     limits = (centre_x - width / 2, centre_x + width / 2,
               centre_y - height / 2, centre_y + height / 2)
-    ax = fig.add_axes([0, 0, 1, 1], facecolor=SEA)
+    ax = fig.add_axes([0, 0, 1, 1], facecolor=SEA, axes_class=FixedMapAxes)
     ax.set_xlim(*limits[:2])
     ax.set_ylim(*limits[2:])
     ax.set_aspect('equal')
@@ -505,30 +524,48 @@ class RenderedImage:
     category: str
 
 
-def render(records):
-    """Render a verified bundle; callers must authenticate untrusted input first."""
+def render_frame(records, software, verify, draw):
+    """Shared frame of the v1-v4 PNG renderers.
+
+    Decode under the process lock with a clean multipart assembler, call
+    draw(fig, reports) on a new figure and save it, then always release the
+    figure and the assembler. draw returns None to save its figure, or another
+    RenderedImage (an earlier generation's fallback) to return unchanged.
+    """
+    records = tuple(records)
     with _LOCK:
-        verify_assets()
+        verify()
         _reset_assembly()
         fig = None
         try:
-            reports = _decode(tuple(records))
+            reports = _decode(records)
             fig = _figure()
-            first = reports[0]
-            _, _, _, cancelled = _metadata(first)
-            if cancelled:
-                _summary(fig, reports)
-            elif isinstance(first, dcr.Typhoon):
-                _typhoon(fig, reports)
-            elif isinstance(first, dcr.Hypocenter):
-                _hypocenter(fig, reports)
-            else:
-                _summary(fig, reports)
+            fallback = draw(fig, reports)
+            if fallback is not None:
+                return fallback
             output = io.BytesIO()
             fig.savefig(output, format='png', dpi=DPI, facecolor=SEA,
-                        metadata={'Software': 'shirasu-image-v1'})
-            return RenderedImage(output.getvalue(), type(first).__name__)
+                        metadata={'Software': software})
+            return RenderedImage(output.getvalue(), type(reports[0]).__name__)
         finally:
             if fig is not None:
                 fig.clear()
             _reset_assembly()
+
+
+def render(records):
+    """Render a verified bundle; callers must authenticate untrusted input first."""
+    return render_frame(records, 'shirasu-image-v1', verify_assets, _draw)
+
+
+def _draw(fig, reports):
+    first = reports[0]
+    _, _, _, cancelled = _metadata(first)
+    if cancelled:
+        _summary(fig, reports)
+    elif isinstance(first, dcr.Typhoon):
+        _typhoon(fig, reports)
+    elif isinstance(first, dcr.Hypocenter):
+        _hypocenter(fig, reports)
+    else:
+        _summary(fig, reports)
