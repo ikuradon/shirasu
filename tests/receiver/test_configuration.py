@@ -211,6 +211,18 @@ class CheckSettingsTests(unittest.TestCase):
         _, other, _ = self.run_cli(dict(environ, SHIRASU_IMAGE_SIGNING_KEY='0' * 64))
         self.assertNotEqual(stdout, other)
 
+    def test_relay_credentials_are_masked_but_still_compared(self):
+        nsec = service.Keys.generate().secret_key().to_bech32()
+        environ = dict(ENVIRONMENT, SHIRASU_NOSTR_SECRET_KEY=nsec,
+                       SHIRASU_RELAY_URLS='wss://user:pass-hidden@relay.example.test/?token=tok-hidden, wss://b.test/')
+        code, stdout, stderr = self.run_cli(environ)
+        self.assertEqual(code, 0)
+        self.assertIn('relay_urls=wss://<redacted>@relay.example.test/?<redacted>,wss://b.test/\n', stdout)
+        self.assertNotIn('hidden', stdout + stderr)
+        changed = environ['SHIRASU_RELAY_URLS'].replace('pass', 'word')
+        _, other, _ = self.run_cli(dict(environ, SHIRASU_RELAY_URLS=changed))
+        self.assertNotEqual(stdout, other)
+
     def test_fails_with_a_fixed_message(self):
         code, stdout, stderr = self.run_cli(dict(ENVIRONMENT, SHIRASU_NOSTR_SECRET_KEY=NSEC))
         self.assertEqual((code, stdout), (1, ''))

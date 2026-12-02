@@ -64,11 +64,18 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
 起動時のログに、設定ごとの読み込み元（`Setting SHIRASU_RELAY_URLS from environment`など。値は出しません）と、
 `config.py`から読んだ名前（`config.py is deprecated: move …`）、環境変数に上書きされた`config.py`の名前
 （`config.py also sets …`）が出ます。`config.py`の構文の誤りなどは、行の内容を出さずに
-`config.py could not be read`とだけ出ます（`python -m py_compile config.py`で確かめます）。
+`config.py could not be read`とだけ出ます。構文を確かめるときも、エラーの行（鍵を含み得る）を出さないように
+結果だけを表示します。
+
+```sh
+python3 -m py_compile config.py >/dev/null 2>&1 && echo 'config.py: OK' || echo 'config.py: NG'
+```
 
 `python -m shirasu --check-settings`は、受信機が実際に使う設定を1行ずつ表示します。
-鍵は値を出さず、Nostr秘密鍵は公開鍵（hex）、画像の署名鍵はSHA-256の先頭16桁で表します。
-設定が読めない場合は終了コード1です。移行の前後でこの出力を比べます。
+鍵は値を出さず、Nostr秘密鍵は公開鍵（hex）、画像の署名鍵はSHA-256で表します（署名鍵は32 bytes以上のランダムな値なので、
+ハッシュから鍵は分かりません）。リレーURLはユーザー情報とqueryを`<redacted>`に置き換え、URL全体のSHA-256を別の行に出します。
+設定が読めない場合は終了コード1です。移行の前後でこの出力を比べ、鍵や設定の取り違えを検知します。
+gpsdのホスト名や状態DBのパスはそのまま出るので、出力は必要以上に共有しません。
 
 以前の版（`config.py`だけを読む版）からの違い:
 
@@ -83,11 +90,14 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
 移行期間中は`compose.yaml`が`./config.py`を読み取り専用でマウントするので、
 `config.py`を使わない場合も空のファイル（`: > config.py`）を置いてください。空の`config.py`は何も設定しません。
 
-本番（satori）での手順です。受信が止まるのは手順6・7の再作成の間だけです。
-どのコマンドも秘密の値を画面・端末の履歴に出しません。各ブロックは`set -euo pipefail`の中で動くので、
-途中で失敗すると終了コードが0以外になって止まります。**0以外で止まったら先へ進まず、原因を直すか「切り戻し」を行います。**
-ブロックは端末にそのまま貼り付けて実行します（`&&`や`||`につなぐと`set -e`が効きません）。
-控えは`backups/config-migration/`（Git・Dockerのビルドの対象外、権限700）に置きます。
+本番（satori）での手順です。受信が止まるのは手順7・8の再作成の間だけです。
+どのコマンドも秘密の値を画面・端末の履歴に出しません。
+
+- 各ブロックは`( set -euo pipefail; …; echo ok )`の形です。**最後に`ok`と出たときだけ次のブロックへ進みます。**
+  `中止:`と出るか、`ok`が出ずに終わったら先へ進まず、原因を直すか「切り戻し」を行います。
+- ブロックは端末にそのまま貼り付けて実行します（`&&`や`||`につなぐと`set -e`が効きません）。
+- 控えや鍵のファイルが既にあるときは、上書きせずに`中止:`で止まります（やり直すときは、残ったファイルを確かめてから消します）。
+- 控えは`backups/config-migration/`（Git・Dockerのビルドの対象外、権限700）に置きます。
 
 1. この変更を含む版へ更新し、`config.py`のままで動いていることと、ログに非推奨の警告が出ていることを確認する。
 
@@ -96,26 +106,34 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
    ```
 
 2. 手動バックアップ（[バックアップ](#バックアップ)）を取る。次に`config.py`・`.env`の控えと、今の実効設定を保存する。
-   控えが既にある場合は上書きせずに止まります。
 
    ```sh
    ( set -euo pipefail; umask 077
+     stop() { echo "中止: $*" >&2; exit 1; }
      dir=backups/config-migration
      mkdir -p "$dir"; chmod 700 "$dir"
-     test ! -e "$dir/config.py" && test ! -e "$dir/.env"
+     for name in config.py .env settings-before.txt; do
+       if [ -e "$dir/$name" ]; then stop "$dir/$name が既にある"; fi
+     done
      cp -p config.py .env "$dir/"
-     cmp -s config.py "$dir/config.py" && cmp -s .env "$dir/.env"
+     if ! cmp -s config.py "$dir/config.py" || ! cmp -s .env "$dir/.env"; then stop '控えが元と違う'; fi
+     set -C
      docker compose exec -T shirasu python -m shirasu --check-settings > "$dir/settings-before.txt"
-     echo saved )
+     echo ok )
    ```
 
 3. 受信機が今使っている2つの鍵を、secretのファイルへ直接書き出す（画面に出さない）。画像を使っていなければ
-   署名鍵のファイルは空になります。書き出しに失敗するか空なら止まり、ファイルは作られません。
+   署名鍵のファイルは空になります。ファイルは新規に作り（`set -C`。既にあれば止まる）、書き出しに失敗するか
+   Nostr鍵が空なら、一時ファイルを消して止まります。
 
    ```sh
-   ( set -euo pipefail; umask 077
+   ( set -euo pipefail; umask 077; set -C
+     stop() { echo "中止: $*" >&2; exit 1; }
      mkdir -p secrets
-     test ! -e secrets/shirasu_nsec && test ! -e secrets/shirasu_image_signing_key
+     for name in shirasu_nsec shirasu_image_signing_key; do
+       if [ -e "secrets/$name" ] || [ -e "secrets/$name.tmp" ]; then stop "secrets/$name(.tmp) が既にある"; fi
+     done
+     trap 'rm -f secrets/shirasu_nsec.tmp secrets/shirasu_image_signing_key.tmp' EXIT
      docker compose run --rm --no-deps -T shirasu python -c 'from shirasu import service
    s = service.Settings.load()
    service.nostr_keys(s.secret_key)
@@ -123,31 +141,48 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
      docker compose run --rm --no-deps -T shirasu python -c 'from shirasu import service
    s = service.Settings.load()
    print(s.images.secret.hex() if s.images else "")' > secrets/shirasu_image_signing_key.tmp
-     test -s secrets/shirasu_nsec.tmp
-     mv secrets/shirasu_nsec.tmp secrets/shirasu_nsec
-     mv secrets/shirasu_image_signing_key.tmp secrets/shirasu_image_signing_key
-     ls -l secrets/ )   # 2つとも -rw------- であること。cat しない
+     if [ ! -s secrets/shirasu_nsec.tmp ]; then stop 'Nostr鍵が空'; fi
+     mv -n secrets/shirasu_nsec.tmp secrets/shirasu_nsec
+     mv -n secrets/shirasu_image_signing_key.tmp secrets/shirasu_image_signing_key
+     ls -l secrets/   # 2つとも -rw------- であること。cat しない
+     echo ok )
    ```
 
-4. 秘密でない設定を`.env`へ書く。次のコマンドは受信機の実効設定のうち鍵以外を新しい名前で書き出して表示します。
-   確かめてから`.env`の末尾へ追記し、`.env`の`SHIRASU_IMAGE_SIGNING_KEY=`の行は値を消して空にします
-   （署名鍵は手順3のファイルから読みます）。`GPSD_HOST`の`host.docker.internal`は`compose.yaml`の`extra_hosts`で引き続き使えます。
+4. 秘密でない設定を、受信機の実効設定から新しい名前で書き出して表示する。
+   `GPSD_HOST`の`host.docker.internal`は`compose.yaml`の`extra_hosts`で引き続き使えます。
+   リレーURLに資格情報（ユーザー情報やqueryのトークン）を含む場合、この表示とファイルは共有しないでください。
 
    ```sh
-   ( set -euo pipefail
+   ( set -euo pipefail; umask 077; set -C
+     stop() { echo "中止: $*" >&2; exit 1; }
      dir=backups/config-migration
+     if [ -e "$dir/env-additions" ]; then stop "$dir/env-additions が既にある"; fi
      docker compose run --rm --no-deps -T shirasu python -c 'from shirasu import service
    s = service.Settings.load()
    for name, value in (("RELAY_URLS", s.relay_urls), ("GPSD_HOST", s.gpsd_host), ("GPSD_PORT", s.gpsd_port),
                        ("GPSD_READ_TIMEOUT", s.read_timeout), ("RETRY_MAX_AGE_SECONDS", s.retry_max_age),
                        ("DEDUP_SECONDS", s.dedup_seconds), ("MAX_PENDING", s.max_pending)):
        print(f"SHIRASU_{name}={value}")' > "$dir/env-additions"
-     cat "$dir/env-additions" )
-   cat backups/config-migration/env-additions >> .env
-   sed -i 's/^SHIRASU_IMAGE_SIGNING_KEY=.*/SHIRASU_IMAGE_SIGNING_KEY=/' .env
+     if [ "$(wc -l < "$dir/env-additions")" -ne 7 ]; then stop '書き出しが7行でない'; fi
+     cat "$dir/env-additions"
+     echo ok )
    ```
 
-5. `.env`の`COMPOSE_FILE`へ、`compose.yaml`の直後に`compose.secrets.yaml`を加える。
+5. 手順4が`ok`で終わり、表示が正しいことを確かめてから、`.env`へ追記し、`.env`の`SHIRASU_IMAGE_SIGNING_KEY=`の値を空にする
+   （署名鍵は手順3のファイルから読みます）。既に追記してあれば止まります。
+
+   ```sh
+   ( set -euo pipefail
+     stop() { echo "中止: $*" >&2; exit 1; }
+     dir=backups/config-migration
+     if [ ! -s "$dir/env-additions" ] || [ ! -s secrets/shirasu_nsec ]; then stop '手順3・4が済んでいない'; fi
+     if grep -q '^SHIRASU_RELAY_URLS=.' .env; then stop '.env に既に SHIRASU_RELAY_URLS がある'; fi
+     cat "$dir/env-additions" >> .env
+     sed -i 's/^SHIRASU_IMAGE_SIGNING_KEY=.*/SHIRASU_IMAGE_SIGNING_KEY=/' .env
+     echo ok )
+   ```
+
+6. `.env`の`COMPOSE_FILE`へ、`compose.yaml`の直後に`compose.secrets.yaml`を加える。
    新しい設定だけ（`config.py`を読まない状態）で実効設定を作り、手順2と1文字も違わないことを確かめる。
    違いがあれば`diff`が鍵以外の値と鍵の指紋だけを表示して止まります。
 
@@ -156,17 +191,17 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
    ```
 
    ```sh
-   ( set -euo pipefail
+   ( set -euo pipefail; umask 077
      dir=backups/config-migration
      docker compose config --quiet
      # /tmp で動かすと /app/config.py を読まない
      docker compose run --rm --no-deps -T -w /tmp -e PYTHONPATH=/app shirasu \
        python -m shirasu --check-settings > "$dir/settings-after.txt"
      diff -u "$dir/settings-before.txt" "$dir/settings-after.txt"
-     echo same )
+     echo ok )
    ```
 
-6. 受信サービスを再作成し、動いている受信機の実効設定が手順2と同じことと、受信・配送を確かめる。
+7. 受信サービスを再作成し、動いている受信機の実効設定が手順2と同じことと、受信・配送を確かめる。
    ログには`config.py also sets …`（`config.py`は使われていない）が出ます。
 
    ```sh
@@ -174,23 +209,27 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
      dir=backups/config-migration
      docker compose up -d --no-build --pull never shirasu
      docker compose exec -T shirasu python -m shirasu --check-settings | diff -u "$dir/settings-before.txt" -
-     docker compose exec -T shirasu python -m shirasu --status --format text )
+     docker compose exec -T shirasu python -m shirasu --status --format text
+     echo ok )
    ```
 
-7. `config.py`を空にしてもう一度再作成し、同じ確認をする。ログに`config.py`の行が出ないことも確かめる。
+8. `config.py`を空にしてもう一度再作成し、同じ確認をする。ログに`config.py`の行が出ないことも確かめる。
 
    ```sh
    ( set -euo pipefail
+     stop() { echo "中止: $*" >&2; exit 1; }
      dir=backups/config-migration
      : > config.py
      docker compose up -d --no-build --pull never --force-recreate shirasu
      docker compose exec -T shirasu python -m shirasu --check-settings | diff -u "$dir/settings-before.txt" -
      docker compose exec -T shirasu python -m shirasu --status --format text
-     ! docker compose logs --tail 50 shirasu | grep -F 'config.py' )
+     logs=$(docker compose logs --tail 50 shirasu)
+     if printf '%s\n' "$logs" | grep -qF 'config.py'; then stop 'ログに config.py の行がある'; fi
+     echo ok )
    ```
 
-8. `backups/config-migration/`は、この変更より前の版へ切り戻す可能性がなくなるまで（`config.py`の読み込みを外す版へ
-   更新するまで）そのまま保管する。消すときは`shred -u backups/config-migration/{config.py,.env}`のあとディレクトリを消す。
+9. `backups/config-migration/`は、この変更より前の版へ切り戻す可能性がなくなるまで（`config.py`の読み込みを外す版へ
+   更新するまで）そのまま保管する。消すときは`shred -u backups/config-migration/{config.py,.env,env-additions}`のあとディレクトリを消す。
    ホストのバックアップに含める場合は、秘密鍵と同じ扱いにします。
 
 切り戻し（同じ版でも、この変更より前の版へ戻す場合も）: 控えの`config.py`と`.env`の両方を戻します。
@@ -199,13 +238,16 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
 
 ```sh
 ( set -euo pipefail
+  stop() { echo "中止: $*" >&2; exit 1; }
   dir=backups/config-migration
+  if [ ! -s "$dir/config.py" ] || [ ! -s "$dir/.env" ]; then stop '控えがない'; fi
   cp -p "$dir/config.py" config.py
   cp -p "$dir/.env" .env
   docker compose config --quiet
   docker compose up -d --no-build --pull never --force-recreate shirasu
   docker compose exec -T shirasu python -m shirasu --check-settings | diff -u "$dir/settings-before.txt" -
-  docker compose exec -T shirasu python -m shirasu --status --format text )
+  docker compose exec -T shirasu python -m shirasu --status --format text
+  echo ok )
 ```
 
 この変更より前の版へ戻す場合は、上の`cp`の2行のあと、その版の手順でイメージを戻します（旧版には
