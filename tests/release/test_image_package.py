@@ -43,7 +43,7 @@ class ImagePackageTests(unittest.TestCase):
             destination = Path(directory) / 'deploy'
             prepare(destination)
             actual = {str(path.relative_to(destination)) for path in destination.rglob('*') if path.is_file()}
-            self.assertEqual(actual, set(FILES) | {'requirements.txt', 'api/image.py', '.python-version', 'vercel.json'})
+            self.assertEqual(actual, set(FILES) | {'requirements.txt'})
             self.assertNotIn('config.py', actual)
             self.assertNotIn('shirasu/service.py', actual)
             self.assertTrue((destination / 'image_service/assets/v1/OFL.txt').is_file())

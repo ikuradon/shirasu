@@ -281,7 +281,7 @@ def render_html(manifest):
 <body><header class="page-header"><div class="header-inner"><p class="eyebrow">SHIRASU / LOCAL BENCHMARK</p>
 <h1>描画時間と画像形式の比較</h1><p class="intro">{len(results)}種類の画像入力を計測。元のPNGと同じ描画結果から各形式へ変換しています。</p>
 <p class="header-links"><a href="#comparison">画像比較へ移動 ↓</a></p>
-<p class="notice">この実行環境での計測です。Vercelのコールドスタート、HTTP・CDNのキャッシュ応答時間ではありません。</p>{error_notice}</div></header>
+<p class="notice">この実行環境での計測です。本番のコールドスタート、HTTP・CDNのキャッシュ応答時間ではありません。</p>{error_notice}</div></header>
 <main><section class="report-section"><h2>形式ごとの容量と圧縮時間</h2>
 <p class="section-note">容量比は、各形式で成功した画像に対応する元PNGの合計との比較です。時間は画像ごとの中央値をさらに集計した中央値です。画素一致はRGBAの完全一致で判定します。</p>
 {_format_summary(results)}

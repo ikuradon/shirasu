@@ -67,8 +67,7 @@ HMAC-SHA256は版・key-id・payloadを認証し、WebPではさらに`w1`と`we
 | `If-None-Match`一致 | 304 |
 | 不正入力 | 署名不正403、署名済みで復号不能400、描画環境不備503。queryは拒否 |
 
-正常画像は`Cache-Control: public, max-age=31536000, immutable`と
-`Vercel-CDN-Cache-Control: public, max-age=31536000`を返します。キャッシュキーはパス全体です。
+正常画像は`Cache-Control: public, max-age=31536000, immutable`を返します。キャッシュキーはパス全体です。
 エラーはキャッシュせず、同じWebP URLでPNGを代返しません。
 
 ## 描画版と対応範囲
