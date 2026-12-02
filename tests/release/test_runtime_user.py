@@ -1,10 +1,10 @@
-"""The images, Compose, the documented ownership change and CI use one non-root user."""
+"""The images, Compose and the migration tool use one non-root user."""
 
 from pathlib import Path
 import re
 import unittest
 
-from tools.release import check_hardened_compose as hardened
+from tools.ops import nonroot_migration as migration
 from tools.release.layout import RUNTIME_USER
 from tools.release.prepare_release_candidate import RECEIVER_FILES
 
@@ -37,7 +37,7 @@ class RuntimeUserTests(unittest.TestCase):
         # The production stage adds nothing to the runtime stage.
         self.assertEqual(dockerfile['production'], [])
         self.assertNotIn('requirements/test.txt', RECEIVER_FILES)
-        self.assertEqual(RUNTIME_USER, hardened.RUNTIME_USER)
+        self.assertEqual(RUNTIME_USER, migration.RUNTIME_USER)
 
     def test_image_service_runs_as_the_fixed_user_with_caches_in_tmp(self):
         lines = stages((ROOT / 'image_service/Dockerfile').read_text())['final']
@@ -56,20 +56,8 @@ class RuntimeUserTests(unittest.TestCase):
   security_opt: [no-new-privileges:true]
   tmpfs: [/tmp]
 ''', compose)
-        for service in hardened.SERVICES:
+        for service in migration.SERVICES:
             self.assertIn(f'  {service}:\n    <<: *hardening\n', compose)
-
-    def test_documented_ownership_change_is_the_one_ci_runs(self):
-        operations = (ROOT / 'docs/operations.md').read_text()
-
-        def documented(script):
-            return '\n'.join('    ' + line if line else line for line in script.split('\n'))
-
-        self.assertIn(documented(hardened.OWNERSHIP_SCRIPT), operations)
-        self.assertIn(documented(hardened.OWNERSHIP_CHECK), operations)
-        self.assertIn('"' + hardened.READ_CHECK + '"', operations)
-        self.assertIn('docker compose ' + ' '.join(hardened.OWNERSHIP_RUN) + ' \\\n', operations)
-        self.assertIn('--entrypoint sh backup -ec', operations)
 
 
 if __name__ == '__main__':
