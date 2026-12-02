@@ -45,6 +45,19 @@ runs:
       shell: bash
       run: docker run --rm --network none shirasu:integration python -B -m unittest discover -s tests/integration -v
 
+    - name: Build production image
+      shell: bash
+      run: docker build --target production --tag shirasu:runtime .
+
+    - name: Rehearse the move from a root release to the non-root user
+      shell: bash
+      # images-v5-r7 (root) with delivered events and a WAL, migrated with
+      # tools/ops/nonroot_migration.py, settings moved, rolled back, migrated again.
+      run: |
+        git fetch --no-tags --depth=1 origin +refs/tags/images-v5-r7:refs/tags/images-v5-r7
+        python3 -B -m tools.release.check_nonroot_migration \
+          --image shirasu:runtime --test-image shirasu:integration --old-ref images-v5-r7
+
     - name: Check alert firing and recovery
       shell: bash
       run: >-
