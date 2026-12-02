@@ -15,6 +15,7 @@ import signal
 import sqlite3
 import threading
 import time
+from urllib.parse import urlsplit, urlunsplit
 
 import azarashi
 from azarashi.reports import dcr, dcx
@@ -165,19 +166,34 @@ def nostr_keys(secret_key):
         raise ValueError('The Nostr secret key is not a valid nsec or hex key') from None
 
 
+def masked_url(url):
+    """A URL with any user information and query replaced, so it can be shown."""
+    parts = urlsplit(url.strip())
+    netloc = parts.netloc
+    if '@' in netloc:
+        netloc = '<redacted>@' + netloc.rpartition('@')[2]
+    return urlunsplit(parts._replace(netloc=netloc, query='<redacted>' if parts.query else ''))
+
+
 def settings_fingerprint(settings):
-    """The effective settings as lines to compare, with each key reduced to a public value or a hash."""
+    """The effective settings as lines to compare, with each key reduced to a public value or a hash.
+
+    Relay URLs are shown without user information or query (they may hold credentials); the
+    hash of the full value still tells whether anything in them changed.
+    """
     images = settings.images
     lines = {
         'nostr_public_key': nostr_keys(settings.secret_key).public_key().to_hex(),
-        'relay_urls': settings.relay_urls, 'gpsd': f'{settings.gpsd_host}:{settings.gpsd_port}',
+        'relay_urls': ','.join(masked_url(url) for url in settings.relay_urls.split(',') if url.strip()),
+        'relay_urls_sha256': hashlib.sha256(settings.relay_urls.encode()).hexdigest(),
+        'gpsd': f'{settings.gpsd_host}:{settings.gpsd_port}',
         'state_path': settings.state_path, 'retry_max_age': settings.retry_max_age,
         'dedup_seconds': settings.dedup_seconds, 'max_pending': settings.max_pending,
         'read_timeout': settings.read_timeout, 'typhoon_wait_seconds': settings.typhoon_wait_seconds,
         'nankai_wait_seconds': settings.nankai_wait_seconds,
         'images': 'disabled' if images is None else ' '.join((
             images.base_url, images.key_id, images.version, images.encoding,
-            'key-sha256:' + hashlib.sha256(images.secret).hexdigest()[:16])),
+            'key-sha256:' + hashlib.sha256(images.secret).hexdigest())),
     }
     return [f'{name}={value}' for name, value in lines.items()]
 
