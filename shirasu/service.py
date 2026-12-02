@@ -215,8 +215,8 @@ class Service:
         self.wake = asyncio.Event()
         # Per collection kind: failed signing attempts and when to try again.
         self.signing_failures = {}
-        # Per collection kind: the summary last refused because the outbox was full.
-        self.full_summaries = {}
+        # (kind, summary key) of collection summaries waiting for outbox space.
+        self.full_summaries = set()
         self.signing_retry_at = {}
         self.signing_errors = {}
         self.state = outbox.snapshot(clock())['status']
@@ -309,13 +309,14 @@ class Service:
         self._signing_ok(label)
         result = collector.complete(batch, event.as_json(), event.id().to_hex(), now)
         if result == 'full':
-            # The collection stays saved and is tried again on every pass:
-            # count and log each refused summary once, not every retry.
-            if self.full_summaries.get(label) != batch.key:
-                self.full_summaries[label] = batch.key
-                self._full()
+            # Nothing is lost: the reports stay saved in their collection and
+            # the summary is tried again on every pass. It is not a dropped
+            # report; log each waiting summary once, not on every retry.
+            if (label, batch.key) not in self.full_summaries:
+                self.full_summaries.add((label, batch.key))
+                logger.warning('Outbox full; %s summary waits in its collection for space', label)
             return
-        self.full_summaries.pop(label, None)
+        self.full_summaries.discard((label, batch.key))
         if result == 'queued':
             self.state['last_queued'] = now
             logger.info('Queued %s summary event=%s', label, event.id().to_hex())

@@ -155,7 +155,7 @@ class Collector:
                 'backup_last_file_present': int(file_present),
                 # The worker's own check on this same saved snapshot; the
                 # persisted interval describes the worker actually running.
-                'backup_healthy': int(state_healthy(state, now, self.backup_dir, interval)),
+                'backup_healthy': int(state_healthy(state, now, interval, file_present)),
             }
         except Exception as error:
             with self._lock:

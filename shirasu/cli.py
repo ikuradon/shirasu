@@ -50,6 +50,11 @@ def received_at(value):
             'use an ISO 8601 date/time with a timezone, e.g. 2026-11-08T12:00:00+09:00') from error
 
 
+def input_error_text(error):
+    # Unlike clean_text, a non-space control character is dropped, not spaced.
+    return ''.join(char for char in ' '.join(str(error).split()) if char.isprintable())
+
+
 def run_preview(args):
     timestamp = args.received_at or datetime.now(UTC)
     total = dict(decoded=0, shown=0, ignored=0, errors=0)
@@ -66,7 +71,7 @@ def run_preview(args):
                 total[name] += counts[name]
         except (OSError, ValueError) as error:
             total['errors'] += 1
-            print(f'入力を読み取れません: {clean_text(error)}', file=sys.stderr)
+            print(f'入力を読み取れません: {input_error_text(error)}', file=sys.stderr)
     print(f"プレビュー: 読取 {total['decoded']}件 / 表示 {total['shown']}件 / "
           f"除外 {total['ignored']}件 / エラー {total['errors']}件", file=sys.stderr)
     if not total['decoded']:

@@ -97,15 +97,19 @@ def archive_path(directory, name):
         return None
 
 
-def state_healthy(state, now, directory, interval_seconds):
-    """Judge one saved status (from read_status) at now; shared with the metrics exporter."""
+def state_healthy(state, now, interval_seconds, file_present):
+    """Judge one saved status (from read_status) at now; shared with the metrics exporter.
+
+    file_present is the caller's single archive_path check of last_file, so a
+    concurrent cleanup cannot give one answer here and another to the caller.
+    """
     success = state.get('last_success')
     return bool(
         state['running'] and 0 <= now - state['heartbeat'] <= HEARTBEAT_STALE_SECONDS
         and _timestamp(success) and 0 <= now - success <= interval_seconds + 120
         and (state.get('last_attempt') is None or state['last_attempt'] <= now)
         and not state.get('last_error') and not state.get('retention_error')
-        and archive_path(directory, state.get('last_file')) is not None
+        and file_present
     )
 
 
@@ -115,7 +119,8 @@ def healthy(settings, now=None):
     state = read_status(settings.backup_dir)
     if state is None or not _timestamp(now):
         return False
-    return state_healthy(state, now, settings.backup_dir, settings.interval_seconds)
+    file_present = archive_path(settings.backup_dir, state.get('last_file')) is not None
+    return state_healthy(state, now, settings.interval_seconds, file_present)
 
 
 @contextmanager

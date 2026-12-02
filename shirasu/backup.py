@@ -13,8 +13,6 @@ import time
 from nostr_sdk import Event
 
 from shirasu.outbox import read_connection
-from shirasu.reports.nankai import validate_storage as validate_nankai_storage
-from shirasu.reports.typhoon import validate_storage as validate_typhoon_storage
 
 
 BACKUP_FORMAT_VERSION = '1'
@@ -89,6 +87,10 @@ def verify_backup(path):
     with read_connection(path, None) as (connection, identity):
         _validate_schema(connection)
         # Collections share this database and must survive a restore too.
+        # Imported here, not at the top: the backup worker's --health and the
+        # metrics exporter import this module and must stay free of the decoder.
+        from shirasu.reports.nankai import validate_storage as validate_nankai_storage
+        from shirasu.reports.typhoon import validate_storage as validate_typhoon_storage
         validate_typhoon_storage(connection)
         validate_nankai_storage(connection)
         result = connection.execute('PRAGMA integrity_check').fetchall()
