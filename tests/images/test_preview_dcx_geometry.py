@@ -1,12 +1,14 @@
 """DCX boundaries must retain the transmitted WGS84/ENU ellipse meaning."""
 
-from types import SimpleNamespace
 import importlib.util
+from types import SimpleNamespace
 import unittest
+
 
 HAS_NUMPY = importlib.util.find_spec('numpy') is not None
 if HAS_NUMPY:
     import numpy as np
+
     from image_service.preview_dcx_geometry import ellipse_ring, secondary_ellipse_ring
 
 

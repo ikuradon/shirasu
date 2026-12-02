@@ -14,9 +14,9 @@ from matplotlib.lines import Line2D
 from matplotlib.offsetbox import AnnotationBbox, TextArea, VPacker
 import numpy as np
 
-from image_service import render as base
-from image_service import region_map, volcano_map
 from image_service import preview_wide_layout as wide
+from image_service import region_map, volcano_map
+from image_service import render as base
 from image_service.regional_reports import _reports
 
 

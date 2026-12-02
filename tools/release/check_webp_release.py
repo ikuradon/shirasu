@@ -21,10 +21,11 @@ from pathlib import Path
 import threading
 from unittest.mock import patch
 from urllib.parse import urlsplit
-from wsgiref.simple_server import make_server, WSGIRequestHandler
+from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 from tools.release import check_release_images as images
 from tools.release import check_release_receiver as receiver
+
 
 KEY, KEY_ID, ORIGIN = receiver.KEY, receiver.KEY_ID, receiver.ORIGIN
 require = receiver.require

@@ -12,11 +12,11 @@ import struct
 import sys
 from threading import RLock
 
-import numpy as np
 from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
 from matplotlib.patches import PathPatch
 from matplotlib.path import Path
+import numpy as np
 
 from image_service import region_map as original
 

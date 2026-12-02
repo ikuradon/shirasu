@@ -7,7 +7,7 @@ No production configuration, existing state, or network is used.
 """
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -16,15 +16,15 @@ import azarashi
 from azarashi.reports import dcr
 
 from shirasu import service as main
-from tests.posting_helpers import hashtag_tags, post_footer
-from shirasu.images.publication import ImagePublisher
 from shirasu.images.alt import image_alt_text
+from shirasu.images.publication import ImagePublisher
 from shirasu.outbox import Outbox
-from tools.preview.gallery_catalog import load_cases
-from tools.preview.gallery_posts import plan_posts
+from tests.posting_helpers import hashtag_tags, post_footer
 from tests.qzqsm_samples import decode_reports, expected_nankai_text
 from tests.receiver import test_main as service_helpers
 from tests.receiver.test_typhoon import FRAMES
+from tools.preview.gallery_catalog import load_cases
+from tools.preview.gallery_posts import plan_posts
 
 
 class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
@@ -69,7 +69,7 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
 
             for nmea, milliseconds in records:
                 report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(
-                    milliseconds / 1000, timezone.utc))
+                    milliseconds / 1000, UTC))
                 result = await service.accept(report)
                 self.assertIn(result, ('queued', 'buffered', 'duplicate', 'ignored'))
                 await drain()

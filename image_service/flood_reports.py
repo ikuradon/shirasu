@@ -13,12 +13,13 @@ https://www.jma.go.jp/jma/kishou/info/colorguide/HPColorGuide_202007.pdf
 from dataclasses import dataclass
 from datetime import datetime
 
-from azarashi.reports import dcr
 from azarashi.definitions.qzss.dcr.flood_forecast_region import flood_forecast_region
 from azarashi.definitions.qzss.dcr.flood_warning_level import flood_warning_level
+from azarashi.reports import dcr
 
 from image_service.regional_reports import RegionMap, RegionNotice, _reports
 from image_service.weather_map_v4 import LabelStyle
+
 
 # DCR-017's 47 prefectural and 10 regional "other rivers" entries identify no
 # specific forecast reach. Do not infer a river from a prefecture or its name.

@@ -11,8 +11,8 @@ pull an island view back to the mainland.
 from dataclasses import dataclass
 from functools import lru_cache
 
-import numpy as np
 from matplotlib.path import Path
+import numpy as np
 
 from image_service import map_v3 as geography
 from image_service import region_map as geometry

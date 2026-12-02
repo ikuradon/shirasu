@@ -5,22 +5,23 @@ reserved box that cannot cover the geometry used to fit the main viewport.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import math
 
-import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import PathPatch, Rectangle
 from matplotlib.path import Path
 from matplotlib.text import Text
+import numpy as np
 
-from image_service import render as base
 from image_service import map_base_v3 as terrain
 from image_service import preview_context as context
 from image_service import preview_scale as scale
 from image_service import region_map as geometry
+from image_service import render as base
+
 
 WIDTH, HEIGHT, DPI = 1920, 1080, 120
 SEA, LAND, COAST = '#191c21', '#363c42', '#737d86'
@@ -139,10 +140,7 @@ def _wrap(fig, value, size, width, bold=False):
                 if split > 0 and current[split + 1:].isascii():
                     output.append(current[:split])
                     current = current[split + 1:]
-                elif char in '、。，．：；！？)]）］｝」』】〉》':
-                    output.append(current[:-1])
-                    current = current[-1:]
-                elif current[-1] in '([（［｛「『【〈《':
+                elif char in '、。，．：；！？)]）］｝」』】〉》' or current[-1] in '([（［｛「『【〈《':
                     output.append(current[:-1])
                     current = current[-1:]
                 else:
@@ -173,7 +171,7 @@ def header(fig, report, title, scope, *, utc=False, credit=None, markers=()):
     text(fig, .024, .887, title, size, bold=True, gid='wide-header')
     is_report = hasattr(report, 'report_time')
     at = report.report_time if is_report else report.timestamp
-    zone = timezone.utc if utc else base.JST
+    zone = UTC if utc else base.JST
     if not isinstance(at, datetime) or at.utcoffset() is None:
         raise ValueError('Missing presentation timestamp')
     stamp = at.astimezone(zone).strftime('%Y/%m/%d %H:%M')

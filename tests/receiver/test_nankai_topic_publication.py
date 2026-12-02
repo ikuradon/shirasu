@@ -13,11 +13,11 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 from shirasu import service as main
-from tests.posting_helpers import hashtag_tags, image_tags, post_footer
 from shirasu.images.alt import image_alt_text
 from shirasu.images.protocol import MAX_REPORTS, ProtocolError, parse_path
 from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.outbox import Outbox
+from tests.posting_helpers import hashtag_tags, image_tags, post_footer
 from tests.receiver import test_main as service_helpers
 from tests.receiver.test_nankai_publication import isolate_assembly, nankai_page
 

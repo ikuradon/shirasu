@@ -7,7 +7,7 @@ expected because no GPSD or Nostr relay is available. No live settings are read.
 """
 
 import argparse
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
@@ -308,7 +308,7 @@ RETRY_MAX_AGE_SECONDS = 0
         require(verify_bundle(bundle) == before, 'rehearsal changed the fixed candidate')
         result = {
             'schema_version': 1, 'mode': 'release-compose',
-            'checked_at': datetime.now(timezone.utc).isoformat(),
+            'checked_at': datetime.now(UTC).isoformat(),
             'bundle_manifest_sha256': before['manifest_sha256'], 'image_id': image_id,
             'project': project, 'stages': stages, 'events': saved_both,
             'checks': {'fixed_image_all_services': True, 'build_removed': True,

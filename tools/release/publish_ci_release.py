@@ -16,6 +16,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
@@ -23,8 +24,15 @@ if __package__ in (None, ''):
 from tools.release.prepare_ci_artifact import verify_public
 from tools.release.prepare_release_candidate import verify_bundle
 from tools.release.prepare_release_compose import inspect_image
+from tools.release.release_identity import (
+    DEFAULT_RELEASE_TAG,
+    PLATFORMS,
+    RELEASE_PLATFORM,
+    RELEASE_TAG_RE,
+    RENDERER_PLATFORM,
+    validate_release_tag,
+)
 from tools.release.restore_release_candidate import extract_app, validate_receipt
-from tools.release.release_identity import DEFAULT_RELEASE_TAG, PLATFORMS, RELEASE_PLATFORM, RENDERER_PLATFORM, RELEASE_TAG_RE, validate_release_tag
 
 
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')

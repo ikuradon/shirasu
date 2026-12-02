@@ -4,7 +4,7 @@ The published v1-v4 functions remain unchanged. Typhoon label placement keeps
 its explicit track-intersection checks while also reserving the locator box.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import math
 
 from azarashi.reports import dcr
@@ -161,7 +161,7 @@ def _point_header(fig, report, subtitle):
 def draw_typhoon(fig, reports):
     reports = _reports(reports, dcr.Typhoon)
     points = sorted(reports, key=lambda report: (
-        report.reference_time or datetime.max.replace(tzinfo=timezone.utc),
+        report.reference_time or datetime.max.replace(tzinfo=UTC),
         report.reference_time_type_raw, report.nmea))
     if any(report.reference_time is None or report.reference_time_type_raw not in (1, 2, 3)
            or base._coordinates(report.coordinates_of_typhoon_raw) is None for report in points):

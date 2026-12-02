@@ -1,19 +1,21 @@
 """Received point values remain faithful when the wide layout moves the inset."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import importlib.util
 import unittest
 
 from tests.images import test_image_renderer as helpers
-from tests.images.test_image_renderer_v3 import sample, changed
+from tests.images.test_image_renderer_v3 import changed, sample
+
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from matplotlib.text import Text
     import numpy as np
-    from image_service import render as base
+
     from image_service import preview_wide_layout as wide
     from image_service import preview_wide_points as points
+    from image_service import render as base
     from tools.preview.gallery_catalog import load_cases
 
 
@@ -92,7 +94,7 @@ class WidePointTests(unittest.TestCase):
         self.assertNotIn('0m/s', text)
 
     def test_year_rollover_retains_year_in_forecast_label(self):
-        receipt = int(datetime(2026, 12, 31, 12, 55, tzinfo=timezone.utc).timestamp() * 1000)
+        receipt = int(datetime(2026, 12, 31, 12, 55, tzinfo=UTC).timestamp() * 1000)
         sentence = helpers.change_fields(helpers.TYPHOON[1][0], [(21, 4, 12), (25, 5, 31),
                                             (53, 5, 1), (58, 5, 12), (63, 6, 0)])
         figure = self.figure()

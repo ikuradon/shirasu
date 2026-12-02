@@ -1,7 +1,7 @@
 """Image-format measurements preserve source pixels and disclose lossy changes."""
 
-from io import BytesIO
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import tempfile

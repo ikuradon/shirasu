@@ -1,6 +1,6 @@
 """Timeline examples keep synthetic timing separate from their source frames."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 from pathlib import Path
 import unittest
@@ -21,7 +21,7 @@ def _decoded(records):
             patch.object(dcr.NankaiTroughEarthquake, 'reports', {}), \
             patch.object(dcr.NankaiTroughEarthquake, 'announcement', None):
         return tuple(azarashi.decode(sentence, timestamp=datetime.fromtimestamp(
-            milliseconds / 1000, timezone.utc)) for sentence, milliseconds in records)
+            milliseconds / 1000, UTC)) for sentence, milliseconds in records)
 
 
 class TimelineCatalogTests(unittest.TestCase):

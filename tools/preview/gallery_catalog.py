@@ -6,7 +6,7 @@ The recording timestamps are date anchors, not captured per-frame receive times.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
@@ -14,7 +14,8 @@ from pathlib import Path
 import azarashi
 from azarashi.reports import dcr
 
-from shirasu.images.nankai import NankaiHeader, header as nankai_header, is_nankai_entry
+from shirasu.images.nankai import NankaiHeader, is_nankai_entry
+from shirasu.images.nankai import header as nankai_header
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +46,7 @@ def _decode(records):
     # Inspect actual raw types before decoding, including a mislabeled case.
     # Instantiating a Nankai report would alter azarashi's shared page assembly.
     return tuple(nankai_header((nmea, ms)) if is_nankai_entry((nmea, ms)) else
-                 azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+                 azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
                  for nmea, ms in records)
 
 

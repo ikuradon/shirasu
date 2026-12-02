@@ -1,7 +1,7 @@
 """The offline gallery keeps provenance, message meaning and dates intact."""
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
@@ -13,9 +13,9 @@ from unittest.mock import patch
 import azarashi
 from azarashi.reports import dcr
 
+from shirasu.images.nankai import header as nankai_header
 from shirasu.reports.format import report_message
 from tests.posting_helpers import post_footer
-from shirasu.images.nankai import header as nankai_header
 from tools.preview.gallery_catalog import _dcx_training_variant, _field_variant, _validated, load_cases
 
 
@@ -28,7 +28,7 @@ def decoded(case):
     with patch.object(dcr.NankaiTroughEarthquake, 'completed', False), \
             patch.object(dcr.NankaiTroughEarthquake, 'reports', {}), \
             patch.object(dcr.NankaiTroughEarthquake, 'announcement', None):
-        return [azarashi.decode(sentence, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+        return [azarashi.decode(sentence, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
                 for sentence, ms in case.records]
 
 
@@ -128,7 +128,7 @@ class GalleryCatalogTests(unittest.TestCase):
                 self.assertEqual((report.information_type_no, report.report_classification_no), (2, 7))
                 source = json.loads((ROOT / case.source_file).read_text())[0]
                 source_report = azarashi.decode(source['nmea'], timestamp=datetime.fromtimestamp(
-                    source['received_ms'] / 1000, timezone.utc))
+                    source['received_ms'] / 1000, UTC))
                 self.assertEqual(report.report_time, source_report.report_time)
                 self.assertEqual(case.records[0][1], source['received_ms'])
                 changes = ((14, 3), (41, 2), (226, 24))
@@ -406,7 +406,7 @@ class GalleryCatalogTests(unittest.TestCase):
         sentence, ms = original.records[0]
         # Even an explicit attempt to select an ordinary message cannot make a synthetic alert.
         changed = _dcx_training_variant(sentence, ((24, 2, 1), (214, 6, 1)))
-        report = azarashi.decode(changed, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+        report = azarashi.decode(changed, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
         self.assertEqual(report.camf.a1, 0)
         self.assertEqual((report.camf.sdmt, report.camf.sdm),
                          (decoded(original)[0].camf.sdmt, decoded(original)[0].camf.sdm))
@@ -453,7 +453,7 @@ class GalleryCatalogTests(unittest.TestCase):
                 self.assertEqual(case.records, tuple((row['nmea'], row['received_ms']) for row in rows))
                 headers = tuple(nankai_header(entry) for entry in case.records)
                 self.assertEqual({item.issued_at for item in headers},
-                                 {datetime(2026, 11, 10, 0, 10, tzinfo=timezone.utc)})
+                                 {datetime(2026, 11, 10, 0, 10, tzinfo=UTC)})
                 self.assertEqual({item.classification for item in headers}, {7})
                 self.assertEqual({item.serial for item in headers}, {serial})
                 self.assertEqual({item.information for item in headers}, {2 if state == 'cancel' else 0})

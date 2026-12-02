@@ -4,7 +4,7 @@ import asyncio
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 import fcntl
 import logging
 import math
@@ -18,17 +18,25 @@ import time
 import azarashi
 from azarashi.reports import dcr, dcx
 from nostr_sdk import (
-    ClientBuilder, Event, EventBuilder, Keys, Kind, NostrSdkError,
-    RelayStatus, RelayUrl, SignerAuthenticator, Tag,
+    ClientBuilder,
+    Event,
+    EventBuilder,
+    Keys,
+    Kind,
+    NostrSdkError,
+    RelayStatus,
+    RelayUrl,
+    SignerAuthenticator,
+    Tag,
 )
 
+from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
+from shirasu.images.nankai import nankai_topic_entries
+from shirasu.images.publication import ImagePublisher, image_entry, with_image
 from shirasu.outbox import DEFAULT_RETRY_MAX_AGE_SECONDS, MAX_ATTEMPTS, Outbox, report_key
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
-from shirasu.images.publication import ImagePublisher, image_entry, with_image
 from shirasu.reports.publication import message_hashtags, post_message
-from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
-from shirasu.images.nankai import nankai_topic_entries
 
 
 logger = logging.getLogger('shirasu')
@@ -371,7 +379,7 @@ class Service:
                 elif result == 'buffered':
                     self.wake.set()
                 return result
-        entries = ()
+        entries: tuple = ()
         if self.images is not None and include_image:
             try:
                 entries = (image_entry(report),)
@@ -424,7 +432,7 @@ class Service:
                 self._summarize(
                     self.typhoons, batch, lambda: typhoon_summary(batch.reports, update=batch.update),
                     batch.entries, lambda row: self._text(azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(
-                        row['received_ms'] / 1000, timezone.utc))), 'typhoon', self.clock())
+                        row['received_ms'] / 1000, UTC))), 'typhoon', self.clock())
         maintenance = self.outbox.maintain(self.clock())
         if maintenance['expired']:
             logger.warning('Expired %s undelivered reports; retry deadline reached', maintenance['expired'])

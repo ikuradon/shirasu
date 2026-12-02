@@ -10,20 +10,22 @@ from unittest.mock import patch
 from tests.images import test_flood_renderer as helpers
 from tests.images.test_image_renderer import change_fields
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
-    import numpy as np
     from matplotlib.colors import to_rgba
     from matplotlib.path import Path
+    import numpy as np
+
     from image_service import ash_map, region_map
-    from image_service import render as base
-    from image_service import preview_wide_dcx as dcx_images
     from image_service import preview_dcx_areas as dcx_areas
+    from image_service import preview_wide_dcx as dcx_images
     from image_service import preview_wide_layout as wide
+    from image_service import render as base
     from image_service.preview_dcx_reports import Area, Point, SecondaryEllipse, dcx_plan
-    from tools.preview.gallery_catalog import load_cases
     from shirasu.reports.format import report_message
     from tests.posting_helpers import post_footer
+    from tools.preview.gallery_catalog import load_cases
 
 
 @unittest.skipUnless(HAS_RENDERER, 'DCX rendering uses the isolated image renderer')

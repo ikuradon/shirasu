@@ -1,6 +1,6 @@
 """Tag only known report metadata and preserve the original received text."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 import unittest
 
@@ -8,7 +8,10 @@ import azarashi
 from azarashi.reports import dcr
 
 from shirasu.reports.publication import (
-    LEGACY_ATTRIBUTION, message_hashtags, post_message, report_hashtags,
+    LEGACY_ATTRIBUTION,
+    message_hashtags,
+    post_message,
+    report_hashtags,
 )
 from shirasu.reports.typhoon import typhoon_summary
 from tests.qzqsm_samples import decode_reports, manifest
@@ -81,7 +84,7 @@ class PostHashtagTests(unittest.TestCase):
     def test_northwest_pacific_forecast_uses_the_tsunami_topic(self):
         case = next(case for case in load_cases() if case.category == 'NorthwestPacificTsunami')
         sentence, received_ms = case.records[0]
-        report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(received_ms / 1000, timezone.utc))
+        report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(received_ms / 1000, UTC))
         self.assertIsInstance(report, dcr.NorthwestPacificTsunami)
         self.assertEqual(report_hashtags(report)[:2], ('QZSS', '津波'))
 

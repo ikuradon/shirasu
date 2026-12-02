@@ -14,16 +14,17 @@ label. No colour is assigned to a whole municipality as a hazard footprint.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from azarashi.reports import dcr
 from azarashi.definitions.qzss.dcr.ash_fall_warning_code import ash_fall_warning_code
 from azarashi.definitions.qzss.dcr.ash_fall_warning_type import ash_fall_warning_type
 from azarashi.definitions.qzss.dcr.local_government import local_government
 from azarashi.definitions.qzss.dcr.volcano_name import volcano_name as volcano_names
+from azarashi.reports import dcr
 
 from image_service.regional_reports import RegionMap, RegionNotice, _date, _reports
 from image_service.weather_map_v4 import LabelStyle
+
 
 STYLES = {
     1: LabelStyle('少量の降灰', '#d9d9d9', '#000000', '#d9d9d9'),
@@ -56,7 +57,7 @@ def _base_time(report):
         raise ValueError('Unknown or invalid ash forecast base time')
     if not isinstance(report.report_time, datetime) or report.report_time.utcoffset() is None:
         raise ValueError('Missing ash issue time')
-    utc = value.astimezone(timezone.utc)
+    utc = value.astimezone(UTC)
     if ((utc.day, utc.hour, utc.minute) != (raw['day'], raw['hour'], raw['minute'])
             or utc.second or utc.microsecond or value > report.report_time):
         raise ValueError('Ash activity time is inconsistent or in the future')

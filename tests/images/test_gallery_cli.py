@@ -2,14 +2,14 @@
 
 import base64
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 import importlib.util
 import io
 import json
 from pathlib import Path
-import subprocess
 import struct
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -17,9 +17,9 @@ import unittest
 from unittest.mock import patch
 import zlib
 
+from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from tools.preview import render_gallery
 from tools.preview.gallery_catalog import load_cases
-from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -256,6 +256,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_only_single_evacuation_destinations_include_the_actual_post_with_nmea(self):
         import azarashi
+
         from shirasu.reports.format import report_message
 
         selected = ('dcx-secondary-evacuation', 'dcx-evacuation-overlap',
@@ -275,7 +276,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             if case.slug in eligible:
                 (nmea, milliseconds), = case.records
                 report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(
-                    milliseconds / 1000, timezone.utc))
+                    milliseconds / 1000, UTC))
                 self.assertEqual(row['post_text'], report_message(report))
                 self.assertTrue(row['post_text'].endswith('\n---\nNMEA: ' + nmea))
         saved = json.loads((self.output / 'manifest.json').read_text(encoding='utf-8'))
@@ -291,6 +292,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_weather_bundle_has_separate_posts_and_images_for_each_original_frame(self):
         import azarashi
+
         from shirasu.reports.format import report_message
 
         case = next(c for c in load_cases() if c.slug == 'weather-many')
@@ -303,7 +305,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertEqual(render.call_count, 4)
         for index, post in enumerate(row['posts']):
             nmea, ms = case.records[index]
-            report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+            report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
             self.assertEqual(post['text'], report_message(report))
             self.assertEqual(post['record_indexes'], [index])
             self.assertEqual(post['record_count'], 1)
@@ -316,6 +318,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_typhoon_post_uses_collector_text_and_corresponding_all_point_image(self):
         import azarashi
+
         from shirasu.reports.typhoon import typhoon_summary
 
         case = next(c for c in load_cases() if c.slug == 'typhoon-track')
@@ -326,7 +329,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         row, = result['cases']
         post, = row['posts']
         records = tuple(case.records[i] for i in post['record_indexes'])
-        reports = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+        reports = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
                         for nmea, ms in records)
         self.assertEqual(post['kind'], 'typhoon')
         self.assertEqual(post['text'], typhoon_summary(reports))
@@ -553,6 +556,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 class GalleryRenderingTests(unittest.TestCase):
     def test_observation_identifies_explicit_topic_before_axes_and_restores_savefig(self):
         from matplotlib.backends.backend_agg import FigureCanvasAgg
+
         from image_service import render as base
 
         original_savefig = base.Figure.savefig

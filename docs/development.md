@@ -47,6 +47,17 @@ python3.12 -m venv .venv-images
 
 `tests/receiver`・`images`・`assets`・`release`は対象別のテスト、`tests/integration`は接続・復旧テストです。
 
+lint（ruff）と型検査（mypy、`shirasu`のみ）はCIの`lint`ジョブと同じ手順で実行します。設定は`pyproject.toml`です。
+`per-file-ignores`は導入時に残っていた指摘の一時的な除外で、直したら行を消します。新しいファイルには足しません。
+
+```sh
+python3.12 -m venv .venv-lint
+.venv-lint/bin/pip install --no-deps --require-hashes --only-binary :all: \
+  -r requirements/lint.txt -r requirements/receiver.txt
+.venv-lint/bin/ruff check .
+.venv-lint/bin/mypy
+```
+
 `tests/images/test_image_bytes.py`は、公開済みのv1〜v5（PNG）とv5のw1が、ギャラリーの代表ケースで
 `tests/images/image_bytes_amd64.json`のSHA-256と同じバイトを返すことを確かめます。
 基準は本番の画像サービスと同じamd64で持ちます。arm64では一部の画像のバイトが変わるため、

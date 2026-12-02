@@ -16,16 +16,26 @@ import shutil
 import subprocess
 import sys
 
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
 from tools.release import prepare_image_service as images
-from tools.release.layout import (LEGACY_IMAGE_FILES, LEGACY_RECEIVER_FILES,
-                                  LEGACY_PACKAGED_IMAGE_FILES, LEGACY_PACKAGED_RECEIVER_FILES,
-                                  SCHEMA2_IMAGE_FILES, SCHEMA2_RECEIVER_FILES,
-                                  SCHEMA3_IMAGE_FILES, SCHEMA3_RECEIVER_FILES,
-                                  MOVED_FILES, PACKAGE_INITS, PROFILE_PATH, profile_path)
+from tools.release.layout import (
+    LEGACY_IMAGE_FILES,
+    LEGACY_PACKAGED_IMAGE_FILES,
+    LEGACY_PACKAGED_RECEIVER_FILES,
+    LEGACY_RECEIVER_FILES,
+    MOVED_FILES,
+    PACKAGE_INITS,
+    PROFILE_PATH,
+    SCHEMA2_IMAGE_FILES,
+    SCHEMA2_RECEIVER_FILES,
+    SCHEMA3_IMAGE_FILES,
+    SCHEMA3_RECEIVER_FILES,
+    profile_path,
+)
 
 
 CANDIDATE_VERSION = 'v5'

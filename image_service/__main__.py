@@ -30,7 +30,8 @@ def main():
             parser.error('--output requires --records')
         from socketserver import ThreadingMixIn
         from threading import BoundedSemaphore
-        from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
+        from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
+
         from image_service.app import app
 
         class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):

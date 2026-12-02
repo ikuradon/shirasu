@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -14,13 +14,13 @@ from azarashi.reports import dcx
 from nostr_sdk import Event, Keys, RelayUrl
 
 from shirasu import service as main
-from tests.posting_helpers import hashtag_tags, image_tags, post_footer
+from shirasu.backup import create_backup, verify_backup
 from shirasu.health import healthy
+from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.protocol import ProtocolError, parse_path
 from shirasu.images.publication import ImagePublisher, image_entry
-from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
-from shirasu.backup import create_backup, verify_backup
 from shirasu.outbox import Outbox, read_status
+from tests.posting_helpers import hashtag_tags, image_tags, post_footer
 from tests.receiver import test_typhoon as typhoon_fixtures
 
 
@@ -29,7 +29,7 @@ NULL_NMEA = '$QZQSM,55,53B0000DE000000000000000000000000000000000000000000000000
 UNKNOWN_NMEA = '$QZQSM,55,53B0000DFF00000000000000000000000000000000000000000000000B82B78*71'
 DCR_NMEA = '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05'
 MARINE_NMEA = '$QZQSM,58,53ADF5A111800283FC5083541042820D5047EA17994309A8622000113240198*7B'
-RECEIVED_AT = datetime(2026, 11, 8, tzinfo=timezone.utc)
+RECEIVED_AT = datetime(2026, 11, 8, tzinfo=UTC)
 TYPHOON_NMEA = (
     '$QZQSM,56,C6ADE5A5990002580100008004619010EC80F511B200000000000012D31A380*0C',
     '$QZQSM,57,53ADE5A59900028003001880046320113400F29437000000000000130F45394*7B',
@@ -177,7 +177,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.reopen()
         self.clock.now += 5
-        report = azarashi.decode(MARINE_NMEA, timestamp=datetime(2026, 11, 8, 1, tzinfo=timezone.utc))
+        report = azarashi.decode(MARINE_NMEA, timestamp=datetime(2026, 11, 8, 1, tzinfo=UTC))
         self.assertNotEqual(main.report_message(report), old_content)
         self.assertEqual(main.report_key(report), key)
         self.assertEqual(await self.service.accept(report), 'duplicate')
@@ -201,7 +201,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.service.publish_one()
 
         self.reopen()
-        later_report = azarashi.decode(DCR_NMEA, timestamp=datetime(2026, 11, 8, 1, tzinfo=timezone.utc))
+        later_report = azarashi.decode(DCR_NMEA, timestamp=datetime(2026, 11, 8, 1, tzinfo=UTC))
         self.assertEqual(await self.service.accept(later_report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
         self.nostr.send.assert_awaited_once()
@@ -459,7 +459,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock, images=self.images)
         self.report = azarashi.decode(DCR_NMEA, timestamp=RECEIVED_AT)
         self.marine = azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT)
-        self.typhoons = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+        self.typhoons = tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
                               for nmea, ms in zip(TYPHOON_NMEA, (1794228531340, 1794228535353)))
         self.enterContext(patch.object(main, 'logger'))
 

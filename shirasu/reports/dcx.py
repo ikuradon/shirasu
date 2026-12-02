@@ -89,11 +89,11 @@ def mtinfo_evacuation(report):
 
     fields = {name: uint(name, width) for name, width in (
         ('a1', 2), ('a2', 9), ('a3', 5), ('a9', 1), ('a10', 3), ('a17', 2), ('vn', 6))}
-    for name, expected in (('a2', 111), ('a3', 4)):
-        if fields[name] != expected:
+    for name, required in (('a2', 111), ('a3', 4)):
+        if fields[name] != required:
             raise MtInfoEvacuationError(name)
-    for name, expected in (('vn', 1), ('a9', 1), ('a10', 0), ('a17', 0)):
-        if fields[name] != expected:
+    for name, required in (('vn', 1), ('a9', 1), ('a10', 0), ('a17', 0)):
+        if fields[name] != required:
             raise MtInfoEvacuationError(name, unsupported=True)
 
     direction, latitude, longitude, major, minor, azimuth = values

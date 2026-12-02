@@ -14,6 +14,7 @@ import zlib
 from shirasu.images.protocol import MAX_EXPANDED_BYTES, ProtocolError, make_path, parse_path, path_version
 from shirasu.images.publication import ImagePublisher
 
+
 # The receiver test image includes examples, but no HTTP application. That
 # directory can still be discovered as an implicit namespace package.
 if (importlib.util.find_spec('image_service')

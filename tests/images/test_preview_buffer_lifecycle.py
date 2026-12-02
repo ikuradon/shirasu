@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 import weakref
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from matplotlib import patheffects
@@ -17,6 +18,7 @@ if HAS_RENDERER:
     from matplotlib.figure import Figure
     from matplotlib.offsetbox import AnnotationBbox, TextArea
     from matplotlib.text import Text
+
     from image_service import preview_cancel_map as cancellation
     from image_service import preview_wide_dcx as dcx
     from image_service import preview_wide_layout as wide

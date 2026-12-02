@@ -14,11 +14,13 @@ import re
 import sys
 import tempfile
 
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
 from tools.release.prepare_image_service import FILES, PREVIEW_FILES
+
 
 MANIFEST = 'vendor/manifest.json'
 MAX_MANIFEST_BYTES = 128 * 1024

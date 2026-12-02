@@ -1,7 +1,7 @@
 """Ash forecast meaning from CRC-valid, explicitly training QZQSM frames."""
 
 import copy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import unittest
 
 from image_service.ash_reports import ash_plan
@@ -117,16 +117,16 @@ class AshReportTests(unittest.TestCase):
     def test_base_time_is_utc_in_the_frame_but_displayed_with_full_japanese_date(self):
         value = received((53, 5, 9), (58, 5, 23), (63, 6, 50))
         plan = ash_plan([value])
-        self.assertEqual(plan.base_time, datetime(2026, 11, 9, 23, 50, tzinfo=timezone.utc))
+        self.assertEqual(plan.base_time, datetime(2026, 11, 9, 23, 50, tzinfo=UTC))
         self.assertEqual(plan.notice_lines, ('火山：桜島 / 基点時刻：2026/11/10 08:50 JST',))
         self.assertNotEqual(plan.base_time, value.report_time)
 
     def test_previous_month_and_year_are_preserved_without_using_current_wall_clock(self):
         month = ash_plan([received((25, 5, 1), (53, 5, 31), (58, 5, 23), (63, 6, 50))])
-        self.assertEqual(month.base_time, datetime(2026, 10, 31, 23, 50, tzinfo=timezone.utc))
+        self.assertEqual(month.base_time, datetime(2026, 10, 31, 23, 50, tzinfo=UTC))
         self.assertIn('2026/11/01 08:50 JST', month.notice_lines[0])
         year = ash_plan([received((21, 4, 1), (25, 5, 1), (53, 5, 31), (58, 5, 23), (63, 6, 50))])
-        self.assertEqual(year.base_time, datetime(2026, 12, 31, 23, 50, tzinfo=timezone.utc))
+        self.assertEqual(year.base_time, datetime(2026, 12, 31, 23, 50, tzinfo=UTC))
         self.assertIn('2027/01/01 08:50 JST', year.notice_lines[0])
 
     def test_invalid_unknown_future_or_inconsistent_activity_time_requires_fallback(self):
@@ -135,8 +135,8 @@ class AshReportTests(unittest.TestCase):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 ash_plan([received(*fields)])
         for value in (None, datetime(2026, 11, 10),
-                      datetime(2026, 11, 9, tzinfo=timezone.utc),
-                      datetime(2026, 11, 10, 0, 0, 1, tzinfo=timezone.utc)):
+                      datetime(2026, 11, 9, tzinfo=UTC),
+                      datetime(2026, 11, 10, 0, 0, 1, tzinfo=UTC)):
             changed = received()
             changed.activity_time = value
             with self.subTest(value=value), self.assertRaises(ValueError):

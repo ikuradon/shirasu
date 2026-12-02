@@ -11,7 +11,9 @@ from unittest.mock import patch
 import zlib
 
 from azarashi.definitions.qzss.dcr.local_government import local_government
+
 from tools.assets import prepare_municipality_assets as builder
+
 
 ASSETS = Path(__file__).resolve().parents[2] / 'image_service/assets/preview'
 HAS_SHAPELY = importlib.util.find_spec('shapely') is not None

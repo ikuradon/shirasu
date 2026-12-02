@@ -7,19 +7,21 @@ from unittest.mock import patch
 
 from shirasu.images.protocol import make_path
 from tests.images import test_image_renderer as helpers
-from tests.images.test_image_renderer_v3 import sample, changed
+from tests.images.test_image_renderer_v3 import changed, sample
+
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 NAME = 'northwest_pacific_tsunami'
 if HAS_RENDERER:
     from matplotlib.text import Text
     from matplotlib.transforms import Bbox
-    from image_service import render as base
-    from image_service import render_v4 as published
-    from image_service import render_preview as preview
+
     from image_service import nwp_map
     from image_service import preview_wide_layout as wide
     from image_service import preview_wide_tsunami as tsunami
+    from image_service import render as base
+    from image_service import render_preview as preview
+    from image_service import render_v4 as published
 
 
 @unittest.skipUnless(HAS_RENDERER, 'Install image_service/requirements.txt for preview PNG tests')

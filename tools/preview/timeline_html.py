@@ -1,8 +1,14 @@
 """Self-contained, escaped HTML for synthetic reception and posting timelines."""
 
 from tools.preview.gallery_html import (
-    _CSS as GALLERY_CSS, _alt_details, _escape, _local_path,
-    _post_attachment, _post_content,
+    _CSS as GALLERY_CSS,
+)
+from tools.preview.gallery_html import (
+    _alt_details,
+    _escape,
+    _local_path,
+    _post_attachment,
+    _post_content,
 )
 
 

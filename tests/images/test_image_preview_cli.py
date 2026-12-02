@@ -12,11 +12,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from shirasu.images.protocol import ProtocolError, SUPPORTED_VERSIONS, make_path
 from image_service.__main__ import main
 from image_service.app import RENDERERS
-from tools.release.prepare_image_service import FILES, PREVIEW_FILES, prepare
+from shirasu.images.protocol import SUPPORTED_VERSIONS, ProtocolError, make_path
 from tests.images import test_image_renderer as helpers
+from tools.release.prepare_image_service import FILES, PREVIEW_FILES, prepare
+
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'image_service/examples/northwest_pacific_tsunami.json'

@@ -1,6 +1,6 @@
 """Cancellation state stays prominent without reusing received hazard values."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import importlib.util
 import unittest
 
@@ -8,6 +8,7 @@ import unittest
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from azarashi.reports import dcr, dcx
+
     from image_service import preview_cancel_card as card
     from image_service import preview_wide_layout as wide
 
@@ -23,7 +24,7 @@ class CancellationCardTests(unittest.TestCase):
         # Deliberately omit all body fields: a card must never read forecast
         # coordinates, levels, typhoon number or decoded warning descriptions.
         report = object.__new__(report_type or dcr.Weather)
-        report.report_time = datetime(2026, 11, 11, 3, 24, tzinfo=timezone.utc)
+        report.report_time = datetime(2026, 11, 11, 3, 24, tzinfo=UTC)
         report.report_classification_no = 7 if training else 3
         report.information_type_no = state
         return report
@@ -128,7 +129,7 @@ class CancellationCardTests(unittest.TestCase):
         unknown = self.report()
         unknown.report_classification_no = 0
         later = self.report()
-        later.report_time = datetime(2026, 11, 12, 3, 24, tzinfo=timezone.utc)
+        later.report_time = datetime(2026, 11, 12, 3, 24, tzinfo=UTC)
         cases.extend(((), (naive,), (unknown,), (self.report(), later),
                       (self.report(), self.report(dcr.Typhoon)),
                       (self.report(), self.report(training=True))))
