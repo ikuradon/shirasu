@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import hashlib
 import json
 import re
+from typing import NamedTuple
 
 import azarashi
 from azarashi.reports.dcr import Typhoon
@@ -51,6 +52,15 @@ def _group_key(storm, issued, information):
     return hashlib.sha256(json.dumps(context, separators=(',', ':')).encode()).hexdigest()
 
 
+class PointMetadata(NamedTuple):
+    group_key: str
+    storm: str
+    issued_at: float
+    information: int
+    slot: str
+    received_ms: int
+
+
 def _metadata(report):
     if not isinstance(report, Typhoon):
         raise ValueError('Not a typhoon report')
@@ -72,7 +82,7 @@ def _metadata(report):
     # so a cancellation can suppress a still-buffered previous-year report.
     storm = f'{number}:{classification}'
     group = _group_key(storm, issued, information)
-    return group, storm, issued.timestamp(), information, slot, round(received.timestamp() * 1000)
+    return PointMetadata(group, storm, issued.timestamp(), information, slot, round(received.timestamp() * 1000))
 
 
 @dataclass(frozen=True)
@@ -212,13 +222,14 @@ class TyphoonCollector:
         """
         now = finite_timestamp(now)
         try:
-            group, storm, issued, information, slot, received_ms = _metadata(report)
+            metadata = _metadata(report)
         except (AttributeError, TypeError, ValueError, OverflowError):
             return 'immediate'
         key = report_key(report)
+        group, storm, issued, information = metadata.group_key, metadata.storm, metadata.issued_at, metadata.information
         with self.connection:
             self._maintain(now)
-            self.outbox._maintain(now)
+            self.outbox.maintain_in_transaction(now)
             if information == 2:
                 # Apply even an already-posted cancellation when aggregation
                 # was enabled later and now holds an older unfinished issue.
@@ -231,10 +242,7 @@ class TyphoonCollector:
                 ''', (self.identity, group, storm, issued, information, now, now))
             # Enabling image summaries must not republish already delivered
             # single reports. This refresh is the original outbox dedup rule.
-            if self.connection.execute('''
-                UPDATE events SET last_seen = MAX(last_seen, ?)
-                WHERE identity = ? AND key = ?
-            ''', (now, self.identity, key)).rowcount:
+            if self.outbox.refresh_in_transaction(key, now):
                 return 'duplicate'
             existing = self.connection.execute('''
                 SELECT group_key FROM typhoon_reports WHERE identity = ? AND report_key = ?
@@ -279,47 +287,53 @@ class TyphoonCollector:
                 self._supersede(storm, issued, information)
                 return 'immediate'
 
-            replacements = self.connection.execute('''
-                SELECT COUNT(*) FROM typhoon_reports
-                WHERE identity = ? AND group_key = ? AND slot_key = ? AND state = 'pending'
-            ''', (self.identity, group, slot)).fetchone()[0]
-            group_count = self.connection.execute('''
-                SELECT COUNT(*) FROM typhoon_reports
-                WHERE identity = ? AND group_key = ? AND state IN ('pending','done')
-            ''', (self.identity, group)).fetchone()[0]
-            slot_count = self.connection.execute('''
-                SELECT COUNT(*) FROM typhoon_reports
-                WHERE identity = ? AND group_key = ? AND slot_key = ? AND state IN ('pending','done')
-            ''', (self.identity, group, slot)).fetchone()[0]
-            superseded = self.connection.execute('''
-                SELECT COUNT(*) FROM typhoon_reports r JOIN typhoon_groups g
-                ON r.identity = g.identity AND r.group_key = g.group_key
-                WHERE r.identity = ? AND r.state = 'pending' AND g.storm_key = ?
-                AND (g.issued_at < ? OR (g.issued_at = ? AND g.information_type < ?))
-            ''', (self.identity, storm, issued, issued, information)).fetchone()[0]
-            if (group_count - slot_count >= MAX_BATCH_REPORTS
-                    or self.outbox.pending_count() - replacements - superseded >= self.outbox.max_pending):
-                return 'full'
+            return self._collect(report, key, metadata, now)
 
-            self._supersede(storm, issued, information)
-            self.connection.execute('''
-                INSERT INTO typhoon_groups
-                    (identity,group_key,storm_key,issued_at,information_type,first_at,deadline,last_seen,state)
-                VALUES (?,?,?,?,?,?,?,?,'active')
-                ON CONFLICT(identity,group_key) DO UPDATE SET
-                    deadline = COALESCE(deadline,excluded.deadline),
-                    last_seen = MAX(last_seen,excluded.last_seen)
-            ''', (self.identity, group, storm, issued, information, now, now + self.wait_seconds, now))
-            self.connection.execute('''
-                UPDATE typhoon_reports SET state = 'superseded'
-                WHERE identity = ? AND group_key = ? AND slot_key = ? AND state IN ('pending','done')
-            ''', (self.identity, group, slot))
-            self.connection.execute('''
-                INSERT INTO typhoon_reports
-                    (identity,report_key,group_key,slot_key,nmea,received_ms,created_at,last_seen,state)
-                VALUES (?,?,?,?,?,?,?,?,'pending')
-            ''', (self.identity, key, group, slot, report.nmea, received_ms, now, now))
-            return 'buffered'
+    def _collect(self, report, key, metadata, now):
+        """Buffer a new point when its issuance and the shared outbox have room."""
+        group, storm, issued, information = metadata.group_key, metadata.storm, metadata.issued_at, metadata.information
+        slot = metadata.slot
+        replacements = self.connection.execute('''
+            SELECT COUNT(*) FROM typhoon_reports
+            WHERE identity = ? AND group_key = ? AND slot_key = ? AND state = 'pending'
+        ''', (self.identity, group, slot)).fetchone()[0]
+        group_count = self.connection.execute('''
+            SELECT COUNT(*) FROM typhoon_reports
+            WHERE identity = ? AND group_key = ? AND state IN ('pending','done')
+        ''', (self.identity, group)).fetchone()[0]
+        slot_count = self.connection.execute('''
+            SELECT COUNT(*) FROM typhoon_reports
+            WHERE identity = ? AND group_key = ? AND slot_key = ? AND state IN ('pending','done')
+        ''', (self.identity, group, slot)).fetchone()[0]
+        superseded = self.connection.execute('''
+            SELECT COUNT(*) FROM typhoon_reports r JOIN typhoon_groups g
+            ON r.identity = g.identity AND r.group_key = g.group_key
+            WHERE r.identity = ? AND r.state = 'pending' AND g.storm_key = ?
+            AND (g.issued_at < ? OR (g.issued_at = ? AND g.information_type < ?))
+        ''', (self.identity, storm, issued, issued, information)).fetchone()[0]
+        if (group_count - slot_count >= MAX_BATCH_REPORTS
+                or self.outbox.pending_count() - replacements - superseded >= self.outbox.max_pending):
+            return 'full'
+
+        self._supersede(storm, issued, information)
+        self.connection.execute('''
+            INSERT INTO typhoon_groups
+                (identity,group_key,storm_key,issued_at,information_type,first_at,deadline,last_seen,state)
+            VALUES (?,?,?,?,?,?,?,?,'active')
+            ON CONFLICT(identity,group_key) DO UPDATE SET
+                deadline = COALESCE(deadline,excluded.deadline),
+                last_seen = MAX(last_seen,excluded.last_seen)
+        ''', (self.identity, group, storm, issued, information, now, now + self.wait_seconds, now))
+        self.connection.execute('''
+            UPDATE typhoon_reports SET state = 'superseded'
+            WHERE identity = ? AND group_key = ? AND slot_key = ? AND state IN ('pending','done')
+        ''', (self.identity, group, slot))
+        self.connection.execute('''
+            INSERT INTO typhoon_reports
+                (identity,report_key,group_key,slot_key,nmea,received_ms,created_at,last_seen,state)
+            VALUES (?,?,?,?,?,?,?,?,'pending')
+        ''', (self.identity, key, group, slot, report.nmea, metadata.received_ms, now, now))
+        return 'buffered'
 
     def due(self, now):
         now = finite_timestamp(now)
@@ -353,22 +367,17 @@ class TyphoonCollector:
             raise ValueError('A signed event and its ID are required')
         with self.connection:
             self._maintain(now)
-            self.outbox._maintain(now)
+            self.outbox.maintain_in_transaction(now)
             members = self.connection.execute('''
                 SELECT report_key FROM typhoon_reports WHERE identity = ? AND group_key = ? AND state = 'pending'
             ''', (self.identity, batch.group_key)).fetchall()
             if {row['report_key'] for row in members} != set(batch.report_keys):
                 return 'stale'
-            existing = self.connection.execute('''
-                SELECT 1 FROM events WHERE identity = ? AND key = ?
-            ''', (self.identity, batch.key)).fetchone()
+            existing = self.outbox.has_event(batch.key)
             if not existing and self.outbox.pending_count() - len(members) >= self.outbox.max_pending:
                 return 'full'
             if not existing:
-                self.connection.execute('''
-                    INSERT INTO events(identity,key,event_json,event_id,state,created_at,last_seen,next_attempt_at)
-                    VALUES (?,?,?,?,'pending',?,?,?)
-                ''', (self.identity, batch.key, event_json, event_id, now, now, now))
+                self.outbox.insert_in_transaction(batch.key, event_json, event_id, now)
             self.connection.execute('''
                 UPDATE typhoon_reports SET state = 'done'
                 WHERE identity = ? AND group_key = ? AND state = 'pending'
@@ -410,7 +419,7 @@ class TyphoonCollector:
                 if row['state'] == 'pending':
                     signed = sign(row)
                     if signed is not None:
-                        self.outbox._save(row['report_key'], *signed, now)
+                        self.outbox.save_in_transaction(row['report_key'], *signed, now)
             self.connection.execute('''
                 UPDATE typhoon_reports SET state = 'done' WHERE identity = ? AND group_key = ? AND state = 'pending'
             ''', (self.identity, batch.group_key))
@@ -427,7 +436,7 @@ def typhoon_summary(reports, update=False):
     if not reports:
         raise ValueError('At least one typhoon point is required')
     metadata = [_metadata(report) for report in reports]
-    if len({item[0] for item in metadata}) != 1 or any(item[3] == 2 for item in metadata):
+    if len({item.group_key for item in metadata}) != 1 or any(item.information == 2 for item in metadata):
         raise ValueError('A summary requires one non-cancelled typhoon issuance')
     first = reports[0]
     markers = ('【訓練・試験】' if first.report_classification_no == 7 else '')
@@ -462,65 +471,82 @@ def _check_stored(row, group):
         raise ValueError('Stored typhoon report does not match its identity or group')
 
 
-def validate_storage(connection):
-    """Validate optional collection state during an existing outbox backup."""
+STORAGE_COLUMNS = {
+    'typhoon_groups': {'identity', 'group_key', 'storm_key', 'issued_at', 'information_type', 'first_at',
+                       'deadline', 'last_seen', 'batches', 'state'},
+    'typhoon_reports': {'identity', 'report_key', 'group_key', 'slot_key', 'nmea', 'received_ms', 'created_at',
+                        'last_seen', 'state'},
+}
+
+
+def _check_schema(connection):
+    """Whether the collection tables exist; raise when they are incomplete or unknown."""
     version = connection.execute("SELECT value FROM metadata WHERE name = 'typhoon_schema_version'").fetchone()
     tables = {row[0] for row in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('typhoon_groups','typhoon_reports')")}
     if version is None and not tables:
-        return
+        return False
     if version is None or version[0] not in ('1', SCHEMA_VERSION) or tables != {'typhoon_groups', 'typhoon_reports'}:
         raise ValueError('Invalid typhoon collection schema')
-    required = {
-        'typhoon_groups': {'identity', 'group_key', 'storm_key', 'issued_at', 'information_type', 'first_at',
-                           'deadline', 'last_seen', 'batches', 'state'},
-        'typhoon_reports': {'identity', 'report_key', 'group_key', 'slot_key', 'nmea', 'received_ms', 'created_at',
-                            'last_seen', 'state'},
-    }
-    groups = {}
-    for name, columns in required.items():
+    for name, columns in STORAGE_COLUMNS.items():
         schema = list(connection.execute(f'PRAGMA table_info({name})'))
         if not columns.issubset({row['name'] for row in schema}):
             raise ValueError('Missing typhoon collection columns')
         primary = tuple(row['name'] for row in sorted(schema, key=lambda row: row['pk']) if row['pk'])
         if primary != ('identity', 'group_key' if name == 'typhoon_groups' else 'report_key'):
             raise ValueError('Invalid typhoon collection primary key')
+    return True
+
+
+def _check_group(row):
+    if (not isinstance(row['identity'], str) or not row['identity'] or row['state'] not in GROUP_STATES
+            or row['information_type'] not in (0,1,2) or not isinstance(row['batches'],int) or row['batches'] < 0):
+        raise ValueError('Invalid typhoon group')
+    for name in ('issued_at', 'first_at', 'last_seen'):
+        finite_timestamp(row[name])
+    if not isinstance(row['storm_key'], str) or not re.fullmatch(r'[1-9][0-9]?:[1237]', row['storm_key']):
+        raise ValueError('Invalid typhoon storm identity')
+    try:
+        issued = datetime.fromtimestamp(row['issued_at'], UTC)
+    except (ValueError, OverflowError, OSError) as error:
+        raise ValueError('Invalid typhoon issue time') from error
+    if row['group_key'] != _group_key(row['storm_key'], issued, row['information_type']):
+        raise ValueError('Invalid typhoon group identity')
+    if row['deadline'] is not None:
+        finite_timestamp(row['deadline'])
+
+
+def _check_report(row, group):
+    if group is None or row['state'] not in REPORT_STATES or not isinstance(row['received_ms'], int):
+        raise ValueError('Invalid stored typhoon report')
+    for name in ('created_at', 'last_seen'):
+        finite_timestamp(row[name])
+    _check_stored(row, group)
+
+
+def validate_storage(connection):
+    """Validate optional collection state during an existing outbox backup."""
+    if not _check_schema(connection):
+        return
+    groups = {}
     for row in connection.execute('SELECT * FROM typhoon_groups'):
-        if (not isinstance(row['identity'], str) or not row['identity'] or row['state'] not in GROUP_STATES
-                or row['information_type'] not in (0,1,2) or not isinstance(row['batches'],int) or row['batches'] < 0):
-            raise ValueError('Invalid typhoon group')
-        for name in ('issued_at', 'first_at', 'last_seen'):
-            finite_timestamp(row[name])
-        if not isinstance(row['storm_key'], str) or not re.fullmatch(r'[1-9][0-9]?:[1237]', row['storm_key']):
-            raise ValueError('Invalid typhoon storm identity')
-        try:
-            issued = datetime.fromtimestamp(row['issued_at'], UTC)
-        except (ValueError, OverflowError, OSError) as error:
-            raise ValueError('Invalid typhoon issue time') from error
-        if row['group_key'] != _group_key(row['storm_key'], issued, row['information_type']):
-            raise ValueError('Invalid typhoon group identity')
-        if row['deadline'] is not None:
-            finite_timestamp(row['deadline'])
+        _check_group(row)
         groups[(row['identity'], row['group_key'])] = row
     pending_groups = set()
     active_slots = set()
     active_counts: dict[tuple, int] = {}
     for row in connection.execute('SELECT * FROM typhoon_reports'):
-        group = groups.get((row['identity'], row['group_key']))
-        if group is None or row['state'] not in REPORT_STATES or not isinstance(row['received_ms'], int):
-            raise ValueError('Invalid stored typhoon report')
-        for name in ('created_at', 'last_seen'):
-            finite_timestamp(row[name])
-        _check_stored(row, group)
+        group_id = (row['identity'], row['group_key'])
+        _check_report(row, groups.get(group_id))
+        group = groups[group_id]
         if row['state'] in ('pending', 'done'):
-            group_id = (row['identity'], row['group_key'])
-            slot_id = (row['identity'], row['group_key'], row['slot_key'])
+            slot_id = (*group_id, row['slot_key'])
             active_counts[group_id] = active_counts.get(group_id, 0) + 1
             if slot_id in active_slots or active_counts[group_id] > MAX_BATCH_REPORTS:
                 raise ValueError('Invalid typhoon collection slots')
             active_slots.add(slot_id)
         if row['state'] == 'pending':
-            pending_groups.add((row['identity'], row['group_key']))
+            pending_groups.add(group_id)
             if group['state'] != 'active' or group['deadline'] is None:
                 raise ValueError('Invalid pending typhoon collection')
     for key, row in groups.items():

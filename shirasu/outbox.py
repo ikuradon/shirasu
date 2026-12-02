@@ -254,7 +254,16 @@ class Outbox:
                 SET value = CAST(value AS INTEGER) + excluded.value, updated_at = excluded.updated_at
             ''', (self.identity, EXPIRED_TOTAL, count, now))
 
-    def _maintain(self, now):
+    # Contract of the *_in_transaction methods: the caller owns the transaction
+    # on this same connection and commits or rolls back, normally with
+    # ``with outbox.connection:``. The methods issue no BEGIN, COMMIT or
+    # ROLLBACK. Python's sqlite3 opens an implicit transaction on the first
+    # write, so a call outside such a block leaves its write uncommitted until
+    # someone else commits. The collectors (reports.nankai, reports.typhoon)
+    # share this connection and use them to save a collection and its event
+    # atomically: an exception in the caller's block discards both.
+    def maintain_in_transaction(self, now):
+        """In the caller's transaction, expire old pending events and purge old records."""
         expired = 0
         if self.max_age_seconds:
             expired = self.connection.execute('''
@@ -272,7 +281,7 @@ class Outbox:
         """Expire old pending events and remove inactive deduplication records."""
         now = _timestamp(now)
         with self.connection:
-            return self._maintain(now)
+            return self.maintain_in_transaction(now)
 
     def enqueue(self, key, event_json, event_id, now):
         """Save a signed event, or refresh a duplicate without replacing its ID."""
@@ -280,21 +289,29 @@ class Outbox:
         if not all(isinstance(value, str) and value for value in (key, event_json, event_id)):
             raise ValueError('key, event_json and event_id must be nonempty strings')
         with self.connection:
-            self._maintain(now)
-            if self._refresh(key, now):
+            self.maintain_in_transaction(now)
+            if self.refresh_in_transaction(key, now):
                 return 'duplicate'
             if self.pending_count() >= self.max_pending:
                 return 'full'
-            self._insert(key, event_json, event_id, now)
+            self.insert_in_transaction(key, event_json, event_id, now)
             return 'queued'
 
-    def _refresh(self, key, now):
+    def refresh_in_transaction(self, key, now):
+        """In the caller's transaction, extend a saved event's dedup window; return whether one exists."""
         return self.connection.execute('''
             UPDATE events SET last_seen = MAX(last_seen, ?)
             WHERE identity = ? AND key = ?
         ''', (now, self.identity, key)).rowcount
 
-    def _insert(self, key, event_json, event_id, now):
+    def has_event(self, key):
+        """Whether an event is saved under this key, in any state."""
+        return self.connection.execute('''
+            SELECT 1 FROM events WHERE identity = ? AND key = ?
+        ''', (self.identity, key)).fetchone() is not None
+
+    def insert_in_transaction(self, key, event_json, event_id, now):
+        """In the caller's transaction, save a new pending event without a capacity check."""
         self.connection.execute('''
             INSERT INTO events
                 (identity, key, event_json, event_id, state,
@@ -302,13 +319,13 @@ class Outbox:
             VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
         ''', (self.identity, key, event_json, event_id, now, now, now))
 
-    def _save(self, key, event_json, event_id, now):
+    def save_in_transaction(self, key, event_json, event_id, now):
         """In the caller's transaction, save an event that replaces a buffered report.
 
         No capacity check: the buffered report already counted towards it.
         """
-        if not self._refresh(key, now):
-            self._insert(key, event_json, event_id, now)
+        if not self.refresh_in_transaction(key, now):
+            self.insert_in_transaction(key, event_json, event_id, now)
 
     def pending_count(self):
         """Capacity used by signed deliveries and unfinished page/point batches."""
@@ -328,7 +345,7 @@ class Outbox:
         """Return the FIFO head only when due, so updates never overtake warnings."""
         now = _timestamp(now)
         with self.connection:
-            self._maintain(now)
+            self.maintain_in_transaction(now)
             row = self.connection.execute('''
                 SELECT * FROM events
                 WHERE identity = ? AND state = 'pending'
