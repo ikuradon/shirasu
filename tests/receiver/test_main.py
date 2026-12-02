@@ -78,20 +78,27 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.outbox = Outbox(self.path, self.nostr.identity, **options)
         self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock)
 
-    def test_summary_refused_by_a_full_outbox_is_counted_once_and_kept(self):
+    def test_summary_waiting_for_outbox_space_is_logged_once_and_not_counted_as_dropped(self):
         collector = Mock(complete=Mock(return_value='full'))
-        first, second = SimpleNamespace(key='summary-1'), SimpleNamespace(key='summary-2')
-        for batch in (first, first, first, second):
-            self.service._summarize(collector, batch, lambda: '要約', (), None, 'typhoon', self.clock())
-        # The collection stays saved; each refused summary counts once, not on every retry.
-        self.assertEqual(collector.complete.call_count, 4)
-        self.assertEqual(self.service.state['dropped_full'], 2)
-        self.assertEqual(self.service.state['last_delivery_error'], 'Outbox full; received report could not be saved')
+        nankai_a, nankai_b = SimpleNamespace(key='nankai-a'), SimpleNamespace(key='nankai-b')
+        typhoon = SimpleNamespace(key='typhoon-a')
+        for label, batch in (('Nankai', nankai_a), ('Nankai', nankai_a), ('Nankai', nankai_b),
+                             ('Nankai', nankai_a), ('typhoon', typhoon), ('Nankai', nankai_b)):
+            self.service._summarize(collector, batch, lambda: '要約', (), None, label, self.clock())
+        # Every pass retries the saved collection; each waiting summary is logged once.
+        self.assertEqual(collector.complete.call_count, 6)
+        waiting = [call.args[1:] for call in main.logger.warning.call_args_list
+                   if call.args[0].startswith('Outbox full')]
+        self.assertEqual(waiting, [('Nankai',), ('Nankai',), ('typhoon',)])
+        # The reports are kept, so nothing counts as dropped or as a delivery error.
+        self.assertNotIn('dropped_full', self.service.state)
+        self.assertIsNone(self.service.state.get('last_delivery_error'))
         collector.complete.return_value = 'queued'
-        self.service._summarize(collector, second, lambda: '要約', (), None, 'typhoon', self.clock())
+        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock())
         collector.complete.return_value = 'full'
-        self.service._summarize(collector, second, lambda: '要約', (), None, 'typhoon', self.clock())
-        self.assertEqual(self.service.state['dropped_full'], 3)
+        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock())
+        self.assertEqual(len([call for call in main.logger.warning.call_args_list
+                              if call.args[0].startswith('Outbox full')]), 4)
 
     def test_status_is_saved_in_one_transaction(self):
         self.service.state['last_received'] = 5.0

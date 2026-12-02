@@ -4,6 +4,8 @@ import copy
 import http.client
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -202,6 +204,23 @@ class BackupMetricsTests(unittest.TestCase):
             reader.assert_called_once_with(self.backups)
         self.assertEqual({path.name: path.read_bytes() for path in self.backups.iterdir()}, before)
         self.assertEqual(list(self.box.connection.iterdump()), database_before)
+
+    def test_file_presence_and_health_come_from_one_archive_check(self):
+        self.save()
+        # A cleanup between two checks must not report the file present but unhealthy.
+        with patch('shirasu.metrics.archive_path', side_effect=[self.backups / ARCHIVE, None]) as check:
+            values = self.backup_values()
+        self.assertEqual(check.call_count, 1)
+        self.assertEqual((values['backup_last_file_present'], values['backup_healthy']), (1, 1))
+        with patch('shirasu.backup_worker.archive_path', side_effect=[None, self.backups / ARCHIVE]) as check:
+            self.assertFalse(backup_worker.healthy(backup_worker.Settings(backup_dir=str(self.backups)), self.now))
+        self.assertEqual(check.call_count, 1)
+
+    def test_health_checks_and_exporter_do_not_load_the_decoder(self):
+        code = ('import sys, shirasu.backup_worker, shirasu.metrics; '
+                'sys.exit(1 if "azarashi" in sys.modules else 0)')
+        root = Path(__file__).resolve().parents[2]
+        self.assertEqual(subprocess.run([sys.executable, '-B', '-c', code], cwd=root).returncode, 0)
 
     def test_fractional_epoch_timestamps_keep_precision(self):
         self.now = 1794226798.667286

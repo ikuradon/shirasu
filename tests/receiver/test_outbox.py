@@ -241,6 +241,14 @@ class OutboxTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             box.set_status_many({'running': False, '': 1}, 11)
         self.assertEqual(box.snapshot(12)['status'], {'running': True, 'heartbeat': 10})
+        # A failure while SQLite writes the rows also leaves the earlier rows unchanged.
+        box.connection.execute('''
+            CREATE TEMP TRIGGER fail_status BEFORE INSERT ON status WHEN NEW.name = 'heartbeat'
+            BEGIN SELECT RAISE(ABORT, 'disk refused the row'); END
+        ''')
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'disk refused'):
+            box.set_status_many({'running': False, 'heartbeat': 13}, 13)
+        self.assertEqual(box.snapshot(14)['status'], {'running': True, 'heartbeat': 10})
 
     def test_read_status_never_creates_missing_database(self):
         self.path.parent.mkdir()
