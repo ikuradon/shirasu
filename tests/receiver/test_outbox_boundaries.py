@@ -113,6 +113,19 @@ class OutboxBoundaryTests(unittest.TestCase):
             box.save_in_transaction('first', signed_note('replacement'), 'replacement', 5)
         self.assertEqual(box.connection.execute("SELECT last_seen FROM events WHERE key='first'").fetchone()[0], 12)
 
+    def test_in_transaction_writes_are_rolled_back_with_the_callers_transaction(self):
+        box = self.open()
+        self.enqueue(box, 'first', 10)
+        with self.assertRaises(RuntimeError), box.connection:
+            box.save_in_transaction('collected', signed_note('collected-event'), 'collected-event', 11)
+            box.refresh_in_transaction('first', 12)
+            self.assertTrue(box.has_event('collected'))
+            raise RuntimeError('the caller fails after saving')
+        rows = {row['key']: dict(row) for row in box.connection.execute('SELECT * FROM events')}
+        self.assertEqual(set(rows), {'first'})
+        self.assertEqual(rows['first']['last_seen'], 10)
+        self.assertFalse(box.connection.in_transaction)
+
 
 if __name__ == '__main__':
     unittest.main()

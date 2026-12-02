@@ -254,10 +254,16 @@ class Outbox:
                 SET value = CAST(value AS INTEGER) + excluded.value, updated_at = excluded.updated_at
             ''', (self.identity, EXPIRED_TOTAL, count, now))
 
-    # The *_in_transaction methods run in the caller's open transaction. The
-    # collectors (reports.nankai, reports.typhoon) share this connection and
-    # use them to save a collection and its event atomically.
+    # Contract of the *_in_transaction methods: the caller owns the transaction
+    # on this same connection and commits or rolls back, normally with
+    # ``with outbox.connection:``. The methods issue no BEGIN, COMMIT or
+    # ROLLBACK. Python's sqlite3 opens an implicit transaction on the first
+    # write, so a call outside such a block leaves its write uncommitted until
+    # someone else commits. The collectors (reports.nankai, reports.typhoon)
+    # share this connection and use them to save a collection and its event
+    # atomically: an exception in the caller's block discards both.
     def maintain_in_transaction(self, now):
+        """In the caller's transaction, expire old pending events and purge old records."""
         expired = 0
         if self.max_age_seconds:
             expired = self.connection.execute('''
@@ -292,6 +298,7 @@ class Outbox:
             return 'queued'
 
     def refresh_in_transaction(self, key, now):
+        """In the caller's transaction, extend a saved event's dedup window; return whether one exists."""
         return self.connection.execute('''
             UPDATE events SET last_seen = MAX(last_seen, ?)
             WHERE identity = ? AND key = ?
@@ -304,6 +311,7 @@ class Outbox:
         ''', (self.identity, key)).fetchone() is not None
 
     def insert_in_transaction(self, key, event_json, event_id, now):
+        """In the caller's transaction, save a new pending event without a capacity check."""
         self.connection.execute('''
             INSERT INTO events
                 (identity, key, event_json, event_id, state,

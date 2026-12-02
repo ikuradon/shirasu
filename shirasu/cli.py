@@ -153,7 +153,7 @@ def show_history(path, args):
 
 
 def show_status(path, args):
-    """Print --status (always exit 0) or check --health (exit 1 when unhealthy)."""
+    """Print --status (exit 0 once the state is read) or check --health (exit 1 when unhealthy)."""
     now = time.time()
     snapshot = read_status(path, now=now)
     ok = healthy(snapshot, now)

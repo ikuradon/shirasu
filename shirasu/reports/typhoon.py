@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import hashlib
 import json
 import re
+from typing import NamedTuple
 
 import azarashi
 from azarashi.reports.dcr import Typhoon
@@ -51,6 +52,15 @@ def _group_key(storm, issued, information):
     return hashlib.sha256(json.dumps(context, separators=(',', ':')).encode()).hexdigest()
 
 
+class PointMetadata(NamedTuple):
+    group_key: str
+    storm: str
+    issued_at: float
+    information: int
+    slot: str
+    received_ms: int
+
+
 def _metadata(report):
     if not isinstance(report, Typhoon):
         raise ValueError('Not a typhoon report')
@@ -72,7 +82,7 @@ def _metadata(report):
     # so a cancellation can suppress a still-buffered previous-year report.
     storm = f'{number}:{classification}'
     group = _group_key(storm, issued, information)
-    return group, storm, issued.timestamp(), information, slot, round(received.timestamp() * 1000)
+    return PointMetadata(group, storm, issued.timestamp(), information, slot, round(received.timestamp() * 1000))
 
 
 @dataclass(frozen=True)
@@ -212,10 +222,11 @@ class TyphoonCollector:
         """
         now = finite_timestamp(now)
         try:
-            group, storm, issued, information, slot, received_ms = _metadata(report)
+            metadata = _metadata(report)
         except (AttributeError, TypeError, ValueError, OverflowError):
             return 'immediate'
         key = report_key(report)
+        group, storm, issued, information = metadata.group_key, metadata.storm, metadata.issued_at, metadata.information
         with self.connection:
             self._maintain(now)
             self.outbox.maintain_in_transaction(now)
@@ -276,11 +287,12 @@ class TyphoonCollector:
                 self._supersede(storm, issued, information)
                 return 'immediate'
 
-            return self._collect(report, key, (group, storm, issued, information, slot, received_ms), now)
+            return self._collect(report, key, metadata, now)
 
     def _collect(self, report, key, metadata, now):
         """Buffer a new point when its issuance and the shared outbox have room."""
-        group, storm, issued, information, slot, received_ms = metadata
+        group, storm, issued, information = metadata.group_key, metadata.storm, metadata.issued_at, metadata.information
+        slot = metadata.slot
         replacements = self.connection.execute('''
             SELECT COUNT(*) FROM typhoon_reports
             WHERE identity = ? AND group_key = ? AND slot_key = ? AND state = 'pending'
@@ -320,7 +332,7 @@ class TyphoonCollector:
             INSERT INTO typhoon_reports
                 (identity,report_key,group_key,slot_key,nmea,received_ms,created_at,last_seen,state)
             VALUES (?,?,?,?,?,?,?,?,'pending')
-        ''', (self.identity, key, group, slot, report.nmea, received_ms, now, now))
+        ''', (self.identity, key, group, slot, report.nmea, metadata.received_ms, now, now))
         return 'buffered'
 
     def due(self, now):
@@ -424,7 +436,7 @@ def typhoon_summary(reports, update=False):
     if not reports:
         raise ValueError('At least one typhoon point is required')
     metadata = [_metadata(report) for report in reports]
-    if len({item[0] for item in metadata}) != 1 or any(item[3] == 2 for item in metadata):
+    if len({item.group_key for item in metadata}) != 1 or any(item.information == 2 for item in metadata):
         raise ValueError('A summary requires one non-cancelled typhoon issuance')
     first = reports[0]
     markers = ('【訓練・試験】' if first.report_classification_no == 7 else '')
