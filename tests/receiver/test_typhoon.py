@@ -98,7 +98,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertFalse(batch.update)
         self.assertEqual(collector.complete(batch, signed_note(), 'summary-event', 30), 'queued')
         self.assertEqual(box.next_due(30)['created_at'], 30)
-        self.assertFalse(collector.has_pending())
+        self.assertEqual(collector.pending_count(), 0)
         validate_storage(box.connection)
 
     def test_partial_collection_publishes_without_waiting_for_six_points(self):
@@ -232,7 +232,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         collector.accept(report(), 0)
         cancel = report(changes=((41, 2, 2),))
         self.assertEqual(collector.accept(cancel, 1), 'immediate')
-        self.assertFalse(collector.has_pending())
+        self.assertEqual(collector.pending_count(), 0)
         self.assertIsNone(collector.due(10))
         self.assertEqual(collector.accept(report(2), 10), 'duplicate')
         self.assertEqual(collector.accept(report(changes=((35, 6, 51),)), 10), 'buffered')
@@ -245,7 +245,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         box.mark_sent(report_key(cancel), 0)
         collector.accept(report(), 1)
         self.assertEqual(collector.accept(cancel, 2), 'duplicate')
-        self.assertFalse(collector.has_pending())
+        self.assertEqual(collector.pending_count(), 0)
         self.assertEqual(collector.accept(report(1), 3), 'duplicate')
 
     def test_new_year_cancellation_supersedes_previous_year_issue(self):
@@ -261,7 +261,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertIn('2027/01/01 08:50 JST', typhoon_summary((original,)))
         collector.accept(original, 0)
         self.assertEqual(collector.accept(cancel, 1), 'immediate')
-        self.assertFalse(collector.has_pending())
+        self.assertEqual(collector.pending_count(), 0)
         validate_storage(box.connection)
 
     def test_training_and_live_collections_are_isolated(self):
@@ -285,7 +285,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         missing = copy.copy(report())
         missing.reference_time = None
         self.assertEqual(collector.accept(missing, 0), 'immediate')
-        self.assertFalse(collector.has_pending())
+        self.assertEqual(collector.pending_count(), 0)
 
     def test_existing_single_report_is_not_republished_after_enabling_collection(self):
         box, collector = self.open(dedup_seconds=10)
@@ -293,7 +293,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         box.enqueue(key, signed_note(), 'single-event', 0)
         box.mark_sent(key, 0)
         self.assertEqual(collector.accept(report(), 9), 'duplicate')
-        self.assertFalse(collector.has_pending())
+        self.assertEqual(collector.pending_count(), 0)
         self.assertEqual(box.maintain(18)['purged'], 0)
 
     def test_capacity_counts_raw_rows_and_outbox_and_allows_replacements(self):
@@ -334,7 +334,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertEqual(collector.pending_count(), 1)
         box.connection.execute('DROP TRIGGER fail_close')
         self.assertEqual(collector.complete(batch, signed_note(), 'summary', 4), 'queued')
-        self.assertFalse(collector.has_pending())
+        self.assertEqual(collector.pending_count(), 0)
 
     def test_old_unsent_collection_expires_after_downtime(self):
         box, collector = self.open(max_age_seconds=10)
@@ -344,7 +344,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertIsNone(collector.due(10))
         self.assertEqual(collector.complete(batch, signed_note(), 'stale', 10), 'stale')
         self.assertEqual(collector.accept(report(), 11), 'duplicate')
-        self.assertFalse(collector.has_pending())
+        self.assertEqual(collector.pending_count(), 0)
         self.assertIsNone(box.next_due(11))
         validate_storage(box.connection)
 
@@ -370,7 +370,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         first.accept(report(), 0)
         second.accept(report(), 1)
         first.accept(report(changes=((41, 2, 2),)), 2)
-        self.assertFalse(first.has_pending())
+        self.assertEqual(first.pending_count(), 0)
         self.assertEqual(second.pending_count(), 1)
         self.assertIsNotNone(second.due(4))
 
@@ -383,7 +383,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertEqual(draining.accept(report(1), 1), 'immediate')
         self.assertEqual(draining.pending_count(), 1)
         self.complete(draining, 3)
-        self.assertFalse(draining.has_pending())
+        self.assertEqual(draining.pending_count(), 0)
 
     def test_disabled_collector_accepts_shorter_retry_age_and_clears_obsolete_pending(self):
         box, collector = self.open(wait=30)
@@ -391,7 +391,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         box.close()
         box, draining = self.open(wait=30, collect=False, max_age_seconds=10)
         self.assertEqual(draining.accept(report(changes=((35, 6, 51),)), 1), 'immediate')
-        self.assertFalse(draining.has_pending())
+        self.assertEqual(draining.pending_count(), 0)
 
     def test_invalid_wait_and_nonfinite_scheduling_are_rejected(self):
         box, collector = self.open()

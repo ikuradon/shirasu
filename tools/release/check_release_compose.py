@@ -91,7 +91,11 @@ async def seed(name):
                           typhoon_wait_seconds=settings.typhoon_wait_seconds,
                           nankai_wait_seconds=settings.nankai_wait_seconds)
    report = azarashi.decode(NMEA[name], timestamp=datetime(2026, 11, 8, tzinfo=timezone.utc))
-   assert await service.accept(report) == 'queued'
+   # Older receivers made accept a coroutine.
+   result = service.accept(report)
+   if asyncio.iscoroutine(result):
+    result = await result
+   assert result == 'queued'
  finally:
   await client.close()
 

@@ -20,7 +20,7 @@ from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.protocol import ProtocolError, parse_path
 from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.outbox import Outbox, read_status
-from tests.posting_helpers import hashtag_tags, image_tags, post_footer
+from tests.posting_helpers import hashtag_tags, image_tags, post_footer, seed_sent
 from tests.receiver import test_typhoon as typhoon_fixtures
 
 
@@ -51,8 +51,8 @@ def fake_nostr():
     build_event = main.Nostr.build_event
     return SimpleNamespace(
         identity=keys.public_key().to_hex(),
-        build_event=Mock(side_effect=lambda text, image_url=None, image_alt=None: build_event(
-            SimpleNamespace(keys=keys), text, image_url=image_url, image_alt=image_alt)),
+        build_event=Mock(side_effect=lambda text, image_url=None, image_alt=None, image_mime='image/png': build_event(
+            SimpleNamespace(keys=keys), text, image_url=image_url, image_alt=image_alt, image_mime=image_mime)),
         send=AsyncMock(), connect=AsyncMock(), connected=AsyncMock(return_value=True),
         close=AsyncMock(),
     )
@@ -78,18 +78,47 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.outbox = Outbox(self.path, self.nostr.identity, **options)
         self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock)
 
+    def test_summary_waiting_for_outbox_space_is_logged_once_and_not_counted_as_dropped(self):
+        collector = Mock(complete=Mock(return_value='full'))
+        nankai_a, nankai_b = SimpleNamespace(key='nankai-a'), SimpleNamespace(key='nankai-b')
+        typhoon = SimpleNamespace(key='typhoon-a')
+        for label, batch in (('Nankai', nankai_a), ('Nankai', nankai_a), ('Nankai', nankai_b),
+                             ('Nankai', nankai_a), ('typhoon', typhoon), ('Nankai', nankai_b)):
+            self.service._summarize(collector, batch, lambda: '要約', (), None, label, self.clock())
+        # Every pass retries the saved collection; each waiting summary is logged once.
+        self.assertEqual(collector.complete.call_count, 6)
+        waiting = [call.args[1:] for call in main.logger.warning.call_args_list
+                   if call.args[0].startswith('Outbox full')]
+        self.assertEqual(waiting, [('Nankai',), ('Nankai',), ('typhoon',)])
+        # The reports are kept, so nothing counts as dropped or as a delivery error.
+        self.assertNotIn('dropped_full', self.service.state)
+        self.assertIsNone(self.service.state.get('last_delivery_error'))
+        collector.complete.return_value = 'queued'
+        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock())
+        collector.complete.return_value = 'full'
+        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock())
+        self.assertEqual(len([call for call in main.logger.warning.call_args_list
+                              if call.args[0].startswith('Outbox full')]), 4)
+
+    def test_status_is_saved_in_one_transaction(self):
+        self.service.state['last_received'] = 5.0
+        with patch.object(self.outbox, 'set_status', side_effect=AssertionError('one write per value')):
+            self.service.save_status()
+        status = read_status(self.path, self.clock())['status']
+        self.assertEqual((status['heartbeat'], status['last_received'], status['running']), (self.clock(), 5.0, True))
+
     async def test_null_and_unknown_reports_update_reception_but_are_not_queued(self):
         for sentence, expected_type in ((NULL_NMEA, dcx.NullMsg), (UNKNOWN_NMEA, dcx.Unknown)):
             with self.subTest(report=expected_type.__name__):
                 report = azarashi.decode(sentence, timestamp=RECEIVED_AT)
                 self.assertIsInstance(report, expected_type)
-                self.assertEqual(await self.service.accept(report), 'ignored')
+                self.assertEqual(self.service.accept(report), 'ignored')
         self.assertEqual(self.service.state['last_received'], self.clock())
         self.nostr.build_event.assert_not_called()
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['pending'], 0)
 
     async def test_real_report_is_durably_signed_and_delivered_with_original_nmea(self):
-        self.assertEqual(await self.service.accept(self.report), 'queued')
+        self.assertEqual(self.service.accept(self.report), 'queued')
         record = self.outbox.next_due(self.clock())
         event = Event.from_json(record['event_json'])
         self.assertTrue(event.verify())
@@ -120,7 +149,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             '・能登沖\n'
             f'\n{post_footer(self.marine)}\n---\nNMEA: {MARINE_NMEA}'
         )
-        self.assertEqual(await self.service.accept(self.marine), 'queued')
+        self.assertEqual(self.service.accept(self.marine), 'queued')
         record = self.outbox.next_due(self.clock())
         event = Event.from_json(record['event_json'])
         self.assertTrue(event.verify())
@@ -143,14 +172,14 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         old_id = old_event.id().to_hex()
         self.outbox.enqueue(main.report_key(self.marine), old_json, old_id, self.clock())
 
-        self.assertEqual(await self.service.accept(self.marine), 'duplicate')
+        self.assertEqual(self.service.accept(self.marine), 'duplicate')
         self.assertEqual(self.outbox.next_due(self.clock())['event_json'], old_json)
         self.nostr.send.side_effect = [main.DeliveryError('relay temporarily unavailable'), None]
         self.assertTrue(await self.service.publish_one())
 
         self.reopen()
         self.clock.now += 1
-        self.assertEqual(await self.service.accept(self.marine), 'duplicate')
+        self.assertEqual(self.service.accept(self.marine), 'duplicate')
         record = self.outbox.next_due(self.clock())
         self.assertEqual(record['event_json'], old_json)
         self.assertEqual(record['event_id'], old_id)
@@ -173,14 +202,14 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         old_json = old_event.as_json()
         old_id = old_event.id().to_hex()
         key = main.report_key(self.marine)
-        self.outbox.seed_sent(key, old_json, old_id, self.clock() - 100, self.clock())
+        seed_sent(self.outbox, key, old_json, old_id, self.clock() - 100, self.clock())
 
         self.reopen()
         self.clock.now += 5
         report = azarashi.decode(MARINE_NMEA, timestamp=datetime(2026, 11, 8, 1, tzinfo=UTC))
         self.assertNotEqual(main.report_message(report), old_content)
         self.assertEqual(main.report_key(report), key)
-        self.assertEqual(await self.service.accept(report), 'duplicate')
+        self.assertEqual(self.service.accept(report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
         self.nostr.send.assert_not_awaited()
         row = self.outbox.connection.execute(
@@ -193,21 +222,21 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                          {'pending': 0, 'sent': 1, 'expired': 0})
 
     async def test_duplicates_stay_suppressed_after_database_reopen(self):
-        self.assertEqual(await self.service.accept(self.report), 'queued')
+        self.assertEqual(self.service.accept(self.report), 'queued')
         original = self.outbox.next_due(self.clock())['event_id']
         self.clock.now += 5
-        self.assertEqual(await self.service.accept(self.report), 'duplicate')
+        self.assertEqual(self.service.accept(self.report), 'duplicate')
         self.assertEqual(self.outbox.next_due(self.clock())['event_id'], original)
         await self.service.publish_one()
 
         self.reopen()
         later_report = azarashi.decode(DCR_NMEA, timestamp=datetime(2026, 11, 8, 1, tzinfo=UTC))
-        self.assertEqual(await self.service.accept(later_report), 'duplicate')
+        self.assertEqual(self.service.accept(later_report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
         self.nostr.send.assert_awaited_once()
 
     async def test_failed_delivery_waits_then_retries_the_same_event(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.nostr.send.side_effect = [main.DeliveryError('relay unavailable'), None]
         self.assertTrue(await self.service.publish_one())
         self.assertFalse(await self.service.publish_one())
@@ -222,7 +251,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['sent'], 1)
 
     async def test_lost_ack_and_restart_reuse_the_already_attempted_event_id(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.nostr.send.side_effect = TimeoutError('relay ACK lost')
         await self.service.publish_one()
         attempted_json = self.nostr.send.await_args.args[0].as_json()
@@ -232,12 +261,12 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.nostr.send.side_effect = None
         self.assertTrue(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_args.args[0].as_json(), attempted_json)
-        self.assertEqual(await self.service.accept(self.report), 'duplicate')
+        self.assertEqual(self.service.accept(self.report), 'duplicate')
 
     async def test_fifo_keeps_later_reports_behind_a_retrying_older_report(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.clock.now += 0.1
-        await self.service.accept(self.marine)
+        self.service.accept(self.marine)
         self.nostr.send.side_effect = [main.DeliveryError('temporarily blocked'), None, None]
         await self.service.publish_one()
         # The later report is already due, but cannot overtake the failed head.
@@ -253,25 +282,25 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capacity_failure_is_visible_and_can_be_queued_when_capacity_returns(self):
         self.reopen(max_pending=1)
-        await self.service.accept(self.report)
-        self.assertEqual(await self.service.accept(self.marine), 'full')
+        self.service.accept(self.report)
+        self.assertEqual(self.service.accept(self.marine), 'full')
         self.service.save_status()
         status = read_status(self.path, now=self.clock())['status']
         self.assertEqual(status['dropped_full'], 1)
         self.assertIn('Outbox full', status['last_delivery_error'])
         await self.service.publish_one()
-        self.assertEqual(await self.service.accept(self.marine), 'queued')
+        self.assertEqual(self.service.accept(self.marine), 'queued')
 
     async def test_expired_reports_are_not_delivered_or_revived_by_reception(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.clock.now += 3600
         self.assertFalse(await self.service.publish_one())
         self.nostr.send.assert_not_awaited()
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['expired'], 1)
-        self.assertEqual(await self.service.accept(self.report), 'duplicate')
+        self.assertEqual(self.service.accept(self.report), 'duplicate')
 
     async def test_cancellation_preserves_pending_event_for_restart(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         original_json = self.outbox.next_due(self.clock())['event_json']
         started = asyncio.Event()
 
@@ -299,32 +328,32 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unformattable_report_is_published_as_decoder_text(self):
         with patch.object(main, 'report_message', side_effect=ValueError('broken report')):
-            self.assertEqual(await self.service.accept(self.marine), 'queued')
+            self.assertEqual(self.service.accept(self.marine), 'queued')
         event = Event.from_json(self.outbox.next_due(self.clock())['event_json'])
         self.assertTrue(event.verify())
         self.assertTrue(event.content().startswith(str(self.marine)))
         self.assertTrue(event.content().endswith('NMEA: ' + MARINE_NMEA))
         self.assertEqual(self.service.state['text_fallbacks'], 1)
-        self.assertEqual(await self.service.accept(self.marine), 'duplicate')
+        self.assertEqual(self.service.accept(self.marine), 'duplicate')
 
     async def test_report_that_cannot_be_signed_is_discarded_and_reception_continues(self):
         build_event = self.nostr.build_event.side_effect
         self.nostr.build_event.side_effect = ValueError('cannot sign')
-        self.assertEqual(await self.service.accept(self.marine), 'failed')
+        self.assertEqual(self.service.accept(self.marine), 'failed')
         self.assertEqual(self.service.state['discarded_reports'], 1)
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['pending'], 0)
         self.nostr.build_event.side_effect = build_event
-        self.assertEqual(await self.service.accept(self.report), 'queued')
+        self.assertEqual(self.service.accept(self.report), 'queued')
 
     async def test_storage_failure_still_stops_reception(self):
         with patch.object(self.outbox, 'enqueue', side_effect=sqlite3.OperationalError('disk I/O error')):
             with self.assertRaises(sqlite3.OperationalError):
-                await self.service.accept(self.report)
+                self.service.accept(self.report)
 
     async def test_permanently_rejected_head_is_set_aside_so_later_reports_go_out(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.clock.now += 0.1
-        await self.service.accept(self.marine)
+        self.service.accept(self.marine)
         self.nostr.send.side_effect = [main.RejectedError('blocked: banned'), None]
         self.assertTrue(await self.service.publish_one())
         self.assertTrue(await self.service.publish_one())
@@ -332,13 +361,13 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(contents, [main.report_message(self.report), main.report_message(self.marine)])
         self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
                          {'pending': 0, 'sent': 1, 'expired': 0, 'rejected': 1})
-        self.assertEqual(await self.service.accept(self.report), 'duplicate')
+        self.assertEqual(self.service.accept(self.report), 'duplicate')
         self.assertFalse(await self.service.publish_one())
 
     async def test_damaged_saved_event_is_quarantined_so_delivery_and_backups_continue(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.clock.now += 0.1
-        await self.service.accept(self.marine)
+        self.service.accept(self.marine)
         with self.outbox.connection:
             self.outbox.connection.execute("UPDATE events SET event_json = '{}' WHERE key = ?",
                                            (main.report_key(self.report),))
@@ -350,10 +379,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((counts['corrupt'], counts.get('rejected', 0)), (1, 0))
         archive = Path(self.directory.name) / 'backup.sqlite3'
         self.assertEqual(verify_backup(create_backup(self.path, archive)['path'])['counts']['corrupt'], 1)
-        self.assertEqual(await self.service.accept(self.report), 'duplicate')
+        self.assertEqual(self.service.accept(self.report), 'duplicate')
 
     async def test_saved_event_signed_by_another_account_is_quarantined(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         other = Keys.generate()
         foreign = main.Nostr.build_event(SimpleNamespace(keys=other), main.report_message(self.report))
         with self.outbox.connection:
@@ -364,7 +393,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['corrupt'], 1)
 
     async def test_unexpected_send_error_is_retried_instead_of_stopping_the_publisher(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.nostr.send.side_effect = [RuntimeError('internal SDK error'), None]
         self.assertTrue(await self.service.publish_one())
         self.assertIn('internal SDK error', self.service.state['last_delivery_error'])
@@ -376,7 +405,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         # With the real backoff, 60 immediate failures end after 54 minutes;
         # the attempt limit must leave the hour to the retry deadline.
         created = self.clock()
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.nostr.send.side_effect = main.DeliveryError('relay not connected')
         while self.clock() - created < 3599:
             due = self.outbox.snapshot(self.clock())['next_attempt_at']
@@ -390,7 +419,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((snapshot['counts']['expired'], snapshot['expired_total']), (1, 1))
 
     async def test_health_recovers_after_an_outage_expires_every_waiting_report(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.nostr.send.side_effect = main.DeliveryError('relay unavailable')
         self.assertTrue(await self.service.publish_one())
         self.clock.now += 3600
@@ -479,10 +508,10 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         return url
 
     async def test_other_reports_publish_immediately_while_typhoon_points_wait(self):
-        self.assertEqual(await self.service.accept(self.typhoons[0]), 'buffered')
+        self.assertEqual(self.service.accept(self.typhoons[0]), 'buffered')
         self.assertFalse(await self.service.publish_one())
         for report in (self.report, self.marine):
-            self.assertEqual(await self.service.accept(report), 'queued')
+            self.assertEqual(self.service.accept(report), 'queued')
             self.assertTrue(await self.service.publish_one())
             event = self.nostr.send.await_args.args[0]
             url = self.image_url(event)
@@ -493,9 +522,9 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.nostr.send.await_count, 2)
 
     async def test_collection_survives_restart_and_publishes_one_signed_summary(self):
-        self.assertEqual(await self.service.accept(self.typhoons[0]), 'buffered')
+        self.assertEqual(self.service.accept(self.typhoons[0]), 'buffered')
         self.clock.now += 4
-        self.assertEqual(await self.service.accept(self.typhoons[1]), 'buffered')
+        self.assertEqual(self.service.accept(self.typhoons[1]), 'buffered')
         self.reopen()
         self.assertEqual(self.service.typhoons.pending_count(), 2)
         self.clock.now = 1179.9
@@ -511,17 +540,17 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('alt ' + image_alt_text(tuple(image_entry(report) for report in self.typhoons)),
                       image_tags(event)[0])
         self.assertEqual(self.service.typhoons.pending_count(), 0)
-        self.assertEqual(await self.service.accept(self.typhoons[0]), 'duplicate')
+        self.assertEqual(self.service.accept(self.typhoons[0]), 'duplicate')
         self.assertFalse(await self.service.publish_one())
 
     async def test_late_point_publishes_an_updated_complete_track_without_replacing_the_old_event(self):
-        await self.service.accept(self.typhoons[0])
+        self.service.accept(self.typhoons[0])
         self.clock.now += 180
         await self.service.publish_one()
         original = self.nostr.send.await_args.args[0]
         original_json = original.as_json()
         self.clock.now += 1
-        self.assertEqual(await self.service.accept(self.typhoons[1]), 'buffered')
+        self.assertEqual(self.service.accept(self.typhoons[1]), 'buffered')
         self.clock.now += 180
         await self.service.publish_one()
         updated = self.nostr.send.await_args.args[0]
@@ -535,10 +564,10 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['event_json'], original_json)
 
     async def test_disabling_images_drains_existing_collection_as_text_and_stops_new_buffering(self):
-        self.assertEqual(await self.service.accept(self.typhoons[0]), 'buffered')
+        self.assertEqual(self.service.accept(self.typhoons[0]), 'buffered')
         self.reopen(images=False)
-        self.assertEqual(await self.service.accept(self.typhoons[0]), 'duplicate')
-        self.assertEqual(await self.service.accept(self.typhoons[1]), 'queued')
+        self.assertEqual(self.service.accept(self.typhoons[0]), 'duplicate')
+        self.assertEqual(self.service.accept(self.typhoons[1]), 'queued')
         self.assertEqual(self.service.typhoons.pending_count(), 1)
         self.assertTrue(await self.service.publish_one())
         self.clock.now = 1180
@@ -554,47 +583,47 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(read_status(self.path, now=self.clock())['status']['images_enabled'])
 
     async def test_disabling_images_can_reopen_with_a_shorter_delivery_lifetime(self):
-        await self.service.accept(self.typhoons[0])
+        self.service.accept(self.typhoons[0])
         self.reopen(images=False, max_age_seconds=120, nankai_wait_seconds=60)
         self.assertEqual(self.service.typhoons.pending_count(), 1)
-        self.assertEqual(await self.service.accept(self.report), 'queued')
+        self.assertEqual(self.service.accept(self.report), 'queued')
 
     async def test_capacity_combines_buffered_points_and_outbox_but_preserves_duplicate_refresh(self):
         self.reopen(max_pending=2)
-        self.assertEqual(await self.service.accept(self.typhoons[0]), 'buffered')
-        self.assertEqual(await self.service.accept(self.report), 'queued')
+        self.assertEqual(self.service.accept(self.typhoons[0]), 'buffered')
+        self.assertEqual(self.service.accept(self.report), 'queued')
         original = self.outbox.next_due(self.clock())['event_json']
-        self.assertEqual(await self.service.accept(self.marine), 'full')
+        self.assertEqual(self.service.accept(self.marine), 'full')
         self.assertEqual(self.service.state['dropped_full'], 1)
         self.clock.now += 5
-        self.assertEqual(await self.service.accept(self.report), 'duplicate')
-        self.assertEqual(await self.service.accept(self.typhoons[0]), 'duplicate')
+        self.assertEqual(self.service.accept(self.report), 'duplicate')
+        self.assertEqual(self.service.accept(self.typhoons[0]), 'duplicate')
         row = self.outbox.connection.execute('SELECT event_json, last_seen FROM events WHERE key = ?',
                                               (main.report_key(self.report),)).fetchone()
         self.assertEqual(row['event_json'], original)
         self.assertEqual(row['last_seen'], self.clock())
         self.assertTrue(await self.service.publish_one())
-        self.assertEqual(await self.service.accept(self.marine), 'queued')
+        self.assertEqual(self.service.accept(self.marine), 'queued')
 
     async def test_disabled_images_still_count_saved_raw_points_towards_capacity(self):
         self.reopen(max_pending=1)
-        await self.service.accept(self.typhoons[0])
+        self.service.accept(self.typhoons[0])
         self.reopen(images=False, max_pending=1)
-        self.assertEqual(await self.service.accept(self.report), 'full')
+        self.assertEqual(self.service.accept(self.report), 'full')
         self.clock.now = 1180
         self.assertTrue(await self.service.publish_one())
-        self.assertEqual(await self.service.accept(self.report), 'queued')
+        self.assertEqual(self.service.accept(self.report), 'queued')
 
     async def test_expired_buffered_points_release_capacity_before_immediate_enqueue(self):
         self.reopen(max_pending=1)
-        await self.service.accept(self.typhoons[0])
+        self.service.accept(self.typhoons[0])
         self.clock.now += 3600
-        self.assertEqual(await self.service.accept(self.report), 'queued')
+        self.assertEqual(self.service.accept(self.report), 'queued')
         self.assertEqual(self.service.typhoons.pending_count(), 0)
 
     async def test_image_encoding_failure_keeps_the_text_and_raw_record_deliverable(self):
         with patch.object(ImagePublisher, 'url', side_effect=ProtocolError('bad input')):
-            self.assertEqual(await self.service.accept(self.report), 'queued')
+            self.assertEqual(self.service.accept(self.report), 'queued')
         self.assertEqual(self.service.state['last_image_error'], 'ProtocolError')
         await self.service.publish_one()
         event = self.nostr.send.await_args.args[0]
@@ -604,7 +633,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_alt_failure_keeps_the_image_text_and_original_record_deliverable(self):
         with patch.object(main, 'image_alt_text', side_effect=RuntimeError('description unavailable')):
-            self.assertEqual(await self.service.accept(self.report), 'queued')
+            self.assertEqual(self.service.accept(self.report), 'queued')
         self.assertIsNone(self.service.state['last_image_error'])
         await self.service.publish_one()
         event = self.nostr.send.await_args.args[0]
@@ -616,14 +645,14 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_receipt_context_falls_back_to_text_without_losing_report(self):
         with patch.object(main, 'image_entry', side_effect=ValueError('naive receipt timestamp')):
-            self.assertEqual(await self.service.accept(self.report), 'queued')
+            self.assertEqual(self.service.accept(self.report), 'queued')
         self.assertIsNotNone(self.service.state['last_image_error'])
         await self.service.publish_one()
         self.assertEqual(self.nostr.send.await_args.args[0].content(), main.report_message(self.report))
 
     async def test_summary_encoding_failure_also_publishes_text_and_finishes_collection(self):
         for report in self.typhoons:
-            await self.service.accept(report)
+            self.service.accept(report)
         self.clock.now += 180
         with patch.object(ImagePublisher, 'url', side_effect=ProtocolError('bad input')):
             self.assertTrue(await self.service.publish_one())
@@ -636,9 +665,9 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_typhoon_summary_failure_posts_each_point_as_text_and_closes_the_collection(self):
         for report in self.typhoons:
-            await self.service.accept(report)
+            self.service.accept(report)
         self.clock.now += 180
-        with patch('shirasu.reports.typhoon.typhoon_summary', side_effect=ValueError('broken summary')):
+        with patch('shirasu.service.typhoon_summary', side_effect=ValueError('broken summary')):
             self.assertTrue(await self.service.publish_one())
         self.assertTrue(await self.service.publish_one())
         self.assertFalse(await self.service.publish_one())
@@ -647,19 +676,19 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.state['text_fallbacks'], 1)
         self.assertEqual(self.service.typhoons.pending_count(), 0)
         for report in self.typhoons:
-            self.assertEqual(await self.service.accept(report), 'duplicate')
+            self.assertEqual(self.service.accept(report), 'duplicate')
 
     async def test_points_arriving_after_a_failed_summary_are_posted_as_text(self):
         for report in self.typhoons:
-            await self.service.accept(report)
+            self.service.accept(report)
         self.clock.now += 180
-        with patch('shirasu.reports.typhoon.typhoon_summary', side_effect=ValueError('broken summary')):
+        with patch('shirasu.service.typhoon_summary', side_effect=ValueError('broken summary')):
             await self.service.publish_one()
         late = typhoon_fixtures.report(2)
-        self.assertEqual(await self.service.accept(late), 'queued')
-        self.assertEqual(await self.service.accept(late), 'duplicate')
+        self.assertEqual(self.service.accept(late), 'queued')
+        self.assertEqual(self.service.accept(late), 'duplicate')
         for report in self.typhoons:
-            self.assertEqual(await self.service.accept(report), 'duplicate')
+            self.assertEqual(self.service.accept(report), 'duplicate')
         while await self.service.publish_one():
             pass
         event = self.nostr.send.await_args.args[0]
@@ -669,7 +698,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_image_failure_keeps_the_summary_as_text(self):
         for report in self.typhoons:
-            await self.service.accept(report)
+            self.service.accept(report)
         self.clock.now += 180
         with patch.object(main, 'with_image', side_effect=RuntimeError('image bug')):
             self.assertTrue(await self.service.publish_one())
@@ -681,7 +710,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_signing_failure_keeps_the_collection_for_a_later_attempt(self):
         for report in self.typhoons:
-            await self.service.accept(report)
+            self.service.accept(report)
         self.clock.now += 180
         build_event = self.nostr.build_event.side_effect
         self.nostr.build_event.side_effect = RuntimeError('signer unavailable')
@@ -712,7 +741,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_undecodable_saved_point_does_not_stop_publication(self):
         for report in self.typhoons:
-            await self.service.accept(report)
+            self.service.accept(report)
         with self.outbox.connection:
             self.outbox.connection.execute('UPDATE typhoon_reports SET nmea = ? WHERE report_key = ?',
                                            ('$QZQSM,55,broken*00', main.report_key(self.typhoons[1])))
@@ -724,7 +753,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.typhoons.pending_count(), 0)
 
     async def test_retry_and_restart_reuse_the_signed_url_after_key_rotation(self):
-        await self.service.accept(self.report)
+        self.service.accept(self.report)
         self.nostr.send.side_effect = main.DeliveryError('relay unavailable')
         await self.service.publish_one()
         original = self.nostr.send.await_args.args[0]
@@ -1101,7 +1130,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
                 self.stop.set()
 
         with patch.object(main, 'GpsdReceiver', Receiver), \
-             patch.object(main.Service, 'accept', new=AsyncMock(side_effect=TimeoutError('database callback failed'))):
+             patch.object(main.Service, 'accept', new=Mock(side_effect=TimeoutError('database callback failed'))):
             with self.assertRaisesRegex(TimeoutError, 'database callback failed'):
                 await asyncio.wait_for(main.run(self.settings, asyncio.Event()), timeout=3)
         self.nostr.close.assert_awaited_once()

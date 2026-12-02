@@ -44,7 +44,7 @@ class ImagePublisher:
             if len(parsed.hostname) > 253 or not all(
                     re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label)
                     for label in labels):
-                raise ValueError(error)
+                raise ValueError(error) from None
         # Validate the key through the shared protocol, without producing a URL.
         if not isinstance(self.key_id, str):
             raise ValueError('Image signing key ID must be a string')

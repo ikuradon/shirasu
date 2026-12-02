@@ -2,8 +2,10 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime
+import importlib.util
 from pathlib import Path
 import sqlite3
+from types import ModuleType
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +33,19 @@ class GalleryPostTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cases = {case.slug: case for case in load_cases()}
+
+    def test_imports_beside_a_retained_protocol_without_the_public_record_name(self):
+        from shirasu.images import protocol
+        from tools.preview import gallery_posts
+        retained = ModuleType(protocol.__name__)
+        retained.MAX_TIMESTAMP_MS = protocol.MAX_TIMESTAMP_MS
+        retained._records = protocol.image_records
+        # Load a separate copy: reloading the shared module would replace classes other tests use.
+        spec = importlib.util.spec_from_file_location('retained_gallery_posts', gallery_posts.__file__)
+        loaded = importlib.util.module_from_spec(spec)
+        with patch.dict('sys.modules', {protocol.__name__: retained}):
+            spec.loader.exec_module(loaded)
+        self.assertIs(loaded.image_records, protocol.image_records)
 
     def test_single_reports_use_the_exact_formatter_and_weather_frames_stay_separate(self):
         for slug in ('marine', 'weather-many', 'weather-cancel-area', 'tsunami-release',
