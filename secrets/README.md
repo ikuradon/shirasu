@@ -8,13 +8,25 @@
 | `shirasu_nsec` | Nostr 秘密鍵（`nsec1…` または hex） | `SHIRASU_NOSTR_SECRET_KEY`、`SHIRASU_NOSTR_SECRET_KEY_FILE` |
 | `shirasu_image_signing_key` | 画像の署名鍵（hex）。画像を使わないときは空のファイル | `SHIRASU_IMAGE_SIGNING_KEY`、`SHIRASU_IMAGE_SIGNING_KEY_FILE` |
 
-値を画面に出さずに作る例（端末の履歴にも残りません）:
+`compose.yaml`がコンテナへ渡す環境変数は`environment`に並べたものだけで、`SHIRASU_NOSTR_SECRET_KEY`と
+`*_FILE`は含みません。それらを使う場合は`compose.override.yaml`の`services.shirasu.environment`に加えます
+（`*_FILE`はファイルのマウントも要ります）。`SHIRASU_IMAGE_SIGNING_KEY`は`.env`の値が渡されます。
+`*_FILE`で指定したファイルが空なら起動を止め、ここ（`/run/secrets/`）のファイルが空なら「なし」として扱います。
+
+値を画面に出さずに作る例（端末の履歴にも残りません。既にあるファイルは上書きしません）:
 
 ```sh
-umask 077
-mkdir -p secrets
-read -rs nsec && printf '%s\n' "$nsec" > secrets/shirasu_nsec; unset nsec
-: > secrets/shirasu_image_signing_key
+( umask 077; mkdir -p secrets
+  test -e secrets/shirasu_image_signing_key || : > secrets/shirasu_image_signing_key )
+```
+
+次の1行は単独で実行し、入力待ちになったら鍵を貼り付けてEnterを押します（画面に出ません）。
+
+```sh
+test -e secrets/shirasu_nsec || ( umask 077; read -rs nsec && printf '%s\n' "$nsec" > secrets/shirasu_nsec )
+```
+
+```sh
 ls -l secrets/   # -rw------- であること。cat しない
 ```
 

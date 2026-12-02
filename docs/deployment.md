@@ -84,7 +84,7 @@ COMPOSE_FILE=compose.yaml:compose.override.yaml:/absolute/path/to/compose.releas
 COMPOSE_FILE=compose.yaml:compose.secrets.yaml:compose.override.yaml:/absolute/path/to/compose.release.yaml
 ```
 
-切り戻しで`config.py`だけを読む旧版に戻すときは、先に`config.py`を元に戻します。
+切り戻すときは（同じ版でも旧版でも）、控えの`config.py`と`.env`（`COMPOSE_FILE`・画像の署名鍵を含む）の両方を戻します（[切り戻し](operations.md#configpyから環境変数への移行)）。
 
 ## 画像の設定と切替
 
