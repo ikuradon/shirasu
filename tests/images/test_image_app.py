@@ -145,6 +145,19 @@ class ImageAppTests(unittest.TestCase):
         head = self.request('/healthz', REQUEST_METHOD='HEAD')
         self.assertEqual((head['status'], head['body'], head['headers']), ('200 OK', b'', response['headers']))
 
+    def test_health_waits_for_the_preload_while_images_are_still_served(self):
+        with patch.object(app_module.preload, 'status', return_value='loading'):
+            response = self.request('/healthz')
+            self.assert_error(response, '503 Service Unavailable')
+            self.assertEqual(response['body'], b'renderer is loading map data\n')
+            self.assertEqual(response['headers']['Retry-After'], '10')
+            self.renderer.verify_assets.assert_not_called()
+            self.assertEqual(self.request(self.path)['status'], '200 OK')
+        with patch.object(app_module.preload, 'status', return_value='failed'):
+            response = self.request('/healthz')
+            self.assert_error(response, '503 Service Unavailable')
+            self.assertEqual(response['body'], b'renderer is unavailable\n')
+
 
 if __name__ == '__main__':
     unittest.main()
