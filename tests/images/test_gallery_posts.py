@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime
-import importlib
+import importlib.util
 from pathlib import Path
 import sqlite3
 from types import ModuleType
@@ -40,11 +40,12 @@ class GalleryPostTests(unittest.TestCase):
         retained = ModuleType(protocol.__name__)
         retained.MAX_TIMESTAMP_MS = protocol.MAX_TIMESTAMP_MS
         retained._records = protocol.image_records
-        try:
-            with patch.dict('sys.modules', {protocol.__name__: retained}):
-                self.assertIs(importlib.reload(gallery_posts).image_records, protocol.image_records)
-        finally:
-            importlib.reload(gallery_posts)
+        # Load a separate copy: reloading the shared module would replace classes other tests use.
+        spec = importlib.util.spec_from_file_location('retained_gallery_posts', gallery_posts.__file__)
+        loaded = importlib.util.module_from_spec(spec)
+        with patch.dict('sys.modules', {protocol.__name__: retained}):
+            spec.loader.exec_module(loaded)
+        self.assertIs(loaded.image_records, protocol.image_records)
 
     def test_single_reports_use_the_exact_formatter_and_weather_frames_stay_separate(self):
         for slug in ('marine', 'weather-many', 'weather-cancel-area', 'tsunami-release',
