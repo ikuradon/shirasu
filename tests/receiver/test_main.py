@@ -100,6 +100,95 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len([call for call in main.logger.warning.call_args_list
                               if call.args[0].startswith('Outbox full')]), 4)
 
+    async def test_waiting_summary_keys_are_forgotten_once_nothing_of_their_kind_is_due(self):
+        nankai_a, nankai_b = SimpleNamespace(key='nankai-a'), SimpleNamespace(key='nankai-b')
+        typhoon = SimpleNamespace(key='typhoon-a')
+        self.service.nankai = Mock(due=Mock(), complete=Mock(return_value='full'))
+        self.service.typhoons = Mock(due=Mock(), complete=Mock(return_value='full'),
+                                     maintain=Mock(return_value=None))
+        self.enterContext(patch.object(main, 'nankai_summary', return_value='南海トラフ'))
+        self.enterContext(patch.object(main, 'typhoon_summary', return_value='台風'))
+        typhoon.reports, typhoon.update, typhoon.entries = (), False, ()
+
+        async def publish(nankai, typhoon_batch):
+            self.service.nankai.due.return_value = nankai
+            self.service.typhoons.due.return_value = typhoon_batch
+            await self.service.publish_one()
+
+        def waiting_logs():
+            return [call.args[1] for call in main.logger.warning.call_args_list
+                    if call.args[0].startswith('Outbox full')]
+
+        await publish(nankai_a, typhoon)
+        await publish(nankai_b, typhoon)
+        await publish(nankai_a, typhoon)
+        self.assertEqual(self.service.full_summaries,
+                         {('Nankai', 'nankai-a'), ('Nankai', 'nankai-b'), ('typhoon', 'typhoon-a')})
+        self.assertEqual(waiting_logs(), ['Nankai', 'typhoon', 'Nankai'])
+        # Nankai collections expired or were replaced: their keys never complete again.
+        await publish(None, typhoon)
+        self.assertEqual(self.service.full_summaries, {('typhoon', 'typhoon-a')})
+        await publish(None, None)
+        self.assertEqual(self.service.full_summaries, set())
+        # A collection waiting again later is logged again, once.
+        await publish(nankai_a, None)
+        await publish(nankai_a, None)
+        self.assertEqual(waiting_logs(), ['Nankai', 'typhoon', 'Nankai', 'Nankai'])
+        self.assertEqual(self.service.full_summaries, {('Nankai', 'nankai-a')})
+
+    async def test_waiting_summary_keys_are_kept_while_signing_backs_off(self):
+        batch = SimpleNamespace(key='nankai-a')
+        self.service.nankai = Mock(due=Mock(return_value=batch), complete=Mock(return_value='full'))
+        self.enterContext(patch.object(main, 'nankai_summary', return_value='南海トラフ'))
+        await self.service.publish_one()
+        self.assertEqual(self.service.full_summaries, {('Nankai', 'nankai-a')})
+        # Not asking the collector is not the same as nothing being due.
+        self.service.signing_retry_at['Nankai'] = self.clock() + 60
+        self.service.nankai.due.return_value = None
+        await self.service.publish_one()
+        self.service.nankai.due.assert_called_once()
+        self.assertEqual(self.service.full_summaries, {('Nankai', 'nankai-a')})
+
+    def test_failed_collection_posts_each_report_and_counts_those_without_text(self):
+        signed = []
+
+        def fail(batch, sign, now):
+            signed.extend(sign(row) for row in ({'report_key': 'good'}, {'report_key': 'bad'}))
+            return 1  # one damaged saved report removed by the collector
+
+        def message(row):
+            if row['report_key'] == 'bad':
+                raise ValueError('no text')
+            return '通報'
+
+        collector = Mock(fail=Mock(side_effect=fail))
+        self.service._fail_batch(collector, SimpleNamespace(key='batch'), message, 'typhoon', 50.0)
+        self.assertEqual(len(signed), 2)
+        event_json, event_id = signed[0]
+        self.assertIn(event_id, event_json)
+        self.assertIsNone(signed[1])
+        self.assertEqual(self.service.state['text_fallbacks'], 1)
+        self.assertEqual(self.service.state['discarded_reports'], 2)
+        self.assertEqual(self.service.state['last_queued'], 50.0)
+        self.assertTrue(self.service.wake.is_set())
+        main.logger.exception.assert_called_once()
+        main.logger.error.assert_called_once()
+        self.assertIn('Removed %s damaged saved %s reports', main.logger.error.call_args.args[0])
+
+    def test_failed_collection_keeps_its_reports_when_the_signer_itself_fails(self):
+        collector = Mock(fail=Mock(side_effect=RuntimeError('signer unavailable')))
+        self.service._fail_batch(collector, SimpleNamespace(key='batch'), Mock(), 'Nankai', 50.0)
+        self.assertEqual(self.service.state['last_signing_error'], 'RuntimeError: signer unavailable')
+        self.assertEqual(self.service.signing_retry_at['Nankai'], 51.0)
+        self.assertNotIn('text_fallbacks', self.service.state)
+        self.assertNotIn('discarded_reports', self.service.state)
+        self.assertFalse(self.service.wake.is_set())
+        collector.fail.side_effect = sqlite3.OperationalError('disk I/O error')
+        # Storage failures are not signing failures: they stop the service.
+        with self.assertRaises(sqlite3.OperationalError):
+            self.service._fail_batch(collector, SimpleNamespace(key='batch'), Mock(), 'Nankai', 52.0)
+        self.assertEqual(self.service.signing_failures['Nankai'], 1)
+
     def test_status_is_saved_in_one_transaction(self):
         self.service.state['last_received'] = 5.0
         with patch.object(self.outbox, 'set_status', side_effect=AssertionError('one write per value')):
@@ -785,6 +874,16 @@ class NostrTests(unittest.IsolatedAsyncioTestCase):
             self.nostr = main.Nostr(self.keys.secret_key().to_bech32(), 'wss://relay.example.test')
         self.event = self.nostr.build_event('通報本文\n---\nNMEA: sample')
         self.enterContext(patch.object(main, 'logger'))
+
+    def test_configuration_needs_a_relay_and_exposes_only_the_public_identity(self):
+        keys = Keys.generate()
+        for relays in ('', ' , ', ','):
+            with self.subTest(relays=relays):
+                with self.assertRaisesRegex(ValueError, 'At least one Nostr relay'):
+                    main.Nostr(keys.secret_key().to_hex(), relays)
+        nostr = main.Nostr(keys.secret_key().to_hex(), ' ws://127.0.0.1:1 , ,ws://127.0.0.1:2')
+        self.assertEqual(len(nostr.urls), 2)
+        self.assertEqual(nostr.identity, keys.public_key().to_hex())
 
     async def test_real_signature_and_reconnect_before_each_delivery(self):
         self.assertTrue(self.event.verify())

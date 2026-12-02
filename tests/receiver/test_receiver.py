@@ -234,6 +234,113 @@ class ReceiverTests(unittest.TestCase):
         sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
         sock.close.assert_called_once()
 
+    def test_stop_during_connect_closes_the_socket_without_reading(self):
+        sock = FakeSocket()
+
+        def connect(*args, **kwargs):
+            self.stop.set()
+            return sock
+
+        with patch('shirasu.receiver.socket.create_connection', side_effect=connect), \
+             patch('shirasu.receiver.azarashi.decode_stream') as read:
+            self.receiver.run()
+        read.assert_not_called()
+        sock.settimeout.assert_not_called()
+        sock.sendall.assert_not_called()
+        sock.close.assert_called_once()
+        self.assertEqual(self.stop.waits, [])
+        self.assertEqual([call.args for call in self.state.call_args_list], [(False, None)])
+        self.assertIsNone(self.receiver._socket)
+
+    def test_report_arriving_after_stop_is_not_delivered(self):
+        sock = FakeSocket()
+
+        def read(stream, **kwargs):
+            self.stop.set()
+            kwargs['callback']('late report')
+
+        with patch('shirasu.receiver.socket.create_connection', return_value=sock), \
+             patch('shirasu.receiver.azarashi.decode_stream', read):
+            self.receiver.run()
+        self.reports.assert_not_called()
+        sock.close.assert_called_once()
+        self.assertEqual(self.state.call_args_list[-1].args, (False, None))
+
+    def test_stop_during_the_reconnect_wait_ends_without_another_attempt(self):
+        def wait(delay):
+            self.stop.waits.append(delay)
+            self.stop.set()
+            return True
+
+        self.stop.wait = wait
+        with patch('shirasu.receiver.socket.create_connection',
+                   side_effect=ConnectionRefusedError('not running')) as connect:
+            self.receiver.run()
+        connect.assert_called_once()
+        self.assertEqual(self.stop.waits, [1])
+        # The delay is not doubled for an attempt that never happens.
+        self.assertEqual(self.receiver._retry_delay, 1)
+        states = [call.args for call in self.state.call_args_list]
+        self.assertEqual(states[0][0], False)
+        self.assertIn('ConnectionRefusedError: not running', states[0][1])
+        self.assertEqual(states[-1], (False, None))
+
+    def test_disconnect_after_stop_is_not_reported_as_an_error(self):
+        sock = FakeSocket()
+
+        def read(stream, **kwargs):
+            self.stop.set()
+            raise EOFError('closed by close()')
+
+        with patch('shirasu.receiver.socket.create_connection', return_value=sock), \
+             patch('shirasu.receiver.azarashi.decode_stream', read):
+            self.receiver.run()
+        self.assertEqual([call.args for call in self.state.call_args_list], [(True, None), (False, None)])
+        self.assertEqual(self.stop.waits, [])
+
+    def test_state_callback_failure_is_fatal_with_its_own_traceback(self):
+        failure = RuntimeError('status store unavailable')
+        self.state.side_effect = failure
+        sock = FakeSocket()
+        with patch('shirasu.receiver.socket.create_connection', return_value=sock), \
+             patch('shirasu.receiver.azarashi.decode_stream') as read:
+            with self.assertRaises(RuntimeError) as raised:
+                self.receiver.run()
+        self.assertIs(raised.exception, failure)
+        read.assert_not_called()
+        sock.close.assert_called_once()
+        self.assertEqual(self.stop.waits, [])
+
+    def test_close_before_connecting_only_stops(self):
+        self.receiver.close()
+        self.assertTrue(self.stop.is_set())
+        with patch('shirasu.receiver.socket.create_connection') as connect:
+            self.receiver.run()
+        connect.assert_not_called()
+        self.assertEqual([call.args for call in self.state.call_args_list], [(False, None)])
+
+    def test_close_ignores_a_socket_already_closed_by_the_reader(self):
+        sock = FakeSocket()
+        sock.shutdown.side_effect = OSError(9, 'Bad file descriptor')
+        self.receiver._socket = sock
+        self.receiver.close()
+        self.assertTrue(self.stop.is_set())
+        sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
+
+    def test_a_newer_socket_is_not_forgotten_when_the_old_one_closes(self):
+        old, newer = FakeSocket(), FakeSocket()
+
+        def read(stream, **kwargs):
+            # As if close() raced with a reconnect that already stored a new socket.
+            self.receiver._socket = newer
+            self.stop.set()
+
+        with patch('shirasu.receiver.socket.create_connection', return_value=old), \
+             patch('shirasu.receiver.azarashi.decode_stream', read):
+            self.receiver.run()
+        old.close.assert_called_once()
+        self.assertIs(self.receiver._socket, newer)
+
 
 if __name__ == '__main__':
     unittest.main()
