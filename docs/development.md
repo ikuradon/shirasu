@@ -47,14 +47,18 @@ python3.12 -m venv .venv-images
 
 `tests/receiver`・`images`・`assets`・`release`は対象別のテスト、`tests/integration`は接続・復旧テストです。
 
-lint（ruff）と型検査（mypy、`shirasu`のみ）はCIの`lint`ジョブと同じ手順で実行します。設定は`pyproject.toml`です。
-`per-file-ignores`は導入時に残っていた指摘の一時的な除外で、直したら行を消します。新しいファイルには足しません。
+lint（ruff）、整形の確認（ruff format）と型検査（mypy、`shirasu`のみ）はCIの`lint`ジョブと同じ手順で実行します。
+設定は`pyproject.toml`です。`per-file-ignores`は導入時に残っていた指摘の一時的な除外で、直したら行を消します。
+新しいファイルには足しません。凍結した描画ファイルは整形の対象外です（`[tool.ruff.format]`の`exclude`）。
+全体の整形のコミットは`.git-blame-ignore-revs`に載せているので、`git blame`では次の設定で飛ばせます。
+`git config blame.ignoreRevsFile .git-blame-ignore-revs`
 
 ```sh
 python3.12 -m venv .venv-lint
 .venv-lint/bin/pip install --no-deps --require-hashes --only-binary :all: \
   -r requirements/lint.txt -r requirements/receiver.txt
 .venv-lint/bin/ruff check .
+.venv-lint/bin/ruff format --check .
 .venv-lint/bin/mypy
 ```
 
