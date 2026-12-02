@@ -91,6 +91,8 @@ def build_parser():
                        help='preview reports from files; use - for standard input')
     group.add_argument('--backup', type=backup_path, metavar='FILE',
                        help='create and validate a consistent state backup without overwriting FILE')
+    group.add_argument('--check-settings', action='store_true',
+                       help='print the settings the receiver would use, with keys as fingerprints only')
     group.add_argument('--verify-backup', type=backup_path, metavar='FILE',
                        help='validate a standalone state backup without changing it')
     parser.add_argument('--format', choices=('text', 'json'), help='output format for inspection and backup commands')
@@ -180,12 +182,21 @@ def run_inspection(args):
         return 1
 
 
+def check_settings():
+    try:
+        lines = service.settings_fingerprint(service.Settings.load())
+    except Exception as error:
+        print(f'設定を読み取れません: {clean_text(error)}', file=sys.stderr)
+        return 1
+    print('\n'.join(lines))
+    return 0
+
+
 def run_receiver():
     try:
-        # The deployment's config.py is read only to run the receiver; the
-        # inspection, preview and backup commands work without it.
-        import config
-        asyncio.run(service.run(service.Settings.load(config)))
+        # Settings (and the deprecated config.py) are read only to run the
+        # receiver; the inspection, preview and backup commands work without them.
+        asyncio.run(service.run(service.Settings.load()))
         return 0
     except Exception:
         service.logger.exception('Shirasu stopped with an error')
@@ -202,6 +213,8 @@ def main(argv=None):
         return run_backup(args)
     if args.preview:
         return run_preview(args)
+    if args.check_settings:
+        return check_settings()
     if args.status or args.health or args.history or args.show:
         return run_inspection(args)
     return run_receiver()

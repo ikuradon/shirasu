@@ -156,12 +156,14 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         shutil.copytree(ROOT / 'shirasu', self.directory_path / 'shirasu',
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         self.keys = Keys.generate()
-        (self.directory_path / 'config.py').write_text(
-            f'SECRET_KEY = {self.keys.secret_key().to_bech32()!r}\n'
-            f'RELAY_URLS = "ws://127.0.0.1:{self.relay.port}"\n'
-            f'GPSD_HOST = "127.0.0.1"\nGPSD_PORT = {self.gpsd.port}\n'
-            'GPSD_READ_TIMEOUT = 60\n', encoding='utf-8',
-        )
+        secret = self.directory_path / 'shirasu_nsec'
+        secret.write_text(self.keys.secret_key().to_bech32() + '\n', encoding='utf-8')
+        self.settings = {
+            'SHIRASU_NOSTR_SECRET_KEY_FILE': str(secret),
+            'SHIRASU_RELAY_URLS': f'ws://127.0.0.1:{self.relay.port}',
+            'SHIRASU_GPSD_HOST': '127.0.0.1', 'SHIRASU_GPSD_PORT': str(self.gpsd.port),
+            'SHIRASU_GPSD_READ_TIMEOUT': '60',
+        }
 
     def records(self):
         if not self.path.exists():
@@ -193,9 +195,9 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         return event
 
     async def start_daemon(self):
-        # Execute a copy: Python cannot import the production config.py by accident.
+        # Execute a copy: the daemon cannot read a deployment's config.py by accident.
         env = {'PATH': os.environ.get('PATH', ''), 'PYTHONUNBUFFERED': '1',
-               'PYTHONDONTWRITEBYTECODE': '1', 'SHIRASU_STATE_PATH': str(self.path)}
+               'PYTHONDONTWRITEBYTECODE': '1', 'SHIRASU_STATE_PATH': str(self.path), **self.settings}
         with self.log_path.open('ab') as output:
             self.process = await asyncio.create_subprocess_exec(
                 sys.executable, '-B', '-m', 'shirasu', cwd=self.directory_path, env=env,
