@@ -4,8 +4,20 @@ x-logging: &bounded-logging
     max-size: "10m"
     max-file: "3"
 
+# Every receiver container runs as the image's fixed non-root user, even an
+# older root image restored for a rollback, on a read-only root filesystem
+# without capabilities. Writable: the state volume (/data), backups/auto
+# (/backups, backup only) and /tmp (tmpfs). Host ownership: docs/operations.md.
+x-hardening: &hardening
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+
 services:
   shirasu:
+    <<: *hardening
     build:
       context: .
     restart: always
@@ -50,6 +62,7 @@ services:
         - "host.docker.internal:127.0.0.1"
 
   metrics:
+    <<: *hardening
     build:
       context: .
     command: ["python", "-m", "shirasu.metrics"]
@@ -77,6 +90,7 @@ services:
       retries: 3
 
   backup:
+    <<: *hardening
     build:
       context: .
     command: ["python", "-m", "shirasu.backup_worker"]

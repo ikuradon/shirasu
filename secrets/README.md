@@ -26,8 +26,15 @@
 test -e secrets/shirasu_nsec || ( umask 077; read -rs nsec && printf '%s\n' "$nsec" > secrets/shirasu_nsec )
 ```
 
+作ったら受信機（UID 10001）が読めるようにします（所有者はそのまま、グループ10001・権限640。
+[所有者の設定](../docs/operations.md#所有者の設定と移行の道具)）。
+
 ```sh
-ls -l secrets/   # -rw------- であること。cat しない
+python3 -m tools.ops.nonroot_migration secrets --fresh
+```
+
+```sh
+ls -l secrets/   # -rw-r----- … 10001 であること。cat しない
 ```
 
 前後の空白と改行は読み込み時に除かれます。読み込みの順番は [運用](../docs/operations.md#設定) を参照してください。

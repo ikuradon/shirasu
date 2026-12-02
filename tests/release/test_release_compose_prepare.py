@@ -19,7 +19,7 @@ MANIFEST_SHA256 = '2' * 64
 
 def inspection(**changes):
     values = {'id': IMAGE_ID, 'workdir': '/app', 'command': ['python', '-m', 'shirasu'],
-              'entrypoint': None, 'user': '', 'volumes': None}
+              'entrypoint': None, 'user': '10001:10001', 'volumes': None}
     values.update(changes)
     return '\n'.join(json.dumps(value) for value in values.values())
 
@@ -32,7 +32,7 @@ class PrepareReleaseComposeTests(unittest.TestCase):
         self.bundle = self.root / 'candidate'
         self.bundle.mkdir()
         self.output = self.root / 'runtime/compose.release.yaml'
-        self.manifest = {'manifest_sha256': MANIFEST_SHA256,
+        self.manifest = {'schema_version': 5, 'manifest_sha256': MANIFEST_SHA256,
                          'files': {'receiver/shirasu/service.py': '3' * 64, 'images/render.py': '4' * 64}}
 
     def test_verified_image_id_is_pinned_without_starting_services_or_reading_settings(self):
@@ -60,17 +60,37 @@ class PrepareReleaseComposeTests(unittest.TestCase):
 
     def test_wrong_image_startup_configuration_is_rejected(self):
         for changed in ({'workdir': '/'}, {'command': ['other']}, {'entrypoint': ['sh']},
-                        {'user': '1234'}, {'volumes': {'/app': {}}}, {'id': 'sha256:short'}):
+                        {'user': '1234'}, {'user': ''}, {'user': 'root'}, {'user': None},
+                        {'volumes': {'/app': {}}}, {'id': 'sha256:short'}):
             with self.subTest(changed=changed), patch.object(release, '_docker', return_value=inspection(**changed)):
                 with self.assertRaises(ValueError):
                     release.inspect_image('shirasu:verified')
 
     def test_docker_omitted_optional_configuration_fields_use_defaults(self):
         with patch.object(release, '_docker', return_value=inspection(user=None)) as docker:
-            self.assertEqual(release.inspect_image('shirasu:verified'), IMAGE_ID)
+            self.assertEqual(release.inspect_image('shirasu:verified', users=release.ROOT_USERS), IMAGE_ID)
         template = docker.call_args.args[0][3]
         self.assertIn('index .Config "Entrypoint"', template)
         self.assertIn('index .Config "User"', template)
+
+    def test_root_is_accepted_only_for_receivers_before_schema_5(self):
+        self.assertEqual(release.runtime_users({'schema_version': 5}), ('10001:10001',))
+        for schema in (1, 2, 3, 4):
+            self.assertEqual(release.runtime_users({'schema_version': schema}), release.ROOT_USERS)
+        for schema, user, accepted in ((4, '', True), (4, '10001:10001', False),
+                                       (5, '10001:10001', True), (5, '', False), (5, '0', False)):
+            manifest = dict(self.manifest, schema_version=schema)
+            with self.subTest(schema=schema, user=user), \
+                    patch.object(release, 'verify_bundle', return_value=manifest), \
+                    patch.object(release, '_docker', side_effect=[inspection(user=user), '{"verified_files":1}']):
+                if accepted:
+                    self.assertEqual(release.prepare(self.bundle, 'shirasu:verified', self.output)['image_id'],
+                                     IMAGE_ID)
+                    self.output.unlink()
+                else:
+                    with self.assertRaises(ValueError):
+                        release.prepare(self.bundle, 'shirasu:verified', self.output)
+                    self.assertFalse(self.output.exists())
 
     def test_old_startup_is_accepted_only_for_a_retained_flat_manifest(self):
         with patch.object(release, '_docker', return_value=inspection(command=['python', './main.py'])):
