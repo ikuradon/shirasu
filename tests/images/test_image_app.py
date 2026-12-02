@@ -32,6 +32,7 @@ class ImageAppTests(unittest.TestCase):
         self.enterContext(patch.dict('os.environ', {'SHIRASU_IMAGE_KEYS': json.dumps({'k1': KEY.hex()})}))
         self.path = protocol.make_path(RECORDS, 'k1', KEY, version='v1')
         self.etag = '"' + hashlib.sha256(PNG).hexdigest() + '"'
+        self.addCleanup(app_module.preload.note_render, False)
 
     def request(self, path, **environ):
         response = {}
@@ -144,6 +145,32 @@ class ImageAppTests(unittest.TestCase):
                                                'Cache-Control': 'no-store'})
         head = self.request('/healthz', REQUEST_METHOD='HEAD')
         self.assertEqual((head['status'], head['body'], head['headers']), ('200 OK', b'', response['headers']))
+
+    def test_only_image_requests_that_drew_mark_memory_for_release(self):
+        def marks(path, **environ):
+            with patch.object(app_module.preload, 'note_render') as note:
+                self.request(path, **environ)
+            return [call.args for call in note.call_args_list]
+        self.assertEqual(marks('/healthz'), [])
+        self.assertEqual(marks(self.path[:-3] + 'AAA'), [])  # 403 before any renderer
+        self.assertEqual(marks(self.path), [()])
+        self.renderer.render.side_effect = ValueError('bad bundle')
+        self.assertEqual(marks(self.path), [(), (False,)])
+        self.renderer.render.side_effect = RuntimeError('broken')
+        self.assertEqual(marks(self.path), [()])
+
+    def test_health_waits_for_the_preload_while_images_are_still_served(self):
+        with patch.object(app_module.preload, 'status', return_value='loading'):
+            response = self.request('/healthz')
+            self.assert_error(response, '503 Service Unavailable')
+            self.assertEqual(response['body'], b'renderer is loading map data\n')
+            self.assertEqual(response['headers']['Retry-After'], '10')
+            self.renderer.verify_assets.assert_not_called()
+            self.assertEqual(self.request(self.path)['status'], '200 OK')
+        with patch.object(app_module.preload, 'status', return_value='failed'):
+            response = self.request('/healthz')
+            self.assert_error(response, '503 Service Unavailable')
+            self.assertEqual(response['body'], b'renderer is unavailable\n')
 
 
 if __name__ == '__main__':

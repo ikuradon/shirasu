@@ -16,7 +16,7 @@ if __package__ in (None, ''):
 
 from tools.preview.gallery_compare import load_baseline
 from tools.preview.gallery_html import render_html
-from tools.release.prepare_release_baseline import PROFILE_FILES, SERVER_FILES
+from tools.release.prepare_release_baseline import PROFILE_FILES, REVISED_RENDERERS, SERVER_FILES
 from tools.release.prepare_release_candidate import verify_bundle
 
 
@@ -96,8 +96,10 @@ def collect(root, candidate_raw, *, gallery_root, render_gallery=False):
     comparison = read(root, 'source-comparison.json')
     source = parse(comparison)
     routing = set(source.get('routing_changes_require_runtime_checks', []))
+    revised = set(source.get('revised_renderers_require_byte_checks', []))
     require(len(source.get('unchanged_files', [])) + len(source.get('relocated_imports_verified', []))
-            + len(routing & SERVER_FILES) == 42
+            + len(routing & SERVER_FILES) + len(revised) == 42
+            and revised <= set(REVISED_RENDERERS)
             and set(source.get('relocated_imports_verified', [])) <= {'image_service/__main__.py'}
             and set(source.get('profile_changes_verified', [])) <= PROFILE_FILES
             and routing <= PROFILE_FILES | SERVER_FILES,

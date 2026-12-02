@@ -56,7 +56,7 @@ def _land():
 
 
 def axes(fig, limits, *, position=(0, 0, 1, 1)):
-    ax = fig.add_axes(position, facecolor=base.SEA)
+    ax = fig.add_axes(position, facecolor=base.SEA, axes_class=base.FixedMapAxes)
     ax.set_xlim(*limits[:2])
     ax.set_ylim(*limits[2:])
     ax.set_aspect('equal')

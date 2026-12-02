@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import struct
 import tempfile
 import unittest
@@ -152,6 +153,24 @@ class CIArtifactTests(unittest.TestCase):
                     self.prepare()
                 self.assertFalse(self.output.exists())
                 path.write_bytes(original)
+
+    def test_only_pinned_renderer_revisions_count_toward_the_frozen_files(self):
+        comparison = json.loads((self.checks / 'source-comparison.json').read_bytes())
+        revised = sorted(artifact.REVISED_RENDERERS)
+        # Revised files replace unchanged ones; they never add to the 42 frozen files.
+        for listed, unchanged, accepted in ((revised, 42 - len(revised), True), (revised, 42, False),
+                                            (['image_service/app.py'], 41, False)):
+            with self.subTest(listed=listed, unchanged=unchanged):
+                self.write('source-comparison.json', {
+                    **comparison, 'unchanged_files': comparison['unchanged_files'][:unchanged],
+                    'revised_renderers_require_byte_checks': listed})
+                if accepted:
+                    self.prepare()
+                    shutil.rmtree(self.output)
+                else:
+                    with self.assertRaises(ValueError):
+                        self.prepare()
+                    self.assertFalse(self.output.exists())
 
     def test_http_assets_cannot_escape_the_results_or_export_private_file_types(self):
         path = self.checks / 'results/webp-http.json'

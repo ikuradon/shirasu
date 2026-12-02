@@ -62,7 +62,7 @@ HMAC-SHA256は版・key-id・payloadを認証し、WebPではさらに`w1`と`we
 
 | HTTP | 動作 |
 | --- | --- |
-| `GET /healthz` | 鍵・固定アセット・符号器を検査。正常200、不備503。no-store |
+| `GET /healthz` | 鍵・固定アセット・符号器を検査。正常200、不備503。`--serve`の起動直後は地図データの読み込みが終わるまで503（`Retry-After: 10`）。no-store |
 | 署名パスの`GET` / `HEAD` | `image/png`または`image/webp`。実画像のSHA-256をETagに使用 |
 | `If-None-Match`一致 | 304 |
 | 不正入力 | 署名不正403、署名済みで復号不能400、描画環境不備503。queryは拒否 |

@@ -19,6 +19,7 @@ FILES = (
     'image_service/__init__.py',
     'image_service/__main__.py',
     'image_service/app.py',
+    'image_service/preload.py',
     'image_service/render.py',
     'image_service/render_v2.py',
     'image_service/render_v3.py',

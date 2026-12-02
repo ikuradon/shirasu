@@ -5,8 +5,16 @@ service in production; arm64 renders some of these images differently.
 CI sets SHIRASU_REQUIRE_IMAGE_BYTES=1 on its amd64 jobs, so a missing
 renderer or another architecture fails there instead of being skipped.
 Regenerate it after an intentional change, see docs/development.md.
+
+Besides one gallery case per category, the corpus covers every other gallery
+case, recorded broadcasts (single reports of each category in the public logs
+and every multi-report announcement) and synthetic edges: a typhoon track across
+the 180th meridian and regions the renderers cannot place, which must fall
+back to an earlier generation exactly as before. A renderer error is part of
+the published behaviour too and is recorded as such.
 """
 
+from collections import defaultdict
 from hashlib import sha256
 import importlib.util
 import json
@@ -19,6 +27,9 @@ import unittest
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from image_service import render, render_preview, render_v2, render_v3, render_v4
+    from shirasu.images.publication import image_entry
+    from tests.images.test_image_renderer import TYPHOON, change_fields
+    from tests.qzqsm_samples import decode_reports, manifest
     from tools.preview.gallery_catalog import load_cases
 
 AMD64 = platform.machine() == 'x86_64'
@@ -31,17 +42,66 @@ CASES = ('typhoon-track', 'hypocenter', 'weather', 'eew', 'seismic-intensity', '
          'nankai-cancel')
 
 
-def image_hashes():
-    cases = {case.slug: case.records for case in load_cases()}
+SINGLE_REPORTS = 3  # per recording and category
+UNKNOWN_WEATHER_REGION = (61, 19, 524287)  # weather-many's first region code, undefined
+
+
+def _dateline_typhoon():
+    """The gallery track moved across 180 degrees, from 176E to 175W."""
+    longitudes = (176, 178, 179, -179, -177, -175)
+    return tuple((change_fields(nmea, [(122, 1, int(lon < 0)), (123, 8, abs(lon))]), received)
+                 for (nmea, received), lon in zip(TYPHOON, longitudes, strict=True))
+
+
+def cases():
+    """Every compared bundle by name, in a fixed order."""
+    gallery = {case.slug: tuple(case.records) for case in load_cases()}
     # A complete Nankai announcement is signed as its first page only (nankai_topic_entries).
-    cases['nankai-advisory'] = cases['nankai-advisory'][:1]
-    renderers = {'v1/png': render.render, 'v2/png': render_v2.render, 'v3/png': render_v3.render,
-                 'v4/png': render_v4.render, 'v5/png': render_preview.render}
+    for slug in ('nankai-advisory', 'nankai-ended'):
+        gallery[slug] = gallery[slug][:1]
+    result = {slug: gallery[slug] for slug in CASES}
+    result.update((f'gallery-{slug}', records) for slug, records in gallery.items() if slug not in CASES)
+    for name in manifest()['recordings']:
+        by_type, announcements = defaultdict(list), defaultdict(list)
+        for report in decode_reports(name):
+            category = type(report).__name__
+            if category in ('NankaiTroughEarthquake', 'NullMsg'):
+                continue
+            by_type[category].append(image_entry(report))
+            if hasattr(report, 'report_classification_no'):
+                # One announcement (and one typhoon) per image, as the receiver bundles them.
+                announcements[(category, report.report_time, report.report_classification_no,
+                               report.information_type_no, getattr(report, 'typhoon_number_raw', None))
+                              ].append(image_entry(report))
+        for category, entries in sorted(by_type.items()):
+            for index, entry in enumerate(entries[:SINGLE_REPORTS]):
+                result[f'recorded-{name}-{category}-{index}'] = (entry,)
+        bundles = [entries for entries in announcements.values() if len(entries) > 1]
+        for index, entries in enumerate(bundles):
+            result[f'recorded-{name}-bundle-{index}'] = tuple(entries)
+    result['edge-dateline-typhoon'] = _dateline_typhoon()
+    weather = gallery['weather-many']
+    result['edge-unknown-weather-region'] = (
+        (change_fields(weather[0][0], [UNKNOWN_WEATHER_REGION]), weather[0][1]), *weather[1:])
+    return result
+
+
+def _hash(draw, records):
+    try:
+        return sha256(draw(records)).hexdigest()
+    except Exception as error:  # The same refusal is part of the published behaviour.
+        return 'error:' + type(error).__name__
+
+
+def image_hashes():
+    renderers = {'v1/png': lambda r: render.render(r).png, 'v2/png': lambda r: render_v2.render(r).png,
+                 'v3/png': lambda r: render_v3.render(r).png, 'v4/png': lambda r: render_v4.render(r).png,
+                 'v5/png': lambda r: render_preview.render(r).png,
+                 'v5/w1': lambda r: render_preview.render_webp(r).data}
     result = {}
-    for slug in CASES:
+    for slug, records in cases().items():
         for name, draw in renderers.items():
-            result[f'{name}/{slug}'] = sha256(draw(cases[slug]).png).hexdigest()
-        result[f'v5/w1/{slug}'] = sha256(render_preview.render_webp(cases[slug]).data).hexdigest()
+            result[f'{name}/{slug}'] = _hash(draw, records)
     return result
 
 

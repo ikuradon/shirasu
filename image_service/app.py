@@ -4,6 +4,7 @@ import hashlib
 from importlib import import_module
 import os
 
+from image_service import preload
 from shirasu.images.protocol import (
     MAX_PATH_LENGTH,
     SUPPORTED_VERSIONS,
@@ -40,6 +41,12 @@ def app(environ, start_response):
     except ValueError:
         return error('503 Service Unavailable', 'image service is not configured')
     if path == '/healthz':
+        state = preload.status()
+        if state == 'loading':
+            # Images are still served meanwhile; the first ones just wait for the data.
+            return error('503 Service Unavailable', 'renderer is loading map data', [('Retry-After', '10')])
+        if state == 'failed':
+            return error('503 Service Unavailable', 'renderer is unavailable')
         try:
             for version, module in RENDERERS.items():
                 renderer = import_module(module)
@@ -56,6 +63,7 @@ def app(environ, start_response):
     try:
         renderer = import_module(RENDERERS[path_version(path)])
         encoding = path_encoding(path)
+        preload.note_render()
         if encoding == 'png':
             image = renderer.render(records)
             data, mime = image.png, 'image/png'
@@ -70,6 +78,7 @@ def app(environ, start_response):
                     or data[12:16] not in (b'VP8L', b'VP8X')):
                 raise RuntimeError('Unexpected WebP encoder result')
     except (ValueError, OverflowError):
+        preload.note_render(False)
         return error('400 Bad Request', 'invalid report bundle')
     except Exception:
         # Never reflect signed payloads, NMEA text, key IDs or secrets in errors.

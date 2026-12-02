@@ -182,7 +182,7 @@ def _axes(fig, limits, *, position=(0, 0, 1, 1)):
     # dark map style and keeps every remote island visible at a smaller scale.
     width = limits[1] - limits[0]
     centre_x = (limits[0] + limits[1]) / 2
-    ax = fig.add_axes(position, facecolor=base.SEA)
+    ax = fig.add_axes(position, facecolor=base.SEA, axes_class=base.FixedMapAxes)
     ax.set_xlim(*limits[:2])
     ax.set_ylim(*limits[2:])
     ax.set_aspect('equal')
