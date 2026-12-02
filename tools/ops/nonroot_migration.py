@@ -53,8 +53,12 @@ def log(text):
     if LOG is None:
         return
     try:
-        with os.fdopen(os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'a',
-                       encoding='utf-8', errors='replace') as stream:
+        with os.fdopen(
+            os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600),
+            'a',
+            encoding='utf-8',
+            errors='replace',
+        ) as stream:
             stream.write(datetime.now(UTC).isoformat() + ' ' + text + '\n')
     except OSError:
         pass
@@ -63,8 +67,9 @@ def log(text):
 def run(arguments, label, *, environment=None, cwd=None, timeout=600):
     """Run a command; on failure report only ``label`` (stderr goes to tool.log)."""
     try:
-        result = subprocess.run(arguments, env=environment, cwd=cwd, text=True,
-                                capture_output=True, timeout=timeout, check=False)
+        result = subprocess.run(
+            arguments, env=environment, cwd=cwd, text=True, capture_output=True, timeout=timeout, check=False
+        )
     except subprocess.TimeoutExpired:
         raise Stop(f'{label}が時間内に終わらなかった') from None
     if result.returncode:
@@ -107,8 +112,9 @@ class Deployment:
         if state is None:
             return
         self.state = Path(state).absolute()
-        require(not self.state.resolve().is_relative_to(self.directory.resolve() / 'backups'),
-                '控えは backups/ の外に置く')
+        require(
+            not self.state.resolve().is_relative_to(self.directory.resolve() / 'backups'), '控えは backups/ の外に置く'
+        )
         if create and not self.state.exists() and not self.state.is_symlink():
             self.state.mkdir(mode=0o700, parents=True)
             self.state.chmod(0o700)
@@ -127,21 +133,43 @@ class Deployment:
         return environment
 
     def compose(self, *arguments, compose_file=None, label='docker compose', timeout=600):
-        return run(['docker', 'compose', *arguments], label, cwd=self.directory,
-                   environment=self.environment(compose_file), timeout=timeout)
+        return run(
+            ['docker', 'compose', *arguments],
+            label,
+            cwd=self.directory,
+            environment=self.environment(compose_file),
+            timeout=timeout,
+        )
 
     def old(self, *arguments, label='旧版の docker compose', timeout=600):
         """The old deployment, rebuilt from the snapshot's unexpanded files and env.before."""
         record = self.record()
-        files = [argument for name in record['compose_files']
-                 for argument in ('-f', str(self.snapshot_dir / 'compose' / name))]
-        return run(['docker', 'compose', '-p', record['project'], '--project-directory', str(self.directory),
-                    '--env-file', str(self.snapshot_dir / 'env.before'), *files, *arguments], label,
-                   cwd=self.directory, environment=self.environment(), timeout=timeout)
+        files = [
+            argument
+            for name in record['compose_files']
+            for argument in ('-f', str(self.snapshot_dir / 'compose' / name))
+        ]
+        return run(
+            [
+                'docker',
+                'compose',
+                '-p',
+                record['project'],
+                '--project-directory',
+                str(self.directory),
+                '--env-file',
+                str(self.snapshot_dir / 'env.before'),
+                *files,
+                *arguments,
+            ],
+            label,
+            cwd=self.directory,
+            environment=self.environment(),
+            timeout=timeout,
+        )
 
     def model(self, compose_file=None):
-        return json.loads(self.compose('config', '--format', 'json', compose_file=compose_file,
-                                       label='設定の読み込み'))
+        return json.loads(self.compose('config', '--format', 'json', compose_file=compose_file, label='設定の読み込み'))
 
     def old_model(self):
         return json.loads(self.old('config', '--format', 'json', label='旧版の設定の読み込み'))
@@ -183,9 +211,12 @@ def verify_snapshot(directory):
     record = json.loads((directory / 'before.json').read_text(encoding='utf-8'))
     require(isinstance(record, dict) and record.get('schema_version') == 1, '控えの before.json が読めない')
     names = record.get('compose_files')
-    require(isinstance(names, list) and names and all(
-        isinstance(name, str) and re.fullmatch(r'[0-9]{2}-[A-Za-z0-9_.-]+', name) for name in names),
-        '控えの Compose ファイルの一覧が不正')
+    require(
+        isinstance(names, list)
+        and names
+        and all(isinstance(name, str) and re.fullmatch(r'[0-9]{2}-[A-Za-z0-9_.-]+', name) for name in names),
+        '控えの Compose ファイルの一覧が不正',
+    )
     expected = {'before.json', 'env.before', 'config.py.before', 'compose'}
     require({entry.name for entry in directory.iterdir()} == expected, '控えのファイルが足りないか多い')
     require({entry.name for entry in (directory / 'compose').iterdir()} == set(names), '控えの Compose ファイルが違う')
@@ -195,8 +226,10 @@ def verify_snapshot(directory):
         require_private(directory / 'compose' / name)
     for key in ('project', 'volume', 'backups', 'old_commit'):
         require(isinstance(record.get(key), str) and record[key], '控えの before.json が不正')
-    require(all(IMAGE_ID.fullmatch(record.get('images', {}).get(name) or '') for name in SERVICES),
-            '控えの before.json のイメージが不正')
+    require(
+        all(IMAGE_ID.fullmatch(record.get('images', {}).get(name) or '') for name in SERVICES),
+        '控えの before.json のイメージが不正',
+    )
     return record
 
 
@@ -219,17 +252,22 @@ def layout(model):
     backups = mounts.get(('backup', '/backups'))
     require(backups is not None and backups[0] == 'bind', 'backups の bind がない')
     return {
-        'project': model['name'], 'volume': state['shirasu'],
+        'project': model['name'],
+        'volume': state['shirasu'],
         'config': config[1] if config and config[0] == 'bind' else None,
         'backups': backups[1],
         'metrics_backups': mounts.get(('metrics', '/backups'), (None, None))[1],
         'secrets': {name: value.get('file') for name, value in model.get('secrets', {}).items()},
         'images': {name: services[name].get('image') for name in SERVICES},
         'users': {name: services[name].get('user', '') for name in SERVICES},
-        'hardened': {name: (services[name].get('user') == RUNTIME_USER
-                            and services[name].get('read_only') is True
-                            and services[name].get('cap_drop') == ['ALL'])
-                     for name in SERVICES},
+        'hardened': {
+            name: (
+                services[name].get('user') == RUNTIME_USER
+                and services[name].get('read_only') is True
+                and services[name].get('cap_drop') == ['ALL']
+            )
+            for name in SERVICES
+        },
     }
 
 
@@ -243,9 +281,11 @@ def summary(record):
 
 def compare(before, after, label):
     for key in ('project', 'volume', 'config', 'backups', 'metrics_backups'):
-        require(before[key] == after[key],
-                f'{label}の {key} が旧版と違う: {before[key]} → {after[key]}'
-                '（同じデプロイのディレクトリ・project 名・volume・bind 元で実行する）')
+        require(
+            before[key] == after[key],
+            f'{label}の {key} が旧版と違う: {before[key]} → {after[key]}'
+            '（同じデプロイのディレクトリ・project 名・volume・bind 元で実行する）',
+        )
 
 
 def image_id(reference):
@@ -258,12 +298,29 @@ def image_user(image):
 
 # -- Real containers ---------------------------------------------------------
 
+
 def containers(project, volume):
     """Every container of the project; no other container may use the state volume."""
-    ids = set(run(['docker', 'ps', '--all', '--no-trunc', '--quiet', '--filter',
-                   'label=com.docker.compose.project=' + project], 'コンテナの一覧').split())
-    users = set(run(['docker', 'ps', '--all', '--no-trunc', '--quiet', '--filter', 'volume=' + volume],
-                    'volume を使うコンテナの一覧').split())
+    ids = set(
+        run(
+            [
+                'docker',
+                'ps',
+                '--all',
+                '--no-trunc',
+                '--quiet',
+                '--filter',
+                'label=com.docker.compose.project=' + project,
+            ],
+            'コンテナの一覧',
+        ).split()
+    )
+    users = set(
+        run(
+            ['docker', 'ps', '--all', '--no-trunc', '--quiet', '--filter', 'volume=' + volume],
+            'volume を使うコンテナの一覧',
+        ).split()
+    )
     require(all(CONTAINER_ID.fullmatch(value) for value in ids | users), 'コンテナの一覧が読めない')
     others = users - ids
     require(not others, f'project の外のコンテナが状態の volume を使っている（{len(others)} 件）')
@@ -283,14 +340,19 @@ def verify_containers(info, images, *, stopped):
         require(container['Image'] in images, f'{service} のコンテナのイメージが控えとも新しい版とも違う')
         mounts = {mount['Destination']: mount for mount in container.get('Mounts', [])}
         data = mounts.get('/data', {})
-        require(data.get('Type') == 'volume' and data.get('Name') == info['volume'],
-                f'{service} のコンテナの /data が別の volume')
+        require(
+            data.get('Type') == 'volume' and data.get('Name') == info['volume'],
+            f'{service} のコンテナの /data が別の volume',
+        )
         if service in ('metrics', 'backup'):
-            require(mounts.get('/backups', {}).get('Source') == info['backups'],
-                    f'{service} のコンテナの /backups が別の場所')
+            require(
+                mounts.get('/backups', {}).get('Source') == info['backups'],
+                f'{service} のコンテナの /backups が別の場所',
+            )
         if service == 'shirasu' and info['config'] is not None and '/app/config.py' in mounts:
-            require(mounts['/app/config.py'].get('Source') == info['config'],
-                    'shirasu のコンテナの config.py が別の場所')
+            require(
+                mounts['/app/config.py'].get('Source') == info['config'], 'shirasu のコンテナの config.py が別の場所'
+            )
         if labels.get('com.docker.compose.oneoff') != 'True':
             found.setdefault(service, []).append(status)
     return found
@@ -302,16 +364,23 @@ def check(deployment, release=None, *, quiet=False):
     current = layout(deployment.model())
     compare(before, current, '今の設定')
     images = {*before['images'].values(), *current['images'].values()}
-    result = {'project': before['project'], 'volume': before['volume'], 'backups': before['backups'],
-              'config': before['config'], 'old_image': before['images']['shirasu'],
-              'current_image': current['images']['shirasu']}
+    result = {
+        'project': before['project'],
+        'volume': before['volume'],
+        'backups': before['backups'],
+        'config': before['config'],
+        'old_image': before['images']['shirasu'],
+        'current_image': current['images']['shirasu'],
+    }
     if release is not None:
         files = deployment.target_files(release)
         target = layout(deployment.model(':'.join(files)))
         compare(before, target, '新しい設定')
         image = target['images']['shirasu']
-        require(IMAGE_ID.fullmatch(image or '') and len(set(target['images'].values())) == 1,
-                '新しい設定が3サービスを1つの固定イメージにしていない')
+        require(
+            IMAGE_ID.fullmatch(image or '') and len(set(target['images'].values())) == 1,
+            '新しい設定が3サービスを1つの固定イメージにしていない',
+        )
         require(image_user(image) == RUNTIME_USER, '新しいイメージが 10001:10001 で動かない')
         require(all(target['hardened'].values()), '新しい設定の compose.yaml が非rootの設定でない')
         images.add(image)
@@ -327,6 +396,7 @@ def check(deployment, release=None, *, quiet=False):
 
 # -- Steps -------------------------------------------------------------------
 
+
 def snapshot(deployment, old_commit):
     """Keep the old deployment from its unexpanded files; reuse a complete earlier one."""
     if deployment.snapshot_dir.exists() or deployment.snapshot_dir.is_symlink():
@@ -335,10 +405,14 @@ def snapshot(deployment, old_commit):
         check(deployment, quiet=True)
         print(f'控えを再利用する: {deployment.snapshot_dir}')
         return
-    require(old_commit is not None and re.fullmatch(r'[0-9a-f]{7,64}', old_commit),
-            '--old-commit に今動いている旧版の commit を指定する')
-    commit = run(['git', '-C', str(deployment.directory), 'rev-parse', '--verify', old_commit + '^{commit}'],
-                 '旧版の commit の確認').strip()
+    require(
+        old_commit is not None and re.fullmatch(r'[0-9a-f]{7,64}', old_commit),
+        '--old-commit に今動いている旧版の commit を指定する',
+    )
+    commit = run(
+        ['git', '-C', str(deployment.directory), 'rev-parse', '--verify', old_commit + '^{commit}'],
+        '旧版の commit の確認',
+    ).strip()
     files = deployment.compose_files()
     require(is_release(deployment.path(files[-1])), 'COMPOSE_FILE の最後が固定イメージの compose.release.yaml でない')
     temporary = Path(tempfile.mkdtemp(prefix='.snapshot-tmp-', dir=deployment.state))
@@ -347,13 +421,20 @@ def snapshot(deployment, old_commit):
         names = []
         for index, name in enumerate(files):
             relative = None if Path(name).is_absolute() else Path(name).as_posix()
-            tracked = relative is not None and subprocess.run(
-                ['git', '-C', str(deployment.directory), 'cat-file', '-e', f'{commit}:{relative}'],
-                capture_output=True, check=False).returncode == 0
+            tracked = (
+                relative is not None
+                and subprocess.run(
+                    ['git', '-C', str(deployment.directory), 'cat-file', '-e', f'{commit}:{relative}'],
+                    capture_output=True,
+                    check=False,
+                ).returncode
+                == 0
+            )
             if tracked:
                 # The repository's files as the old commit had them, unexpanded.
-                content = run(['git', '-C', str(deployment.directory), 'show', f'{commit}:{relative}'],
-                              '旧版のファイルの読み出し').encode('utf-8')
+                content = run(
+                    ['git', '-C', str(deployment.directory), 'show', f'{commit}:{relative}'], '旧版のファイルの読み出し'
+                ).encode('utf-8')
             else:
                 path = deployment.path(name)
                 regular_file(path, 'Compose のファイル')
@@ -366,20 +447,38 @@ def snapshot(deployment, old_commit):
             regular_file(path, source)
             write_private(temporary / stored, path.read_bytes())
         arguments = [argument for name in names for argument in ('-f', str(temporary / 'compose' / name))]
-        model = json.loads(run(['docker', 'compose', '--project-directory', str(deployment.directory),
-                                '--env-file', str(temporary / 'env.before'), *arguments,
-                                'config', '--format', 'json'], '旧版の設定の読み込み',
-                               cwd=deployment.directory, environment=deployment.environment()))
+        model = json.loads(
+            run(
+                [
+                    'docker',
+                    'compose',
+                    '--project-directory',
+                    str(deployment.directory),
+                    '--env-file',
+                    str(temporary / 'env.before'),
+                    *arguments,
+                    'config',
+                    '--format',
+                    'json',
+                ],
+                '旧版の設定の読み込み',
+                cwd=deployment.directory,
+                environment=deployment.environment(),
+            )
+        )
         old = layout(model)
-        require(all(IMAGE_ID.fullmatch(image or '') for image in old['images'].values()),
-                '旧版のイメージが固定の image ID でない（旧版の compose.release.yaml を使っていること）')
+        require(
+            all(IMAGE_ID.fullmatch(image or '') for image in old['images'].values()),
+            '旧版のイメージが固定の image ID でない（旧版の compose.release.yaml を使っていること）',
+        )
         require(all(user in ROOT_USERS for user in old['users'].values()), '旧版が root で動く設定でない')
         compare(old, layout(deployment.model()), '今の設定')
         running = verify_containers(old, set(old['images'].values()), stopped=False)
-        require(all('running' in running.get(name, []) for name in SERVICES),
-                '旧版の3サービスが控えの設定のとおりに動いていない（--old-commit を確かめる）')
-        record = {'schema_version': 1, 'old_commit': commit, 'compose_files': names,
-                  **{key: old[key] for key in KEPT}}
+        require(
+            all('running' in running.get(name, []) for name in SERVICES),
+            '旧版の3サービスが控えの設定のとおりに動いていない（--old-commit を確かめる）',
+        )
+        record = {'schema_version': 1, 'old_commit': commit, 'compose_files': names, **{key: old[key] for key in KEPT}}
         write_private(temporary / 'before.json', json.dumps(record, indent=2, sort_keys=True) + '\n')
         os.chmod(temporary, 0o700)
         verify_snapshot(temporary)
@@ -396,11 +495,33 @@ def file_digest(deployment, file):
     Root needs only DAC_READ_SEARCH to enter the operator's private db/ directory.
     """
     image = deployment.record()['images']['shirasu']
-    output = run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--pull', 'never',
-                  '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--security-opt', 'no-new-privileges',
-                  '--user', '0:0',
-                  '-v', f'{file.parent}:/db:ro', '--entrypoint', 'sha256sum', image, '/db/' + file.name],
-                 'バックアップのハッシュ').split()
+    output = run(
+        [
+            'docker',
+            'run',
+            '--rm',
+            '--network',
+            'none',
+            '--read-only',
+            '--pull',
+            'never',
+            '--cap-drop',
+            'ALL',
+            '--cap-add',
+            'DAC_READ_SEARCH',
+            '--security-opt',
+            'no-new-privileges',
+            '--user',
+            '0:0',
+            '-v',
+            f'{file.parent}:/db:ro',
+            '--entrypoint',
+            'sha256sum',
+            image,
+            '/db/' + file.name,
+        ],
+        'バックアップのハッシュ',
+    ).split()
     require(output and re.fullmatch(r'[0-9a-f]{64}', output[0]), 'バックアップのハッシュが読めない')
     return output[0]
 
@@ -430,15 +551,46 @@ def backup(deployment):
     require_private(directory, directory=True)
     name = 'before-nonroot-' + datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ') + '.sqlite3'
     mount = ['-v', f'{directory}:/out']
-    deployment.old('run', '--rm', '--no-deps', '-T', *mount, 'shirasu',
-                   'python', '-m', 'shirasu', '--backup', '/out/' + name, label='バックアップの作成')
-    result = json.loads(deployment.old('run', '--rm', '--no-deps', '-T', *mount, 'shirasu', 'python', '-m',
-                                       'shirasu', '--verify-backup', '/out/' + name, '--format', 'json',
-                                       label='バックアップの検証'))
+    deployment.old(
+        'run',
+        '--rm',
+        '--no-deps',
+        '-T',
+        *mount,
+        'shirasu',
+        'python',
+        '-m',
+        'shirasu',
+        '--backup',
+        '/out/' + name,
+        label='バックアップの作成',
+    )
+    result = json.loads(
+        deployment.old(
+            'run',
+            '--rm',
+            '--no-deps',
+            '-T',
+            *mount,
+            'shirasu',
+            'python',
+            '-m',
+            'shirasu',
+            '--verify-backup',
+            '/out/' + name,
+            '--format',
+            'json',
+            label='バックアップの検証',
+        )
+    )
     events = result.get('events_verified') if isinstance(result, dict) else None
     require(isinstance(events, int), 'バックアップの検証結果が読めない')
-    record = {'volume': info['volume'], 'file': str(directory / name), 'events_verified': events,
-              'sha256': file_digest(deployment, directory / name)}
+    record = {
+        'volume': info['volume'],
+        'file': str(directory / name),
+        'events_verified': events,
+        'sha256': file_digest(deployment, directory / name),
+    }
     temporary = deployment.state / '.backup-tmp.json'
     write_private(temporary, json.dumps(record, indent=2) + '\n')
     os.replace(temporary, deployment.state / 'backup.json')
@@ -452,7 +604,7 @@ def stop(deployment):
     print('停止: ' + ' '.join(SERVICES))
 
 
-OWNERSHIP = '''set -eu
+OWNERSHIP = """set -eu
 mkdir -p /host/backups/auto /host/backups/manual
 links=$(find /data /host/backups/auto /host/backups/manual -type l -print)
 if [ -n "$links" ]; then echo 'シンボリックリンクがある' >&2; exit 3; fi
@@ -466,9 +618,9 @@ fi
 for f in /host/files/*; do
   if [ -e "$f" ]; then chgrp 10001 "$f"; chmod 640 "$f"; fi
 done
-'''
+"""
 # Run as 10001: every path it writes is its own, and it reads the settings and the DB.
-VERIFY = '''set -eu
+VERIFY = """set -eu
 others=$(find /data /backups /manual ! -user 10001 -print)
 if [ -n "$others" ]; then echo '10001 の所有でないファイルがある' >&2; exit 3; fi
 for d in /data /backups /manual; do touch "$d/.nonroot-check"; rm "$d/.nonroot-check"; done
@@ -477,7 +629,7 @@ if [ -e /data/shirasu.sqlite3 ]; then
   python -c "import sqlite3; c = sqlite3.connect('file:/data/shirasu.sqlite3?mode=ro', uri=True); \\
 c.execute('SELECT COUNT(*) FROM events').fetchone(); c.close()"
 fi
-'''
+"""
 
 
 def setting_files(deployment, info):
@@ -494,8 +646,10 @@ def setting_files(deployment, info):
             regular_file(path, 'secret')
             files[name] = path
     for name, source in layout(deployment.model())['secrets'].items():
-        require(name in SECRET_NAMES and Path(source) == deployment.directory / 'secrets' / name,
-                f'想定していない secret: {name}')
+        require(
+            name in SECRET_NAMES and Path(source) == deployment.directory / 'secrets' / name,
+            f'想定していない secret: {name}',
+        )
     return files
 
 
@@ -521,13 +675,39 @@ def own(deployment, fresh=False):
     """Give the stopped deployment's volume and backups to 10001 (one-shot root)."""
     if fresh:
         info = fresh_info(deployment)
-        present = subprocess.run(['docker', 'volume', 'inspect', info['volume']],
-                                 capture_output=True, check=False).returncode == 0
+        present = (
+            subprocess.run(['docker', 'volume', 'inspect', info['volume']], capture_output=True, check=False).returncode
+            == 0
+        )
         if present:
-            listing = run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--pull', 'never',
-                           '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--security-opt',
-                           'no-new-privileges', '--user', '0:0', '-v', f'{info["volume"]}:/data:ro',
-                           '--entrypoint', 'ls', info['current_image'], '-A', '/data'], 'volume の確認')
+            listing = run(
+                [
+                    'docker',
+                    'run',
+                    '--rm',
+                    '--network',
+                    'none',
+                    '--read-only',
+                    '--pull',
+                    'never',
+                    '--cap-drop',
+                    'ALL',
+                    '--cap-add',
+                    'DAC_READ_SEARCH',
+                    '--security-opt',
+                    'no-new-privileges',
+                    '--user',
+                    '0:0',
+                    '-v',
+                    f'{info["volume"]}:/data:ro',
+                    '--entrypoint',
+                    'ls',
+                    info['current_image'],
+                    '-A',
+                    '/data',
+                ],
+                'volume の確認',
+            )
             require(not listing.strip(), '状態の volume にデータがある（新しい設置ではない。移行の手順を使う）')
     else:
         info = check(deployment, quiet=True)
@@ -544,16 +724,74 @@ def own(deployment, fresh=False):
     # Right before the change: nothing runs or is paused on this volume; real mounts as expected.
     verify_containers(info, info['images'], stopped=True)
     image = info['current_image']
-    run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--pull', 'never',
-         '--security-opt', 'no-new-privileges', '--cap-drop', 'ALL', '--entrypoint', 'sh',
-         '--user', '0:0', '--cap-add', 'CHOWN', '--cap-add', 'FOWNER', '--cap-add', 'DAC_OVERRIDE',
-         '-e', 'OPERATOR=' + operator(),
-         '-v', f'{info["volume"]}:/data', '-v', f'{parent}:/host/backups', *file_mounts(files),
-         image, '-c', OWNERSHIP], '所有者の変更')
-    run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--pull', 'never', '--cap-drop', 'ALL',
-         '--security-opt', 'no-new-privileges', '--user', RUNTIME_USER, '--entrypoint', 'sh',
-         '-v', f'{info["volume"]}:/data', '-v', f'{auto}:/backups', '-v', f'{parent / "manual"}:/manual',
-         *file_mounts(files, ':ro'), image, '-c', VERIFY], '10001 での確認')
+    run(
+        [
+            'docker',
+            'run',
+            '--rm',
+            '--network',
+            'none',
+            '--read-only',
+            '--pull',
+            'never',
+            '--security-opt',
+            'no-new-privileges',
+            '--cap-drop',
+            'ALL',
+            '--entrypoint',
+            'sh',
+            '--user',
+            '0:0',
+            '--cap-add',
+            'CHOWN',
+            '--cap-add',
+            'FOWNER',
+            '--cap-add',
+            'DAC_OVERRIDE',
+            '-e',
+            'OPERATOR=' + operator(),
+            '-v',
+            f'{info["volume"]}:/data',
+            '-v',
+            f'{parent}:/host/backups',
+            *file_mounts(files),
+            image,
+            '-c',
+            OWNERSHIP,
+        ],
+        '所有者の変更',
+    )
+    run(
+        [
+            'docker',
+            'run',
+            '--rm',
+            '--network',
+            'none',
+            '--read-only',
+            '--pull',
+            'never',
+            '--cap-drop',
+            'ALL',
+            '--security-opt',
+            'no-new-privileges',
+            '--user',
+            RUNTIME_USER,
+            '--entrypoint',
+            'sh',
+            '-v',
+            f'{info["volume"]}:/data',
+            '-v',
+            f'{auto}:/backups',
+            '-v',
+            f'{parent / "manual"}:/manual',
+            *file_mounts(files, ':ro'),
+            image,
+            '-c',
+            VERIFY,
+        ],
+        '10001 での確認',
+    )
     print(f'所有者を 10001 にした: volume {info["volume"]}、{auto}、{parent / "manual"}')
     print('グループ 10001・640: ' + ', '.join(files))
 
@@ -563,14 +801,52 @@ def secrets(deployment, fresh=False):
     info = fresh_info(deployment) if fresh else check(deployment, quiet=True)
     files = {name: path for name, path in setting_files(deployment, info).items() if name in SECRET_NAMES}
     require(files, 'secrets/ にファイルがない')
-    base = ['docker', 'run', '--rm', '--network', 'none', '--read-only', '--pull', 'never', '--cap-drop', 'ALL',
-            '--security-opt', 'no-new-privileges', '--entrypoint', 'sh']
-    run([*base, '--user', '0:0', '--cap-add', 'CHOWN', '--cap-add', 'FOWNER', '--cap-add', 'DAC_OVERRIDE',
-         *file_mounts(files), info['current_image'], '-c',
-         'set -eu; for f in /host/files/*; do chgrp 10001 "$f"; chmod 640 "$f"; done'],
-        '秘密のファイルのグループの変更')
-    run([*base, '--user', RUNTIME_USER, *file_mounts(files, ':ro'), info['current_image'], '-c',
-         'set -eu; for f in /host/files/*; do cat "$f" > /dev/null; done'], '10001 での確認')
+    base = [
+        'docker',
+        'run',
+        '--rm',
+        '--network',
+        'none',
+        '--read-only',
+        '--pull',
+        'never',
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges',
+        '--entrypoint',
+        'sh',
+    ]
+    run(
+        [
+            *base,
+            '--user',
+            '0:0',
+            '--cap-add',
+            'CHOWN',
+            '--cap-add',
+            'FOWNER',
+            '--cap-add',
+            'DAC_OVERRIDE',
+            *file_mounts(files),
+            info['current_image'],
+            '-c',
+            'set -eu; for f in /host/files/*; do chgrp 10001 "$f"; chmod 640 "$f"; done',
+        ],
+        '秘密のファイルのグループの変更',
+    )
+    run(
+        [
+            *base,
+            '--user',
+            RUNTIME_USER,
+            *file_mounts(files, ':ro'),
+            info['current_image'],
+            '-c',
+            'set -eu; for f in /host/files/*; do cat "$f" > /dev/null; done',
+        ],
+        '10001 での確認',
+    )
     print('グループ 10001・640: ' + ', '.join(files))
 
 
@@ -612,20 +888,27 @@ def verify_running(compose, user, minimum):
         state = json.loads(run(['docker', 'inspect', container], 'コンテナの確認'))[0]
         require(state['State'].get('Health', {}).get('Status') == 'healthy', f'{service} が healthy でない')
         actual = state['Config'].get('User', '')
-        require(actual == user if user == RUNTIME_USER else actual in ROOT_USERS,
-                f'{service} のユーザーが {user or "root"} でない')
+        require(
+            actual == user if user == RUNTIME_USER else actual in ROOT_USERS,
+            f'{service} のユーザーが {user or "root"} でない',
+        )
         ids = tuple(compose('exec', '-T', service, 'id', flag, label='ユーザーの確認').strip() for flag in ('-u', '-g'))
         expected = (str(RUNTIME_UID), str(RUNTIME_GID)) if user == RUNTIME_USER else ('0', '0')
         require(ids == expected, f'{service} が {":".join(expected)} で動いていない')
-    events = status_events(compose('exec', '-T', 'shirasu', 'python', '-m', 'shirasu', '--status', '--format',
-                                   'json', label='状態の読み取り'))
+    events = status_events(
+        compose(
+            'exec', '-T', 'shirasu', 'python', '-m', 'shirasu', '--status', '--format', 'json', label='状態の読み取り'
+        )
+    )
     require(events >= minimum, f'イベントが移行前のバックアップより少ない（{events} 件 < {minimum} 件）')
     with urllib.request.urlopen('http://127.0.0.1:9016/metrics', timeout=10) as response:
         metrics = response.read().decode()
     for line in ('shirasu_state_readable 1', 'shirasu_backup_state_readable 1'):
         require(line in metrics.splitlines(), f'メトリクスに {line} がない')
-    print(f'healthy: {" ".join(SERVICES)}（{user or "root"}）、イベント {events} 件、'
-          'メトリクスで状態とバックアップが読める')
+    print(
+        f'healthy: {" ".join(SERVICES)}（{user or "root"}）、イベント {events} 件、'
+        'メトリクスで状態とバックアップが読める'
+    )
 
 
 def start(deployment, release):
@@ -634,9 +917,20 @@ def start(deployment, release):
     if write_env_compose_file(deployment, info['compose_file']):
         print('.env の COMPOSE_FILE を新しい版にした')
     deployment.compose('config', '--quiet', label='設定の確認')
-    deployment.compose('up', '-d', '--no-build', '--pull', 'never', '--force-recreate', '--wait',
-                       '--wait-timeout', str(WAIT_SECONDS), *SERVICES, label='新しい版の起動',
-                       timeout=WAIT_SECONDS + 120)
+    deployment.compose(
+        'up',
+        '-d',
+        '--no-build',
+        '--pull',
+        'never',
+        '--force-recreate',
+        '--wait',
+        '--wait-timeout',
+        str(WAIT_SECONDS),
+        *SERVICES,
+        label='新しい版の起動',
+        timeout=WAIT_SECONDS + 120,
+    )
     verify_running(deployment.compose, RUNTIME_USER, minimum)
 
 
@@ -678,8 +972,20 @@ def rollback(deployment):
         require(path.read_bytes() == data, f'{path.name} を戻せなかった')
     print('.env と config.py を控えに戻した')
     # 3. Start the old deployment as it ran.
-    deployment.old('up', '-d', '--no-build', '--pull', 'never', '--force-recreate', '--wait',
-                   '--wait-timeout', str(WAIT_SECONDS), *SERVICES, label='旧版の起動', timeout=WAIT_SECONDS + 120)
+    deployment.old(
+        'up',
+        '-d',
+        '--no-build',
+        '--pull',
+        'never',
+        '--force-recreate',
+        '--wait',
+        '--wait-timeout',
+        str(WAIT_SECONDS),
+        *SERVICES,
+        label='旧版の起動',
+        timeout=WAIT_SECONDS + 120,
+    )
     verify_running(deployment.old, 'root', minimum)
 
 

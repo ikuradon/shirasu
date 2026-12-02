@@ -28,7 +28,7 @@ MAX_ATTEMPTS = 66
 # Status row counting every expiry; kept out of the receiver's own status so
 # its periodic saves cannot overwrite it, and it survives purging.
 EXPIRED_TOTAL = 'expired_reports_total'
-EVENTS_TABLE = '''
+EVENTS_TABLE = """
     CREATE TABLE IF NOT EXISTS {} (
         identity TEXT NOT NULL,
         key TEXT NOT NULL,
@@ -43,7 +43,7 @@ EVENTS_TABLE = '''
         last_error TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (identity, key)
     )
-'''
+"""
 
 
 def report_key(report):
@@ -67,16 +67,17 @@ def _snapshot(connection, identity, now):
     ):
         counts[row['state']] = row['total']
     pending = connection.execute(
-        '''SELECT created_at, next_attempt_at, attempts
+        """SELECT created_at, next_attempt_at, attempts
            FROM events WHERE identity = ? AND state = 'pending'
-           ORDER BY created_at, rowid LIMIT 1''',
+           ORDER BY created_at, rowid LIMIT 1""",
         (identity,),
     ).fetchone()
     status = {}
     updated = {}
     expired_total = 0
     for row in connection.execute(
-        'SELECT name, value, updated_at FROM status WHERE identity = ?', (identity,),
+        'SELECT name, value, updated_at FROM status WHERE identity = ?',
+        (identity,),
     ):
         if row['name'] == EXPIRED_TOTAL:
             expired_total = json.loads(row['value'])
@@ -147,14 +148,18 @@ def read_history(path, *, state=None, limit=20, identity=None):
             condition += ' AND state = ?'
             parameters.append(state)
         total = connection.execute(
-            f'SELECT COUNT(*) FROM events WHERE {condition}', parameters,
+            f'SELECT COUNT(*) FROM events WHERE {condition}',
+            parameters,
         ).fetchone()[0]
-        rows = connection.execute(f'''
+        rows = connection.execute(
+            f"""
             SELECT key, event_id, event_json, state, attempts, created_at,
                    last_seen, next_attempt_at, sent_at, last_error
             FROM events WHERE {condition}
             ORDER BY created_at DESC, rowid DESC LIMIT ?
-        ''', [*parameters, limit])
+        """,
+            [*parameters, limit],
+        )
         return {'identity': identity, 'total': total, 'events': [dict(row) for row in rows]}
 
 
@@ -173,11 +178,14 @@ def read_event(path, event_id, *, identity=None):
         # wildcard characters. A full ID always uses an exact comparison.
         comparison = 'event_id = ?' if len(prefix) == 64 else 'event_id LIKE ?'
         value = prefix if len(prefix) == 64 else prefix + '%'
-        rows = connection.execute(f'''
+        rows = connection.execute(
+            f"""
             SELECT key, event_id, event_json, state, attempts, created_at,
                    last_seen, next_attempt_at, sent_at, last_error
             FROM events WHERE identity = ? AND {comparison} LIMIT 2
-        ''', (identity, value)).fetchall()
+        """,
+            (identity, value),
+        ).fetchall()
         if not rows:
             raise ValueError('指定したイベントIDに一致する保存済みの記録がありません')
         if len(rows) != 1:
@@ -186,8 +194,14 @@ def read_event(path, event_id, *, identity=None):
 
 
 class Outbox:
-    def __init__(self, path, identity, dedup_seconds=DEFAULT_DEDUP_SECONDS,
-                 max_age_seconds=DEFAULT_RETRY_MAX_AGE_SECONDS, max_pending=DEFAULT_MAX_PENDING):
+    def __init__(
+        self,
+        path,
+        identity,
+        dedup_seconds=DEFAULT_DEDUP_SECONDS,
+        max_age_seconds=DEFAULT_RETRY_MAX_AGE_SECONDS,
+        max_pending=DEFAULT_MAX_PENDING,
+    ):
         if not isinstance(identity, str) or not identity:
             raise ValueError('An identity is required')
         self.identity = identity
@@ -218,11 +232,11 @@ class Outbox:
                     self.connection.execute('DROP TABLE events')
                     self.connection.execute('ALTER TABLE events_v2 RENAME TO events')
                 self.connection.execute(EVENTS_TABLE.format('events'))
-                self.connection.execute('''
+                self.connection.execute("""
                     CREATE INDEX IF NOT EXISTS events_due
                     ON events (identity, state, next_attempt_at, created_at)
-                ''')
-                self.connection.execute('''
+                """)
+                self.connection.execute("""
                     CREATE TABLE IF NOT EXISTS status (
                         identity TEXT NOT NULL,
                         name TEXT NOT NULL,
@@ -230,17 +244,20 @@ class Outbox:
                         updated_at REAL NOT NULL,
                         PRIMARY KEY (identity, name)
                     )
-                ''')
-                self.connection.execute('''
+                """)
+                self.connection.execute("""
                     CREATE TABLE IF NOT EXISTS metadata (
                         name TEXT PRIMARY KEY,
                         value TEXT NOT NULL
                     )
-                ''')
-                self.connection.execute('''
+                """)
+                self.connection.execute(
+                    """
                     INSERT INTO metadata (name, value) VALUES ('current_identity', ?)
                     ON CONFLICT(name) DO UPDATE SET value = excluded.value
-                ''', (identity,))
+                """,
+                    (identity,),
+                )
                 self.connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
         except BaseException:
             self.connection.close()
@@ -248,11 +265,14 @@ class Outbox:
 
     def _count_expired(self, count, now):
         if count:
-            self.connection.execute('''
+            self.connection.execute(
+                """
                 INSERT INTO status (identity, name, value, updated_at) VALUES (?, ?, ?, ?)
                 ON CONFLICT(identity, name) DO UPDATE
                 SET value = CAST(value AS INTEGER) + excluded.value, updated_at = excluded.updated_at
-            ''', (self.identity, EXPIRED_TOTAL, count, now))
+            """,
+                (self.identity, EXPIRED_TOTAL, count, now),
+            )
 
     # Contract of the *_in_transaction methods: the caller owns the transaction
     # on this same connection and commits or rolls back, normally with
@@ -266,15 +286,21 @@ class Outbox:
         """In the caller's transaction, expire old pending events and purge old records."""
         expired = 0
         if self.max_age_seconds:
-            expired = self.connection.execute('''
+            expired = self.connection.execute(
+                """
                 UPDATE events SET state = 'expired'
                 WHERE identity = ? AND state = 'pending' AND created_at <= ?
-            ''', (self.identity, now - self.max_age_seconds)).rowcount
+            """,
+                (self.identity, now - self.max_age_seconds),
+            ).rowcount
             self._count_expired(expired, now)
-        purged = self.connection.execute('''
+        purged = self.connection.execute(
+            """
             DELETE FROM events
             WHERE identity = ? AND state != 'pending' AND last_seen <= ?
-        ''', (self.identity, now - self.dedup_seconds)).rowcount
+        """,
+            (self.identity, now - self.dedup_seconds),
+        ).rowcount
         return {'expired': expired, 'purged': purged}
 
     def maintain(self, now):
@@ -299,25 +325,37 @@ class Outbox:
 
     def refresh_in_transaction(self, key, now):
         """In the caller's transaction, extend a saved event's dedup window; return whether one exists."""
-        return self.connection.execute('''
+        return self.connection.execute(
+            """
             UPDATE events SET last_seen = MAX(last_seen, ?)
             WHERE identity = ? AND key = ?
-        ''', (now, self.identity, key)).rowcount
+        """,
+            (now, self.identity, key),
+        ).rowcount
 
     def has_event(self, key):
         """Whether an event is saved under this key, in any state."""
-        return self.connection.execute('''
+        return (
+            self.connection.execute(
+                """
             SELECT 1 FROM events WHERE identity = ? AND key = ?
-        ''', (self.identity, key)).fetchone() is not None
+        """,
+                (self.identity, key),
+            ).fetchone()
+            is not None
+        )
 
     def insert_in_transaction(self, key, event_json, event_id, now):
         """In the caller's transaction, save a new pending event without a capacity check."""
-        self.connection.execute('''
+        self.connection.execute(
+            """
             INSERT INTO events
                 (identity, key, event_json, event_id, state,
                  created_at, last_seen, next_attempt_at)
             VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
-        ''', (self.identity, key, event_json, event_id, now, now, now))
+        """,
+            (self.identity, key, event_json, event_id, now, now, now),
+        )
 
     def save_in_transaction(self, key, event_json, event_id, now):
         """In the caller's transaction, save an event that replaces a buffered report.
@@ -329,16 +367,22 @@ class Outbox:
 
     def pending_count(self):
         """Capacity used by signed deliveries and unfinished page/point batches."""
-        pending = self.connection.execute('''
+        pending = self.connection.execute(
+            """
             SELECT COUNT(*) FROM events WHERE identity = ? AND state = 'pending'
-        ''', (self.identity,)).fetchone()[0]
+        """,
+            (self.identity,),
+        ).fetchone()[0]
         for table in ('typhoon_reports', 'nankai_reports'):
             if self.connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
             ).fetchone():
-                pending += self.connection.execute(f'''
+                pending += self.connection.execute(
+                    f"""
                     SELECT COUNT(*) FROM {table} WHERE identity = ? AND state = 'pending'
-                ''', (self.identity,)).fetchone()[0]
+                """,
+                    (self.identity,),
+                ).fetchone()[0]
         return pending
 
     def next_due(self, now):
@@ -346,11 +390,14 @@ class Outbox:
         now = _timestamp(now)
         with self.connection:
             self.maintain_in_transaction(now)
-            row = self.connection.execute('''
+            row = self.connection.execute(
+                """
                 SELECT * FROM events
                 WHERE identity = ? AND state = 'pending'
                 ORDER BY created_at, rowid LIMIT 1
-            ''', (self.identity,)).fetchone()
+            """,
+                (self.identity,),
+            ).fetchone()
             return dict(row) if row is not None and row['next_attempt_at'] <= now else None
 
     def mark_sent(self, key, now):
@@ -362,11 +409,14 @@ class Outbox:
         """
         now = _timestamp(now)
         with self.connection:
-            self.connection.execute('''
+            self.connection.execute(
+                """
                 UPDATE events SET state = 'sent', sent_at = ?,
                                   last_seen = MAX(last_seen, ?), last_error = ''
                 WHERE identity = ? AND key = ? AND state != 'sent'
-            ''', (now, now, self.identity, key))
+            """,
+                (now, now, self.identity, key),
+            )
 
     def mark_failed(self, key, error, now, retry_delay):
         """Keep the signed event and schedule another attempt after a failure.
@@ -379,17 +429,31 @@ class Outbox:
         if retry_delay < 0:
             raise ValueError('retry_delay must be nonnegative')
         with self.connection:
-            updated = self.connection.execute('''
+            updated = self.connection.execute(
+                """
                 UPDATE events
                 SET attempts = attempts + 1, last_error = ?, next_attempt_at = ?,
                     state = CASE WHEN (? > 0 AND created_at <= ?) OR attempts + 1 >= ?
                                  THEN 'expired' ELSE state END
                 WHERE identity = ? AND key = ? AND state = 'pending'
-            ''', (str(error)[:1000], now + retry_delay, self.max_age_seconds,
-                  now - self.max_age_seconds, MAX_ATTEMPTS, self.identity, key)).rowcount
-            if updated and self.connection.execute(
-                    'SELECT state FROM events WHERE identity = ? AND key = ?',
-                    (self.identity, key)).fetchone()['state'] == 'expired':
+            """,
+                (
+                    str(error)[:1000],
+                    now + retry_delay,
+                    self.max_age_seconds,
+                    now - self.max_age_seconds,
+                    MAX_ATTEMPTS,
+                    self.identity,
+                    key,
+                ),
+            ).rowcount
+            if (
+                updated
+                and self.connection.execute(
+                    'SELECT state FROM events WHERE identity = ? AND key = ?', (self.identity, key)
+                ).fetchone()['state']
+                == 'expired'
+            ):
                 self._count_expired(1, now)
 
     def mark_rejected(self, key, error, now):
@@ -400,11 +464,14 @@ class Outbox:
         """
         now = _timestamp(now)
         with self.connection:
-            self.connection.execute('''
+            self.connection.execute(
+                """
                 UPDATE events SET state = 'rejected', attempts = attempts + 1, last_error = ?,
                                   last_seen = MAX(last_seen, ?)
                 WHERE identity = ? AND key = ? AND state = 'pending'
-            ''', (str(error)[:1000], now, self.identity, key))
+            """,
+                (str(error)[:1000], now, self.identity, key),
+            )
 
     def mark_corrupt(self, key, now):
         """Quarantine a saved event whose JSON, ID, signature or author is damaged.
@@ -414,11 +481,14 @@ class Outbox:
         """
         now = _timestamp(now)
         with self.connection:
-            self.connection.execute('''
+            self.connection.execute(
+                """
                 UPDATE events SET state = 'corrupt', last_error = 'Invalid signed event in outbox',
                                   last_seen = MAX(last_seen, ?)
                 WHERE identity = ? AND key = ? AND state = 'pending'
-            ''', (now, self.identity, key))
+            """,
+                (now, self.identity, key),
+            )
 
     def set_status(self, name, value, now):
         self.set_status_many({name: value}, now)
@@ -432,11 +502,14 @@ class Outbox:
                 raise ValueError('A status name is required')
             rows.append((self.identity, name, json.dumps(value, ensure_ascii=False, allow_nan=False), now))
         with self.connection:
-            self.connection.executemany('''
+            self.connection.executemany(
+                """
                 INSERT INTO status (identity, name, value, updated_at) VALUES (?, ?, ?, ?)
                 ON CONFLICT(identity, name) DO UPDATE
                 SET value = excluded.value, updated_at = excluded.updated_at
-            ''', rows)
+            """,
+                rows,
+            )
 
     def snapshot(self, now):
         # Only this connection writes the database, so queries cannot interleave

@@ -48,8 +48,7 @@ def _timing(arrivals, count, until):
     arrivals = tuple(arrivals)
     if len(arrivals) != count:
         raise ValueError('One arrival second is required per input')
-    if any(type(value) is not int or not 0 <= value <= MAX_ELAPSED_SECONDS
-           for value in arrivals):
+    if any(type(value) is not int or not 0 <= value <= MAX_ELAPSED_SECONDS for value in arrivals):
         raise ValueError('Arrival seconds must be nonnegative integers within seven days')
     if any(before > after for before, after in zip(arrivals, arrivals[1:])):
         raise ValueError('Arrival seconds must be nondecreasing')
@@ -120,8 +119,7 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
                     batch_post(nankai, batch, 'nankai', nankai_summary(batch), now)
                 batch = typhoons.due(now)
                 if batch is not None:
-                    batch_post(typhoons, batch, 'typhoon',
-                               typhoon_summary(batch.reports, update=batch.update), now)
+                    batch_post(typhoons, batch, 'typhoon', typhoon_summary(batch.reports, update=batch.update), now)
                 box.maintain(now)
                 delivery = box.next_due(now)
                 if delivery is None:
@@ -141,7 +139,8 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
             # Read only this replay's collector tables, because collectors
             # expose due(now), not their next wake time. Expiry matters after a
             # missing-page notice has cleared the collection deadline.
-            row = box.connection.execute('''
+            row = box.connection.execute(
+                """
                 SELECT MIN(at) FROM (
                     SELECT deadline AS at FROM nankai_groups
                     WHERE identity=? AND state='active' AND notified=0
@@ -150,7 +149,9 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
                     UNION ALL SELECT first_at + ? FROM nankai_groups
                     WHERE identity=? AND state='active'
                 ) WHERE at IS NOT NULL
-            ''', (box.identity, box.identity, box.max_age_seconds, box.identity)).fetchone()
+            """,
+                (box.identity, box.identity, box.max_age_seconds, box.identity),
+            ).fetchone()
             return None if row[0] is None else max(int(row[0]), next_poll)
 
         def advance(target):
@@ -166,8 +167,7 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
         for index, ((sentence, milliseconds), now) in enumerate(zip(records, arrivals, strict=True)):
             advance(now)
             try:
-                report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(
-                    milliseconds / 1000, UTC))
+                report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
             except azarashi.AzarashiException as error:
                 raise ValueError(f'Cannot decode posting input {index}') from error
             if isinstance(report, (dcx.NullMsg, dcx.Unknown)):
@@ -188,10 +188,8 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
                     result = box.enqueue(key, _PREVIEW_EVENT, 'offline-' + key, now)
                     if result == 'queued':
                         entries = ((report.nmea, round(report.timestamp.timestamp() * 1000)),)
-                        enabled = (not isinstance(report, dcr.NankaiTroughEarthquake)
-                                   and _image_eligible(entries))
-                        planned[key] = PlannedPost(text, (index,), 'single', enabled,
-                                                   (index,) if enabled else ())
+                        enabled = not isinstance(report, dcr.NankaiTroughEarthquake) and _image_eligible(entries)
+                        planned[key] = PlannedPost(text, (index,), 'single', enabled, (index,) if enabled else ())
             if result not in ('buffered', 'duplicate', 'queued', 'ignored'):
                 raise ValueError(f'Posting input {index} could not be planned: {result}')
             # Service.accept only wakes the publisher after new queued or

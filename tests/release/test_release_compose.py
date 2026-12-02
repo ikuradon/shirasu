@@ -41,14 +41,21 @@ class ReceiverNoticeVerificationTests(unittest.TestCase):
         main = self.app / 'shirasu/service.py'
         main.parent.mkdir(parents=True, exist_ok=True)
         main.write_text('raise RuntimeError("must never import application")\n')
-        self.expected = {path.relative_to(self.app).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-                         for path in (main, self.license)}
+        self.expected = {
+            path.relative_to(self.app).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in (main, self.license)
+        }
         self.code = VERIFY_IMAGE.replace("pathlib.Path('/app')", 'pathlib.Path(' + repr(str(self.app)) + ')')
 
     def verify(self, success):
-        result = subprocess.run([sys.executable, '-I', '-B', '-c', self.code],
-                                input=json.dumps(self.expected), text=True,
-                                capture_output=True, timeout=10, check=False)
+        result = subprocess.run(
+            [sys.executable, '-I', '-B', '-c', self.code],
+            input=json.dumps(self.expected),
+            text=True,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
         self.assertEqual(result.returncode == 0, success, result.stderr)
         if success:
             self.assertEqual(json.loads(result.stdout), {'verified_files': 2})
@@ -88,8 +95,7 @@ class ReceiverNoticeVerificationTests(unittest.TestCase):
 def compose_environment():
     # Compose interpolation can take precedence from shell variables. Do not
     # inherit host release settings or discover a host Compose file via them.
-    return {name: value for name, value in os.environ.items()
-            if not name.startswith(('COMPOSE_', 'SHIRASU_'))}
+    return {name: value for name, value in os.environ.items() if not name.startswith(('COMPOSE_', 'SHIRASU_'))}
 
 
 class ReleaseComposeMergeTests(unittest.TestCase):
@@ -97,9 +103,14 @@ class ReleaseComposeMergeTests(unittest.TestCase):
     def setUpClass(cls):
         if shutil.which('docker') is None:
             raise unittest.SkipTest('Docker Compose CLI is required for merge tests')
-        result = subprocess.run(['docker', 'compose', 'version', '--short'],
-                                env=compose_environment(), capture_output=True,
-                                text=True, timeout=15, check=False)
+        result = subprocess.run(
+            ['docker', 'compose', 'version', '--short'],
+            env=compose_environment(),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
         if result.returncode:
             raise unittest.SkipTest('Docker Compose CLI is required for merge tests')
 
@@ -115,7 +126,7 @@ class ReleaseComposeMergeTests(unittest.TestCase):
         self.release.write_text(render_override(IMAGE_ID, MANIFEST_SHA256))
         self.environment.write_text('')
         (self.root / 'config.py').write_text('# Synthetic configuration; never imported.\n')
-        self.host.write_text('''services:
+        self.host.write_text("""services:
   shirasu:
     build:
       context: ./unverified-source
@@ -142,7 +153,7 @@ networks:
   observer:
     external: true
     name: fixture-existing-observer
-''')
+""")
 
     def config(self, *files, automatic=False):
         command = ['docker', 'compose', '--project-directory', str(self.root)]
@@ -151,8 +162,9 @@ networks:
             for path in files:
                 command += ['-f', str(path)]
         command += ['config', '--format', 'json']
-        result = subprocess.run(command, cwd=self.root, env=compose_environment(),
-                                capture_output=True, text=True, timeout=20, check=False)
+        result = subprocess.run(
+            command, cwd=self.root, env=compose_environment(), capture_output=True, text=True, timeout=20, check=False
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -173,8 +185,7 @@ networks:
         self.assertEqual(result['name'], baseline['name'])
         self.assertEqual(result['volumes'], baseline['volumes'])
         self.assertEqual(result['networks'], baseline['networks'])
-        self.assertEqual(result['volumes']['shirasu-state'],
-                         {'name': 'fixture-existing-state', 'external': True})
+        self.assertEqual(result['volumes']['shirasu-state'], {'name': 'fixture-existing-state', 'external': True})
         for name in SERVICES:
             with self.subTest(service=name):
                 before = baseline['services'][name]
@@ -182,13 +193,14 @@ networks:
                 # The override must not silently reset future base settings.
                 for key, value in before.items():
                     if key == 'healthcheck':
-                        self.assertEqual({k: v for k, v in after[key].items() if k != 'test'},
-                                         {k: v for k, v in value.items() if k != 'test'})
+                        self.assertEqual(
+                            {k: v for k, v in after[key].items() if k != 'test'},
+                            {k: v for k, v in value.items() if k != 'test'},
+                        )
                     elif key not in ('build', 'image', 'pull_policy', 'command'):
                         self.assertEqual(after[key], value, name + '.' + key)
         receiver = result['services']['shirasu']
-        bind = next(volume for volume in receiver['volumes']
-                    if volume['target'] == '/app/config.py')
+        bind = next(volume for volume in receiver['volumes'] if volume['target'] == '/app/config.py')
         self.assertEqual(bind['source'], str(self.root / 'config.py'))
         self.assertTrue(bind['read_only'])
         state = next(volume for volume in receiver['volumes'] if volume['target'] == '/data')
@@ -198,42 +210,56 @@ networks:
         self.assertEqual(result['services']['metrics']['command'], ['python', '-m', 'shirasu.metrics'])
         self.assertEqual(result['services']['backup']['command'], ['python', '-m', 'shirasu.backup_worker'])
         self.assertEqual(result['services']['backup']['network_mode'], 'none')
-        self.assertEqual(result['services']['metrics']['networks']['observer']['aliases'],
-                         ['shirasu-metrics-fixture'])
+        self.assertEqual(result['services']['metrics']['networks']['observer']['aliases'], ['shirasu-metrics-fixture'])
 
     def test_retained_flat_release_pins_its_own_entrypoints(self):
         self.release.write_text(render_override(IMAGE_ID, MANIFEST_SHA256, legacy=True))
         model = self.config(self.base, self.host, self.release)
         self.assertEqual(model['services']['shirasu']['command'], ['python', './main.py'])
-        self.assertEqual(model['services']['shirasu']['healthcheck']['test'],
-                         ['CMD', 'python', './main.py', '--health'])
+        self.assertEqual(
+            model['services']['shirasu']['healthcheck']['test'], ['CMD', 'python', './main.py', '--health']
+        )
         self.assertEqual(model['services']['metrics']['command'], ['python', 'metrics.py'])
         self.assertEqual(model['services']['backup']['command'], ['python', 'backup_worker.py'])
-        self.assertEqual(model['services']['backup']['healthcheck']['test'],
-                         ['CMD', 'python', 'backup_worker.py', '--health'])
+        self.assertEqual(
+            model['services']['backup']['healthcheck']['test'], ['CMD', 'python', 'backup_worker.py', '--health']
+        )
 
     def test_format_switches_and_image_disable_only_change_inherited_environment(self):
         configurations = (
-            {'SHIRASU_IMAGE_VERSION': 'v5', 'SHIRASU_IMAGE_ENCODING': 'w1',
-             'SHIRASU_IMAGE_BASE_URL': 'https://images.example.test',
-             'SHIRASU_IMAGE_KEY_ID': 'fixture', 'SHIRASU_IMAGE_SIGNING_KEY': 'c' * 64},
-            {'SHIRASU_IMAGE_VERSION': 'v4', 'SHIRASU_IMAGE_ENCODING': 'png',
-             'SHIRASU_IMAGE_BASE_URL': 'https://images.example.test',
-             'SHIRASU_IMAGE_KEY_ID': 'fixture', 'SHIRASU_IMAGE_SIGNING_KEY': 'c' * 64},
-            {'SHIRASU_IMAGE_VERSION': 'v5', 'SHIRASU_IMAGE_ENCODING': 'w1',
-             'SHIRASU_IMAGE_BASE_URL': '', 'SHIRASU_IMAGE_KEY_ID': '',
-             'SHIRASU_IMAGE_SIGNING_KEY': ''},
+            {
+                'SHIRASU_IMAGE_VERSION': 'v5',
+                'SHIRASU_IMAGE_ENCODING': 'w1',
+                'SHIRASU_IMAGE_BASE_URL': 'https://images.example.test',
+                'SHIRASU_IMAGE_KEY_ID': 'fixture',
+                'SHIRASU_IMAGE_SIGNING_KEY': 'c' * 64,
+            },
+            {
+                'SHIRASU_IMAGE_VERSION': 'v4',
+                'SHIRASU_IMAGE_ENCODING': 'png',
+                'SHIRASU_IMAGE_BASE_URL': 'https://images.example.test',
+                'SHIRASU_IMAGE_KEY_ID': 'fixture',
+                'SHIRASU_IMAGE_SIGNING_KEY': 'c' * 64,
+            },
+            {
+                'SHIRASU_IMAGE_VERSION': 'v5',
+                'SHIRASU_IMAGE_ENCODING': 'w1',
+                'SHIRASU_IMAGE_BASE_URL': '',
+                'SHIRASU_IMAGE_KEY_ID': '',
+                'SHIRASU_IMAGE_SIGNING_KEY': '',
+            },
         )
         before = self.release.read_bytes()
         for settings in configurations:
-            with self.subTest(version=settings['SHIRASU_IMAGE_VERSION'],
-                              enabled=bool(settings['SHIRASU_IMAGE_BASE_URL'])):
-                self.environment.write_text(''.join(f'{name}={value}\n'
-                                                    for name, value in settings.items()))
+            with self.subTest(
+                version=settings['SHIRASU_IMAGE_VERSION'], enabled=bool(settings['SHIRASU_IMAGE_BASE_URL'])
+            ):
+                self.environment.write_text(''.join(f'{name}={value}\n' for name, value in settings.items()))
                 baseline = self.config(self.base, self.host)
                 result = self.config(self.base, self.host, self.release)
-                self.assertEqual(result['services']['shirasu']['environment'],
-                                 baseline['services']['shirasu']['environment'])
+                self.assertEqual(
+                    result['services']['shirasu']['environment'], baseline['services']['shirasu']['environment']
+                )
                 for name, value in settings.items():
                     self.assertEqual(result['services']['shirasu']['environment'][name], value)
                 for name in SERVICES:
@@ -246,7 +272,8 @@ networks:
             'COMPOSE_FILE=compose.yaml:compose.override.yaml:compose.release.yaml\n'
             'COMPOSE_PROJECT_NAME=' + PROJECT + '\n'
             'SHIRASU_IMAGE_VERSION=v5\n'
-            'SHIRASU_IMAGE_ENCODING=w1\n')
+            'SHIRASU_IMAGE_ENCODING=w1\n'
+        )
         explicit = self.config(self.base, self.host, self.release)
         automatic = self.config(automatic=True)
         self.assertEqual(automatic, explicit)

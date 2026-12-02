@@ -71,14 +71,13 @@ class FloodRendererTests(unittest.TestCase):
 
     def reaches(self, figure):
         self.assertTrue(figure.axes, 'Every supported forecast must retain its complete map')
-        return {line.get_gid(): line for line in figure.axes[0].lines
-                if (line.get_gid() or '').startswith('flood-reach-')}
+        return {
+            line.get_gid(): line for line in figure.axes[0].lines if (line.get_gid() or '').startswith('flood-reach-')
+        }
 
     def assert_numbered_rows(self, figure, count):
-        labels = [label for label in figure.texts
-                  if (label.get_gid() or '').startswith('wide-number-flood-anchor-')]
-        self.assertEqual({label.get_text() for label in labels},
-                         {str(index) for index in range(1, count + 1)})
+        labels = [label for label in figure.texts if (label.get_gid() or '').startswith('wide-number-flood-anchor-')]
+        self.assertEqual({label.get_text() for label in labels}, {str(index) for index in range(1, count + 1)})
 
     def test_training_png_keeps_every_forecast_and_every_source_line_component(self):
         records = sample(NAME)
@@ -92,14 +91,12 @@ class FloodRendererTests(unittest.TestCase):
         expected = {}
         for notice in plan.notices:
             parts = flood_map._parts(flood_map._rivers()[notice.code])
-            expected.update({f'flood-reach-{notice.code}-{index}': part
-                             for index, part in enumerate(parts)})
+            expected.update({f'flood-reach-{notice.code}-{index}': part for index, part in enumerate(parts)})
         self.assertEqual(set(lines), set(expected))
         for identity, points in expected.items():
             np.testing.assert_allclose(lines[identity].get_xydata(), points, rtol=0, atol=0)
-            displayed = figure.transFigure.inverted().transform(
-                figure.axes[0].transData.transform(points))
-            self.assertTrue(np.all((.11 - 1e-9 <= displayed[:, 1]) & (displayed[:, 1] <= .76 + 1e-9)))
+            displayed = figure.transFigure.inverted().transform(figure.axes[0].transData.transform(points))
+            self.assertTrue(np.all((0.11 - 1e-9 <= displayed[:, 1]) & (displayed[:, 1] <= 0.76 + 1e-9)))
             self.assertTrue(np.all((0 <= displayed[:, 0]) & (displayed[:, 0] < wide.PANEL_X)))
         self.assert_numbered_rows(figure, 3)
         for annotation in figure.axes[0].artists:
@@ -108,8 +105,10 @@ class FloodRendererTests(unittest.TestCase):
             box = annotation.offsetbox.get_window_extent(figure.canvas.get_renderer())
             for line in lines.values():
                 path = line.get_transform().transform_path(line.get_path())
-                self.assertFalse(path.intersects_bbox(box, filled=False),
-                                 'A warning label must not cover another part of a river reach')
+                self.assertFalse(
+                    path.intersects_bbox(box, filled=False),
+                    'A warning label must not cover another part of a river reach',
+                )
         texts = self.texts(figure)
         for expected in ('訓練', '指定河川洪水予報', 'JST', '国土数値情報'):
             self.assertIn(expected, texts)
@@ -117,8 +116,12 @@ class FloodRendererTests(unittest.TestCase):
             self.assertIn(notice.title, texts)
             for line in notice.lines:
                 self.assertIn(line, texts)
-        self.assertFalse(any((artist.get_gid() or '').startswith(('region-area-', 'inundation-'))
-                             for artist in figure.axes[0].patches))
+        self.assertFalse(
+            any(
+                (artist.get_gid() or '').startswith(('region-area-', 'inundation-'))
+                for artist in figure.axes[0].patches
+            )
+        )
 
     def test_hazard_badges_and_black_reaches_remain_legible(self):
         records = sample(NAME)
@@ -152,8 +155,7 @@ class FloodRendererTests(unittest.TestCase):
         records = changed(NAME, (53, 4, 1))
         code = base._decode(records)[0].flood_forecast_regions_raw[0]
         _, figure = self.capture(records)
-        lines = [line for identity, line in self.reaches(figure).items()
-                 if identity.startswith(f'flood-reach-{code}-')]
+        lines = [line for identity, line in self.reaches(figure).items() if identity.startswith(f'flood-reach-{code}-')]
         self.assertTrue(lines)
         self.assertTrue(all(line.is_dashed() for line in lines))
         self.assertIn('警報解除', self.texts(figure))
@@ -165,34 +167,37 @@ class FloodRendererTests(unittest.TestCase):
         plan = flood_plan(base._decode(records))
         code = plan.notices[0].code
         source = dict(flood_map._rivers())
-        source[code] = {'type': 'Feature', 'properties': {'code': f'{code:012d}'},
-                        'geometry': {'type': 'MultiLineString', 'coordinates': [
-                            [[139.0, 35.0], [139.0, 35.2], [139.2, 35.2]],
-                            [[140.0, 36.0], [140.01, 36.01]],
-                        ]}}
+        source[code] = {
+            'type': 'Feature',
+            'properties': {'code': f'{code:012d}'},
+            'geometry': {
+                'type': 'MultiLineString',
+                'coordinates': [
+                    [[139.0, 35.0], [139.0, 35.2], [139.2, 35.2]],
+                    [[140.0, 36.0], [140.01, 36.01]],
+                ],
+            },
+        }
         with patch.object(flood_map, '_rivers', return_value=source):
             _, figure = self.capture(records)
         lines = self.reaches(figure)
         for index in (0, 1):
             points = lines[f'flood-reach-{code}-{index}'].get_xydata()
-            displayed = figure.transFigure.inverted().transform(
-                figure.axes[0].transData.transform(points))
-            self.assertTrue(np.all((.11 - 1e-9 <= displayed[:, 1]) & (displayed[:, 1] <= .76 + 1e-9)))
-        anchor = next(artist for artist in figure.axes[0].collections
-                      if artist.get_gid() == f'flood-anchor-{code}').get_offsets()[0]
+            displayed = figure.transFigure.inverted().transform(figure.axes[0].transData.transform(points))
+            self.assertTrue(np.all((0.11 - 1e-9 <= displayed[:, 1]) & (displayed[:, 1] <= 0.76 + 1e-9)))
+        anchor = next(
+            artist for artist in figure.axes[0].collections if artist.get_gid() == f'flood-anchor-{code}'
+        ).get_offsets()[0]
         first = lines[f'flood-reach-{code}-0'].get_xydata()
         # The anchor is on one of the two legs, never the off-river centroid.
-        self.assertTrue(abs(anchor[0] - first[0, 0]) < 1e-9
-                        or abs(anchor[1] - first[-1, 1]) < 1e-9)
+        self.assertTrue(abs(anchor[0] - first[0, 0]) < 1e-9 or abs(anchor[1] - first[-1, 1]) < 1e-9)
         self.assert_numbered_rows(figure, 3)
 
     def test_arclength_anchor_ignores_repeated_vertices_and_never_bridges_parts(self):
-        parts = (np.asarray([[0., 0.], [0., 0.], [0., 2.], [4., 2.]]),
-                 np.asarray([[20., 20.], [20., 21.]]))
-        np.testing.assert_allclose(flood_map._anchor(parts), (1., 2.))
+        parts = (np.asarray([[0.0, 0.0], [0.0, 0.0], [0.0, 2.0], [4.0, 2.0]]), np.asarray([[20.0, 20.0], [20.0, 21.0]]))
+        np.testing.assert_allclose(flood_map._anchor(parts), (1.0, 2.0))
         with self.assertRaises(ValueError):
-            flood_map._parts({'geometry': {'type': 'MultiLineString',
-                              'coordinates': [[[139, 35], [139, 35]]]}})
+            flood_map._parts({'geometry': {'type': 'MultiLineString', 'coordinates': [[[139, 35], [139, 35]]]}})
 
     def test_overlapping_gonokawa_warning_and_release_preserve_both_as_summary(self):
         upper, lower = 870705000101, 870705000102
@@ -217,9 +222,13 @@ class FloodRendererTests(unittest.TestCase):
         self.assertEqual(struct.unpack('>II', image.png[16:24]), (1920, 1080))
 
     def test_every_reviewed_overlapping_pair_rejects_different_warning_colours(self):
-        pairs = ((870705000101, 870705000102), (820209000101, 820209000102),
-                 (850509000402, 850509000403), (830303000102, 830303000103),
-                 (850509000102, 850509000103))
+        pairs = (
+            (870705000101, 870705000102),
+            (820209000101, 820209000102),
+            (850509000402, 850509000403),
+            (830303000102, 830303000103),
+            (850509000102, 850509000103),
+        )
         for first, second in pairs:
             plan = flood_plan(base._decode(forecast((first, 4), (second, 2))))
             levels = {}
@@ -232,19 +241,26 @@ class FloodRendererTests(unittest.TestCase):
         records = forecast(*((code, 3) for code in codes))
         _, figure = self.capture(records)
         lines = self.reaches(figure)
-        self.assertEqual(set(lines), {
-            f'flood-reach-{code}-{index}' for code in codes
-            for index, _ in enumerate(flood_map._parts(flood_map._rivers()[code]))})
+        self.assertEqual(
+            set(lines),
+            {
+                f'flood-reach-{code}-{index}'
+                for code in codes
+                for index, _ in enumerate(flood_map._parts(flood_map._rivers()[code]))
+            },
+        )
         self.assert_numbered_rows(figure, 2)
 
     def test_touching_endpoints_and_repeated_vertices_do_not_hide_different_forecasts(self):
         codes = (870705000101, 870705000102)
         source = dict(flood_map._rivers())
-        coordinates = ([[139, 35], [139, 35], [139.15, 35.1]],
-                       [[139.15, 35.1], [139.15, 35.1], [139.3, 35.2]])
+        coordinates = ([[139, 35], [139, 35], [139.15, 35.1]], [[139.15, 35.1], [139.15, 35.1], [139.3, 35.2]])
         for code, line in zip(codes, coordinates, strict=True):
-            source[code] = {'type': 'Feature', 'properties': {'code': f'{code:012d}'},
-                            'geometry': {'type': 'LineString', 'coordinates': line}}
+            source[code] = {
+                'type': 'Feature',
+                'properties': {'code': f'{code:012d}'},
+                'geometry': {'type': 'LineString', 'coordinates': line},
+            }
         records = forecast((codes[0], 4), (codes[1], 1))
         with patch.object(flood_map, '_rivers', return_value=source):
             _, figure = self.capture(records)
@@ -261,8 +277,10 @@ class FloodRendererTests(unittest.TestCase):
         records = sample(NAME)
         incomplete = dict(flood_map._rivers())
         del incomplete[base._decode(records)[0].flood_forecast_regions_raw[0]]
-        for target, name, kwargs in ((flood_map, '_rivers', {'return_value': incomplete}),
-                (special, '_numbered_markers', {'side_effect': ValueError('No readable layout')})):
+        for target, name, kwargs in (
+            (flood_map, '_rivers', {'return_value': incomplete}),
+            (special, '_numbered_markers', {'side_effect': ValueError('No readable layout')}),
+        ):
             with self.subTest(target=name), patch.object(target, name, **kwargs):
                 image, figure = self.capture(records)
             self.assertEqual(figure.axes, [])
@@ -276,8 +294,10 @@ class FloodRendererTests(unittest.TestCase):
             for name in ('flood_manifest.json', 'FLOOD_NOTICE.txt'):
                 (destination / name).write_bytes((flood_map.ASSETS / name).read_bytes())
             (destination / 'flood.geojson.zlib').write_bytes(b'wrong-source')
-            with patch.object(flood_map, 'ASSETS', destination), self.assertRaisesRegex(
-                    RuntimeError, 'reviewed source'):
+            with (
+                patch.object(flood_map, 'ASSETS', destination),
+                self.assertRaisesRegex(RuntimeError, 'reviewed source'),
+            ):
                 flood_map.verify_assets()
 
     def test_preview_is_deterministic_and_preserves_published_flood_output(self):

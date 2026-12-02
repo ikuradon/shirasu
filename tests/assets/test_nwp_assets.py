@@ -17,13 +17,19 @@ ASSETS = Path(__file__).resolve().parents[2] / 'image_service/assets/preview'
 
 def table(points):
     """A complete source-shaped table, including the official figure numbers."""
+
     def position(value, positive, negative):
         return f'{abs(value):.1f}{positive if value >= 0 else negative}'
+
     rows = []
     for point in points:
-        cells = (point['coastal_block'], point['name'],
-                 position(point['latitude'], 'N', 'S'),
-                 position(point['longitude'], 'E', 'W'), str(point['figure_number']))
+        cells = (
+            point['coastal_block'],
+            point['name'],
+            position(point['latitude'], 'N', 'S'),
+            position(point['longitude'], 'E', 'W'),
+            str(point['figure_number']),
+        )
         rows.append('<tr>' + ''.join('<td>' + value + '</td>' for value in cells) + '</tr>')
     return ('<table>' + ''.join(rows) + '</table>').encode()
 
@@ -67,20 +73,25 @@ class NWPAssetTests(unittest.TestCase):
         for code, values in expected.items():
             with self.subTest(code=code):
                 point = self.by_code[code]
-                self.assertEqual((point['name'], point['figure_number'],
-                                  point['longitude'], point['latitude']), values)
+                self.assertEqual((point['name'], point['figure_number'], point['longitude'], point['latitude']), values)
 
     def test_southern_hemisphere_points_keep_negative_latitudes(self):
         self.assertEqual(self.by_code[17]['latitude'], -0.8)  # Sorong, south of equator.
-        self.assertEqual(self.by_code[16]['latitude'], 0.4)   # Patani, north of equator.
+        self.assertEqual(self.by_code[16]['latitude'], 0.4)  # Patani, north of equator.
         self.assertEqual(self.by_code[80]['latitude'], -10.6)
         self.assertEqual(coordinate('00.8S', 'latitude'), -0.8)
         self.assertEqual(coordinate('147.2E', 'longitude'), 147.2)
         self.assertEqual(coordinate('147.2W', 'longitude'), -147.2)
-        for value, axis in (('90.1N', 'latitude'), ('180.1E', 'longitude'),
-                            ('12.0E', 'latitude'), ('12.0N', 'longitude'),
-                            ('-12.0S', 'latitude'), ('NaNN', 'latitude'),
-                            ('12.0Q', 'latitude'), ('12.0N', 'altitude')):
+        for value, axis in (
+            ('90.1N', 'latitude'),
+            ('180.1E', 'longitude'),
+            ('12.0E', 'latitude'),
+            ('12.0N', 'longitude'),
+            ('-12.0S', 'latitude'),
+            ('NaNN', 'latitude'),
+            ('12.0Q', 'latitude'),
+            ('12.0N', 'altitude'),
+        ):
             with self.subTest(value=value, axis=axis), self.assertRaises(ValueError):
                 coordinate(value, axis)
 
@@ -110,8 +121,7 @@ class NWPAssetTests(unittest.TestCase):
         wrong_name[0]['name'] = 'UNKNOWN_POSITION'
         same_number = copy.deepcopy(self.points)
         same_number[0]['figure_number'] = same_number[1]['figure_number']
-        for points in (self.points[:-1], self.points + [self.points[0]],
-                       wrong_block, wrong_name, same_number):
+        for points in (self.points[:-1], self.points + [self.points[0]], wrong_block, wrong_name, same_number):
             with self.subTest(points=points[0]['name']), self.assertRaises(ValueError):
                 parse_points(table(points))
 

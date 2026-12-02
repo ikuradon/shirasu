@@ -35,8 +35,9 @@ def b64(value):
 def sign_compressed(compressed, *, key=KEY, key_id='k1'):
     """Mint test inputs, including malformed payloads signed by a valid issuer."""
     payload = b64(compressed)
-    signed = hmac.new(key, b'shirasu-image\x00v1\x00' + key_id.encode() + b'\x00' + payload.encode(),
-                      hashlib.sha256).digest()
+    signed = hmac.new(
+        key, b'shirasu-image\x00v1\x00' + key_id.encode() + b'\x00' + payload.encode(), hashlib.sha256
+    ).digest()
     return f'/v1/{key_id}/{payload}.{b64(signed)}.png'
 
 
@@ -111,17 +112,23 @@ class ImageProtocolTests(unittest.TestCase):
 
     def test_paths_cannot_add_query_fragment_extra_segments_or_file_extensions(self):
         path = make_path([(DCR, AT)], 'k1', KEY)
-        for invalid in (path + '?extra=1', path + '#fragment', path + '/extra',
-                        path + '.jpg', path.replace('.png', '.PNG'),
-                        path.lstrip('/'), 'https://example.test' + path,
-                        path.replace('/v1/', '/v1//'), '/v1/../data.sig.png'):
+        for invalid in (
+            path + '?extra=1',
+            path + '#fragment',
+            path + '/extra',
+            path + '.jpg',
+            path.replace('.png', '.PNG'),
+            path.lstrip('/'),
+            'https://example.test' + path,
+            path.replace('/v1/', '/v1//'),
+            '/v1/../data.sig.png',
+        ):
             with self.subTest(path=invalid):
                 with self.assertRaises(ProtocolError):
                     parse_path(invalid, KEYS)
 
     def test_rejects_oversized_path_and_compressed_input(self):
-        for path in ('/' * (MAX_PATH_LENGTH + 1),
-                     sign_compressed(b'a' * (MAX_COMPRESSED_BYTES + 1))):
+        for path in ('/' * (MAX_PATH_LENGTH + 1), sign_compressed(b'a' * (MAX_COMPRESSED_BYTES + 1))):
             with self.assertRaises(ProtocolError):
                 parse_path(path, KEYS)
 
@@ -134,8 +141,7 @@ class ImageProtocolTests(unittest.TestCase):
     def test_rejects_truncated_invalid_concatenated_and_suffixed_streams(self):
         raw = json.dumps({'r': [[0, DCR]], 't': AT}, sort_keys=True, separators=(',', ':')).encode()
         compressed = zlib.compress(raw)
-        for data in (b'not zlib', compressed[:-1], compressed + zlib.compress(b'{}'),
-                     compressed + b'junk'):
+        for data in (b'not zlib', compressed[:-1], compressed + zlib.compress(b'{}'), compressed + b'junk'):
             with self.subTest(data=data[:8]):
                 with self.assertRaises(ProtocolError):
                     parse_path(sign_compressed(data), KEYS)
@@ -153,10 +159,13 @@ class ImageProtocolTests(unittest.TestCase):
         # A 32-byte signature has two unused low bits in its last base64 digit.
         alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
         alternate = alphabet[alphabet.index(signature[-1]) + 1]
-        for filename in (f'{payload}=.{signature}.png', f'{payload}.{signature}=.png',
-                         f'{payload}.{signature[:-1]}{alternate}.png',
-                         f'{payload}.{signature[:-1]}.png',
-                         f'{payload}.{signature.replace(signature[0], "+", 1)}.png'):
+        for filename in (
+            f'{payload}=.{signature}.png',
+            f'{payload}.{signature}=.png',
+            f'{payload}.{signature[:-1]}{alternate}.png',
+            f'{payload}.{signature[:-1]}.png',
+            f'{payload}.{signature.replace(signature[0], "+", 1)}.png',
+        ):
             with self.subTest(filename=filename):
                 with self.assertRaises(ProtocolError):
                     parse_path(prefix + '/' + filename, KEYS)
@@ -191,8 +200,7 @@ class ImageProtocolTests(unittest.TestCase):
             parse_path(sign_json({'r': [[1, DCR]], 't': MAX_TIMESTAMP_MS}), KEYS)
 
     def test_rejects_nan_infinity_bad_utf8_and_excessive_nesting(self):
-        for raw in (b'{"r":[],"t":NaN}', b'{"r":[],"t":Infinity}',
-                    b'\xff', b'[' * 1100 + b'0' + b']' * 1100):
+        for raw in (b'{"r":[],"t":NaN}', b'{"r":[],"t":Infinity}', b'\xff', b'[' * 1100 + b'0' + b']' * 1100):
             with self.subTest(raw=raw[:30]):
                 with self.assertRaises(ProtocolError):
                     parse_path(sign_raw(raw), KEYS)
@@ -219,8 +227,7 @@ class ImageProtocolTests(unittest.TestCase):
             with self.subTest(records=records):
                 with self.assertRaises(ProtocolError):
                     make_path(records, 'k1', KEY)
-        for payload in ([], None, {'r': {}, 't': AT}, {'r': [[0, DCR, 1]], 't': AT},
-                        {'r': [DCR], 't': AT}):
+        for payload in ([], None, {'r': {}, 't': AT}, {'r': [[0, DCR, 1]], 't': AT}, {'r': [DCR], 't': AT}):
             with self.assertRaises(ProtocolError):
                 parse_path(sign_json(payload), KEYS)
 
@@ -248,9 +255,16 @@ class ImageProtocolTests(unittest.TestCase):
                 self.assertEqual(parse_path(make_path(records, 'k1', KEY), KEYS), tuple(records))
 
     def test_nmea_format_checksum_and_ascii_are_checked(self):
-        sentences = [DCR + '\n', DCR.replace('$QZQSM', '$GPGGA'), DCR[:-2] + '00',
-                     DCR.replace(',55,', ',5,'), DCR.replace(',55,', ',５５,'),
-                     DCR.replace('C6AF', 'G6AF'), None, DCR.encode()]
+        sentences = [
+            DCR + '\n',
+            DCR.replace('$QZQSM', '$GPGGA'),
+            DCR[:-2] + '00',
+            DCR.replace(',55,', ',5,'),
+            DCR.replace(',55,', ',５５,'),
+            DCR.replace('C6AF', 'G6AF'),
+            None,
+            DCR.encode(),
+        ]
         for sentence in sentences:
             with self.subTest(sentence=sentence):
                 with self.assertRaises(ProtocolError):
@@ -275,10 +289,20 @@ class ImageProtocolTests(unittest.TestCase):
         self.assertEqual(parse_path(make_path([(DCR, AT)], 'old-2', b'o' * 32), keys), ((DCR, AT),))
 
     def test_invalid_key_configuration_never_returns_partial_keyring(self):
-        cases = ['{}', 'null', '[]', '{', '{"k1":"' + KEY.hex() + '","k1":"' + KEY.hex() + '"}',
-                 json.dumps({'k1': 'a' * 63}), json.dumps({'k1': 'g' * 64}),
-                 json.dumps({'unsafe/key': KEY.hex()}), json.dumps({'k1': 123}),
-                 json.dumps({'k1': KEY.hex(), 'broken': 'abc'}), ' ' * 65537, None]
+        cases = [
+            '{}',
+            'null',
+            '[]',
+            '{',
+            '{"k1":"' + KEY.hex() + '","k1":"' + KEY.hex() + '"}',
+            json.dumps({'k1': 'a' * 63}),
+            json.dumps({'k1': 'g' * 64}),
+            json.dumps({'unsafe/key': KEY.hex()}),
+            json.dumps({'k1': 123}),
+            json.dumps({'k1': KEY.hex(), 'broken': 'abc'}),
+            ' ' * 65537,
+            None,
+        ]
         for value in cases:
             with self.subTest(value=str(value)[:60]):
                 with self.assertRaises(ProtocolError):

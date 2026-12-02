@@ -14,16 +14,18 @@ import zlib
 from tools.preview.gallery_compare import attach_comparison, load_baseline
 
 
-PNG = base64.b64decode(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
-    '+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
 NMEA = '$QZQSM,56,C6ADE5A5990002580100008004619010EC80F511B200000000000012D31A380*0C'
-CONDITIONS = {'images_enabled': True, 'history': 'empty',
-              'input_timing': 'same_virtual_time_in_input_order', 'collection_wait_seconds': 180}
+CONDITIONS = {
+    'images_enabled': True,
+    'history': 'empty',
+    'input_timing': 'same_virtual_time_in_input_order',
+    'collection_wait_seconds': 180,
+}
 
 
 def chunk(kind, data):
-    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
 
 
 OTHER_PNG = PNG[:-12] + chunk(b'tEXt', b'comment\x00another image') + PNG[-12:]
@@ -45,25 +47,50 @@ class GalleryCompareTests(unittest.TestCase):
         (directory / 'images').mkdir()
         (directory / 'records').mkdir()
         (directory / 'LICENSE.azarashi').write_text('MIT License\nFixture license\n')
-        manifest = {'schema_version': 1, 'renderer': 'preview', 'error_count': 0,
-                    'source_license_path': 'LICENSE.azarashi', 'commit': 'a' * 40,
-                    'working_tree': False, 'cases': []}
+        manifest = {
+            'schema_version': 1,
+            'renderer': 'preview',
+            'error_count': 0,
+            'source_license_path': 'LICENSE.azarashi',
+            'commit': 'a' * 40,
+            'working_tree': False,
+            'cases': [],
+        }
         if posts:
             manifest['post_preview'] = deepcopy(CONDITIONS)
         for slug in slugs:
             data = [{'nmea': NMEA, 'received_ms': 1794228531340}]
             (directory / 'records' / (slug + '.json')).write_text(json.dumps(data))
             (directory / 'images' / (slug + '.png')).write_bytes(png)
-            image = {'path': f'images/{slug}.png', 'sha256': hashlib.sha256(png).hexdigest(),
-                     'width': 1, 'height': 1, 'kind': 'map', 'version': 'preview',
-                     'decision': {'mode': 'map', 'reasons': []}}
-            case = {'slug': slug, 'title': '台風の例', 'category': 'Typhoon', 'record_count': 1,
-                    'records_path': f'records/{slug}.json', 'source_sha256': 'b' * 64,
-                    'images': {'preview': image}}
+            image = {
+                'path': f'images/{slug}.png',
+                'sha256': hashlib.sha256(png).hexdigest(),
+                'width': 1,
+                'height': 1,
+                'kind': 'map',
+                'version': 'preview',
+                'decision': {'mode': 'map', 'reasons': []},
+            }
+            case = {
+                'slug': slug,
+                'title': '台風の例',
+                'category': 'Typhoon',
+                'record_count': 1,
+                'records_path': f'records/{slug}.json',
+                'source_sha256': 'b' * 64,
+                'images': {'preview': image},
+            }
             if posts:
-                case['posts'] = [{'text': '本文\n---\nNMEA: ' + NMEA, 'record_indexes': [0],
-                                  'record_count': 1, 'kind': 'typhoon', 'image_enabled': True,
-                                  'images': {'preview': deepcopy(image)}}]
+                case['posts'] = [
+                    {
+                        'text': '本文\n---\nNMEA: ' + NMEA,
+                        'record_indexes': [0],
+                        'record_count': 1,
+                        'kind': 'typhoon',
+                        'image_enabled': True,
+                        'images': {'preview': deepcopy(image)},
+                    }
+                ]
             manifest['cases'].append(case)
         self.save(directory, manifest)
         return manifest
@@ -82,8 +109,7 @@ class GalleryCompareTests(unittest.TestCase):
     def test_identical_previews_and_posts_are_unchanged_and_snapshot_is_self_contained(self):
         old = self.gallery(self.old)
         new = self.gallery(self.new)
-        before = {str(path.relative_to(self.old)): path.read_bytes()
-                  for path in self.old.rglob('*') if path.is_file()}
+        before = {str(path.relative_to(self.old)): path.read_bytes() for path in self.old.rglob('*') if path.is_file()}
         result = self.compare(new=new)
         self.assertIs(result, new)
         comparison = result['cases'][0]['comparison']
@@ -100,8 +126,10 @@ class GalleryCompareTests(unittest.TestCase):
         self.assertNotIn('comparison', snapshot['cases'][0])
         self.assertNotIn('baseline', snapshot)
         self.assertEqual(snapshot['cases'][0]['title'], old['cases'][0]['title'])
-        self.assertEqual(before, {str(path.relative_to(self.old)): path.read_bytes()
-                                 for path in self.old.rglob('*') if path.is_file()})
+        self.assertEqual(
+            before,
+            {str(path.relative_to(self.old)): path.read_bytes() for path in self.old.rglob('*') if path.is_file()},
+        )
 
     def test_title_and_source_metadata_changes_do_not_change_input_identity(self):
         old = self.gallery(self.old)
@@ -148,8 +176,9 @@ class GalleryCompareTests(unittest.TestCase):
         previous_image = comparison['previous']['posts'][1]['images']['preview']
         self.assertEqual((self.new / previous_image['path']).read_bytes(), OTHER_PNG)
         snapshot = load_baseline(self.new / 'baseline').manifest
-        self.assertEqual(snapshot['cases'][0]['posts'][1]['images']['preview']['sha256'],
-                         hashlib.sha256(OTHER_PNG).hexdigest())
+        self.assertEqual(
+            snapshot['cases'][0]['posts'][1]['images']['preview']['sha256'], hashlib.sha256(OTHER_PNG).hexdigest()
+        )
         self.assertEqual(len(list((self.new / 'baseline' / 'images').iterdir())), 2)
 
     def test_reason_order_is_ignored_but_absent_reason_history_is_not_empty(self):
@@ -178,7 +207,11 @@ class GalleryCompareTests(unittest.TestCase):
                     old['cases'][0]['cancel_reference_path'] = 'records/reference.json'
                 else:
                     original = [{'nmea': NMEA, 'received_ms': 1000}, {'nmea': NMEA, 'received_ms': 2000}]
-                    changed = list(reversed(original)) if change == 'order' else [*original[:1], {'nmea': NMEA, 'received_ms': 2001}]
+                    changed = (
+                        list(reversed(original))
+                        if change == 'order'
+                        else [*original[:1], {'nmea': NMEA, 'received_ms': 2001}]
+                    )
                     for root, manifest, rows in ((self.old, old, original), (self.new, new, changed)):
                         (root / manifest['cases'][0]['records_path']).write_text(json.dumps(rows))
                         manifest['cases'][0]['record_count'] = 2
@@ -187,8 +220,11 @@ class GalleryCompareTests(unittest.TestCase):
                     self.assertEqual(result['cases'][0]['comparison'][view]['status'], 'input_changed')
 
     def test_post_text_structure_and_scenario_changes_are_distinguished(self):
-        for change, code, status in (('text', 'text', 'changed'), ('structure', 'structure', 'changed'),
-                                     ('conditions', 'conditions', 'input_changed')):
+        for change, code, status in (
+            ('text', 'text', 'changed'),
+            ('structure', 'structure', 'changed'),
+            ('conditions', 'conditions', 'input_changed'),
+        ):
             with self.subTest(change=change), tempfile.TemporaryDirectory(dir=self.root) as directory:
                 self.old, self.new = Path(directory) / 'old', Path(directory) / 'new'
                 self.gallery(self.old)
@@ -276,7 +312,13 @@ class GalleryCompareTests(unittest.TestCase):
                 elif change == 'digest':
                     path.write_bytes(OTHER_PNG)
                 else:
-                    data = b'not a PNG' if change == 'header' else PNG[:-2] if change == 'truncated' else PNG[:29] + b'xxxx' + PNG[33:]
+                    data = (
+                        b'not a PNG'
+                        if change == 'header'
+                        else PNG[:-2]
+                        if change == 'truncated'
+                        else PNG[:29] + b'xxxx' + PNG[33:]
+                    )
                     path.write_bytes(data)
                     image['sha256'] = hashlib.sha256(data).hexdigest()
                 self.save(old_path, old)
@@ -285,9 +327,16 @@ class GalleryCompareTests(unittest.TestCase):
                 self.assertFalse((Path(directory) / 'output').exists())
 
     def test_unsafe_paths_symlinked_children_and_arbitrary_file_kinds_are_rejected(self):
-        for path in ('../secret.json', '/tmp/secret.json', 'https://example.com/records.json',
-                     'records/../sample.json', 'records//sample.json', 'records\\sample.json',
-                     'records/%2e%2e/secret.json', 'manifest.json'):
+        for path in (
+            '../secret.json',
+            '/tmp/secret.json',
+            'https://example.com/records.json',
+            'records/../sample.json',
+            'records//sample.json',
+            'records\\sample.json',
+            'records/%2e%2e/secret.json',
+            'manifest.json',
+        ):
             with self.subTest(path=path), tempfile.TemporaryDirectory(dir=self.root) as directory:
                 root = Path(directory) / 'old'
                 old = self.gallery(root)
@@ -338,8 +387,10 @@ class GalleryCompareTests(unittest.TestCase):
     def test_no_repository_network_or_rendering_dependency_and_existing_copy_is_preserved(self):
         self.gallery(self.old)
         new = self.gallery(self.new)
-        with patch('socket.socket', side_effect=AssertionError('No network')), \
-                patch('subprocess.run', side_effect=AssertionError('No Git or subprocess')):
+        with (
+            patch('socket.socket', side_effect=AssertionError('No network')),
+            patch('subprocess.run', side_effect=AssertionError('No Git or subprocess')),
+        ):
             baseline = load_baseline(self.old)
             attach_comparison(new, baseline, self.new)
             marker = self.new / 'baseline' / 'keep'
@@ -385,8 +436,10 @@ class GalleryCompareTests(unittest.TestCase):
                 self.assertEqual(comparison[changed]['changes'], ['alt'])
                 other = 'posts' if changed == 'images' else 'images'
                 self.assertEqual(comparison[other]['status'], 'unchanged')
-                self.assertEqual(new['cases'][0]['images']['preview']['sha256'],
-                                 comparison['previous']['images']['preview']['sha256'])
+                self.assertEqual(
+                    new['cases'][0]['images']['preview']['sha256'],
+                    comparison['previous']['images']['preview']['sha256'],
+                )
 
     def test_alt_recording_changes_preserve_png_comparability_in_both_directions(self):
         for recorded in ('old', 'new'):
@@ -431,9 +484,13 @@ class GalleryCompareTests(unittest.TestCase):
             if place == 'error':
                 case['images']['preview'] = {'version': 'preview', 'error': 'Rendering failed'}
             return case['images']['preview']
+
         for invalid in ('', ' \n\t', None, 0, False, [], {}):
             for place in ('case', 'post', 'published', 'error'):
-                with self.subTest(invalid=invalid, place=place), tempfile.TemporaryDirectory(dir=self.root) as directory:
+                with (
+                    self.subTest(invalid=invalid, place=place),
+                    tempfile.TemporaryDirectory(dir=self.root) as directory,
+                ):
                     old_path, new_path = Path(directory) / 'old', Path(directory) / 'new'
                     old, new = self.gallery(old_path), self.gallery(new_path)
                     target(old, place)['alt'] = invalid
@@ -483,8 +540,9 @@ class GalleryCompareTests(unittest.TestCase):
                 old, new = self.gallery(self.old), self.gallery(self.new)
                 for root, manifest in ((self.old, old), (self.new, new)):
                     case = manifest['cases'][0]
-                    (root / case['records_path']).write_text(json.dumps([
-                        {'nmea': NMEA, 'received_ms': 1000}, {'nmea': NMEA, 'received_ms': 2000}]))
+                    (root / case['records_path']).write_text(
+                        json.dumps([{'nmea': NMEA, 'received_ms': 1000}, {'nmea': NMEA, 'received_ms': 2000}])
+                    )
                     case['record_count'] = 2
                     case['posts'][0].update(record_indexes=[0, 1], record_count=2)
                 if changed == 'case':
@@ -537,24 +595,32 @@ class GalleryCompareTests(unittest.TestCase):
         self.assertEqual(snapshot['cases'][0]['posts'][0]['text_only_slots'], ['preview'])
 
     def test_invalid_optional_selection_and_capability_fields_are_rejected_before_copying(self):
-        changes = [
-            ('preview_record_indexes', value) for value in ([], [True], [-1], [2], [0, 0], None, '0')
-        ] + [
-            ('image_record_indexes', value) for value in ([], [True], [-1], [2], [0, 0], None, '0', [1])
-        ] + [
-            ('text_only_slots', value) for value in (None, 'published', ['unknown'], ['published', 'published'], ['preview'])
-        ] + [('nankai_topic_images', value) for value in (None, 1, 'true')]
+        changes = (
+            [('preview_record_indexes', value) for value in ([], [True], [-1], [2], [0, 0], None, '0')]
+            + [('image_record_indexes', value) for value in ([], [True], [-1], [2], [0, 0], None, '0', [1])]
+            + [
+                ('text_only_slots', value)
+                for value in (None, 'published', ['unknown'], ['published', 'published'], ['preview'])
+            ]
+            + [('nankai_topic_images', value) for value in (None, 1, 'true')]
+        )
         for field, value in changes:
             with self.subTest(field=field, value=value), tempfile.TemporaryDirectory(dir=self.root) as directory:
                 old_path, new_path = Path(directory) / 'old', Path(directory) / 'new'
                 old, new = self.gallery(old_path), self.gallery(new_path)
                 case = old['cases'][0]
                 # Index 1 is valid for the case but absent from its single post.
-                (old_path / case['records_path']).write_text(json.dumps([
-                    {'nmea': NMEA, 'received_ms': 1000}, {'nmea': NMEA, 'received_ms': 2000}]))
+                (old_path / case['records_path']).write_text(
+                    json.dumps([{'nmea': NMEA, 'received_ms': 1000}, {'nmea': NMEA, 'received_ms': 2000}])
+                )
                 case['record_count'] = 2
-                owner = (case if field == 'preview_record_indexes' else old['post_preview']
-                         if field == 'nankai_topic_images' else case['posts'][0])
+                owner = (
+                    case
+                    if field == 'preview_record_indexes'
+                    else old['post_preview']
+                    if field == 'nankai_topic_images'
+                    else case['posts'][0]
+                )
                 owner[field] = value
                 self.save(old_path, old)
                 with self.assertRaises(ValueError):
@@ -564,8 +630,13 @@ class GalleryCompareTests(unittest.TestCase):
                 baseline = load_baseline(old_path)
                 new['cases'][0] = deepcopy(case)
                 (new_path / case['records_path']).write_bytes((old_path / case['records_path']).read_bytes())
-                new_owner = (new['cases'][0] if field == 'preview_record_indexes' else new['post_preview']
-                             if field == 'nankai_topic_images' else new['cases'][0]['posts'][0])
+                new_owner = (
+                    new['cases'][0]
+                    if field == 'preview_record_indexes'
+                    else new['post_preview']
+                    if field == 'nankai_topic_images'
+                    else new['cases'][0]['posts'][0]
+                )
                 new_owner[field] = value
                 with self.assertRaises(ValueError):
                     attach_comparison(new, baseline, new_path)

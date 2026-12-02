@@ -42,6 +42,7 @@ def pixels(data):
     from io import BytesIO
 
     from PIL import Image
+
     with Image.open(BytesIO(data)) as image:
         image.load()
         with image.convert('RGBA') as rgba:
@@ -87,8 +88,9 @@ def worker(plan_path, output, *, variant=None, identifier=None, repeats=3):
             hashes = []
             for _ in range(1 + repeats if variant else 1):
                 started = time.perf_counter()
-                image = render(item['records'], variant=variant or 'direct-webp',
-                               cancel_reference=item['cancel_reference'] or None)
+                image = render(
+                    item['records'], variant=variant or 'direct-webp', cancel_reference=item['cancel_reference'] or None
+                )
                 elapsed = (time.perf_counter() - started) * 1000
                 live = sum(reference() is not None for reference in renderer_refs)
                 if live:
@@ -104,36 +106,58 @@ def worker(plan_path, output, *, variant=None, identifier=None, repeats=3):
                 if variant == 'png' and image.data != png:
                     raise AssertionError('Original PNG bytes changed: ' + name)
                 hashes.append(digest(image.data))
-                samples.append({'render_ms': elapsed, 'stages': image.stages,
-                                'live_renderers': live, **rss()})
+                samples.append({'render_ms': elapsed, 'stages': image.stages, 'live_renderers': live, **rss()})
             if len(set(hashes)) != 1:
                 raise AssertionError('Encoding bytes vary between repeated renders: ' + name)
             extension = 'png' if variant == 'png' else 'webp'
             (output / (name + '.' + extension)).write_bytes(image.data)
-            row = {'id': name, 'variant': variant or 'direct-webp', 'pixel_exact': True,
-                   'decision_exact': True, 'bytes': len(image.data), 'png_bytes': len(png),
-                   'sha256': hashes[0], 'samples': samples, 'usages': item['usages']}
+            row = {
+                'id': name,
+                'variant': variant or 'direct-webp',
+                'pixel_exact': True,
+                'decision_exact': True,
+                'bytes': len(image.data),
+                'png_bytes': len(png),
+                'sha256': hashes[0],
+                'samples': samples,
+                'usages': item['usages'],
+            }
             if variant:
-                row.update(cold_render_ms=samples[0]['render_ms'],
-                           warm_render_ms=distribution([s['render_ms'] for s in samples[1:]]))
+                row.update(
+                    cold_render_ms=samples[0]['render_ms'],
+                    warm_render_ms=distribution([s['render_ms'] for s in samples[1:]]),
+                )
             else:
                 converted, stages = transcode_png(png)
                 fmt, converted_size, converted_rgba = pixels(converted)
                 if fmt != 'WEBP' or (converted_size, converted_rgba) != (size, rgba):
                     raise AssertionError('PNG transcode pixels changed: ' + name)
                 (output / (name + '-transcoded.webp')).write_bytes(converted)
-                row.update(transcoded_bytes=len(converted), transcode_stages=stages,
-                           transcoded_sha256=digest(converted), same_webp_bytes=converted == image.data)
+                row.update(
+                    transcoded_bytes=len(converted),
+                    transcode_stages=stages,
+                    transcoded_sha256=digest(converted),
+                    same_webp_bytes=converted == image.data,
+                )
             result['results'].append(row)
             result['memory'] = rss()
             write(output / 'result.json', result)
-            print(json.dumps({'id': name, 'variant': row['variant'], 'verified': len(result['results']),
-                              'bytes': row['bytes'], 'pixel_exact': True}), flush=True)
+            print(
+                json.dumps(
+                    {
+                        'id': name,
+                        'variant': row['variant'],
+                        'verified': len(result['results']),
+                        'bytes': row['bytes'],
+                        'pixel_exact': True,
+                    }
+                ),
+                flush=True,
+            )
     return result
 
 
-def generate(output, *, baseline, gallery, selected_cases=None, timing_cases=TIMING_CASES,
-             repeats=3, timeout=900):
+def generate(output, *, baseline, gallery, selected_cases=None, timing_cases=TIMING_CASES, repeats=3, timeout=900):
     if type(repeats) is not int or not 1 <= repeats <= 10:
         raise ValueError('repeats must be an integer from 1 to 10')
     if type(timeout) is not int or not 1 <= timeout <= 3600:
@@ -162,44 +186,80 @@ def generate(output, *, baseline, gallery, selected_cases=None, timing_cases=TIM
     if any(name not in known for name in timing_cases):
         raise ValueError('Timing cases must be present in selected workloads')
     output.mkdir(parents=True)
-    plan = {'baseline': str(baseline), 'inputs': items,
-            'baseline_manifest_sha256': digest((baseline / 'manifest.json').read_bytes()),
-            'gallery_manifest_sha256': digest((gallery / 'manifest.json').read_bytes())}
+    plan = {
+        'baseline': str(baseline),
+        'inputs': items,
+        'baseline_manifest_sha256': digest((baseline / 'manifest.json').read_bytes()),
+        'gallery_manifest_sha256': digest((gallery / 'manifest.json').read_bytes()),
+    }
     write(output / 'plan.json', plan)
-    report = {'kind': 'offline-webp-adoption-probe', 'profile': {
-        'lossless': True, 'quality': 100, 'method': 4, 'exact': True},
-        'settings': {'warm_repeats': repeats, 'timing_scope': 'full render including encoding and cleanup',
-                     'excluded': 'pixel/hash comparisons, RSS inspection',
-                     'import_scope': 'helper and Matplotlib preloaded; first timed call includes lazy preview import',
-                     'workers': 'fresh process and font cache; serial; rotated variant order',
-                     'corpus': 'one process, direct WebP plus transcode of saved approved PNGs',
-                     'forced_gc': False}, 'timings': [], 'error': None}
+    report = {
+        'kind': 'offline-webp-adoption-probe',
+        'profile': {'lossless': True, 'quality': 100, 'method': 4, 'exact': True},
+        'settings': {
+            'warm_repeats': repeats,
+            'timing_scope': 'full render including encoding and cleanup',
+            'excluded': 'pixel/hash comparisons, RSS inspection',
+            'import_scope': 'helper and Matplotlib preloaded; first timed call includes lazy preview import',
+            'workers': 'fresh process and font cache; serial; rotated variant order',
+            'corpus': 'one process, direct WebP plus transcode of saved approved PNGs',
+            'forced_gc': False,
+        },
+        'timings': [],
+        'error': None,
+    }
     try:
         for index, name in enumerate(timing_cases):
-            order = VARIANTS[index % 3:] + VARIANTS[:index % 3]
+            order = VARIANTS[index % 3 :] + VARIANTS[: index % 3]
             for variant in order:
                 target = output / 'timings' / (name + '-' + variant)
-                command = [sys.executable, '-B', str(Path(__file__).resolve()), '--worker',
-                           '--plan', str(output / 'plan.json'), '--output', str(target),
-                           '--variant', variant, '--identifier', name, '--repeats', str(repeats)]
+                command = [
+                    sys.executable,
+                    '-B',
+                    str(Path(__file__).resolve()),
+                    '--worker',
+                    '--plan',
+                    str(output / 'plan.json'),
+                    '--output',
+                    str(target),
+                    '--variant',
+                    variant,
+                    '--identifier',
+                    name,
+                    '--repeats',
+                    str(repeats),
+                ]
                 print('Measuring ' + name + ': ' + variant, flush=True)
                 with tempfile.TemporaryDirectory(prefix='webp-fonts-') as fonts:
-                    subprocess.run(command, check=True, timeout=timeout,
-                                   env=dict(os.environ, MPLCONFIGDIR=fonts))
+                    subprocess.run(command, check=True, timeout=timeout, env=dict(os.environ, MPLCONFIGDIR=fonts))
                 result = json.loads((target / 'result.json').read_text())
                 report['environment'] = result['environment']
                 report['timings'].append(result)
                 write(output / 'manifest.json', report)
         with tempfile.TemporaryDirectory(prefix='webp-corpus-fonts-') as fonts:
-            subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()), '--worker',
-                            '--plan', str(output / 'plan.json'), '--output', str(output / 'corpus')],
-                           check=True, timeout=timeout, env=dict(os.environ, MPLCONFIGDIR=fonts))
+            subprocess.run(
+                [
+                    sys.executable,
+                    '-B',
+                    str(Path(__file__).resolve()),
+                    '--worker',
+                    '--plan',
+                    str(output / 'plan.json'),
+                    '--output',
+                    str(output / 'corpus'),
+                ],
+                check=True,
+                timeout=timeout,
+                env=dict(os.environ, MPLCONFIGDIR=fonts),
+            )
         report['corpus'] = json.loads((output / 'corpus/result.json').read_text())
         report['verified_inputs'] = len(report['corpus']['results'])
         report['verified_gallery_usages'] = sum(len(row['usages']) for row in report['corpus']['results'])
         with (output / 'results.csv').open('x', newline='') as stream:
-            writer = csv.DictWriter(stream, fieldnames=('id', 'png_bytes', 'bytes', 'transcoded_bytes',
-                                                       'pixel_exact', 'same_webp_bytes', 'sha256'))
+            writer = csv.DictWriter(
+                stream,
+                fieldnames=('id', 'png_bytes', 'bytes', 'transcoded_bytes', 'pixel_exact', 'same_webp_bytes', 'sha256'),
+            )
             writer.writeheader()
             for row in report['corpus']['results']:
                 writer.writerow({key: row[key] for key in writer.fieldnames})
@@ -228,9 +288,15 @@ def main():
     if args.worker:
         worker(args.plan, args.output, variant=args.variant, identifier=args.identifier, repeats=args.repeats)
     else:
-        generate(args.output.absolute(), baseline=args.baseline.absolute(), gallery=args.gallery.absolute(),
-                 selected_cases=args.case, timing_cases=args.timing_case or TIMING_CASES,
-                 repeats=args.repeats, timeout=args.timeout)
+        generate(
+            args.output.absolute(),
+            baseline=args.baseline.absolute(),
+            gallery=args.gallery.absolute(),
+            selected_cases=args.case,
+            timing_cases=args.timing_case or TIMING_CASES,
+            repeats=args.repeats,
+            timeout=args.timeout,
+        )
 
 
 if __name__ == '__main__':

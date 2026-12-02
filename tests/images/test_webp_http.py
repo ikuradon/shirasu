@@ -33,8 +33,9 @@ class WebPHTTPTests(unittest.TestCase):
         self.enterContext(patch.object(protocol, 'WEBP_VERSIONS', ('v5',)))
         self.enterContext(patch.object(app_module, 'SUPPORTED_VERSIONS', versions))
         self.enterContext(patch.object(app_module, 'WEBP_VERSIONS', ('v5',)))
-        self.enterContext(patch.object(app_module, 'RENDERERS', {
-            'v1': self.renderer.__name__, 'v5': self.renderer.__name__}))
+        self.enterContext(
+            patch.object(app_module, 'RENDERERS', {'v1': self.renderer.__name__, 'v5': self.renderer.__name__})
+        )
         self.enterContext(patch.dict('os.environ', {'SHIRASU_IMAGE_KEYS': json.dumps({'k1': KEY.hex()})}))
         self.png_path = protocol.make_path(RECORDS, 'k1', KEY, version='v5')
         self.webp_path = protocol.make_path(RECORDS, 'k1', KEY, version='v5', encoding='w1')
@@ -45,8 +46,9 @@ class WebPHTTPTests(unittest.TestCase):
         def start_response(status, headers):
             response.update(status=status, headers=dict(headers))
 
-        response['body'] = b''.join(app_module.app({
-            'REQUEST_METHOD': 'GET', 'PATH_INFO': path, 'QUERY_STRING': '', **environ}, start_response))
+        response['body'] = b''.join(
+            app_module.app({'REQUEST_METHOD': 'GET', 'PATH_INFO': path, 'QUERY_STRING': '', **environ}, start_response)
+        )
         return response
 
     def test_get_head_and_conditional_responses_use_actual_webp_bytes(self):
@@ -65,8 +67,7 @@ class WebPHTTPTests(unittest.TestCase):
         self.assertEqual(head['headers'], get['headers'])
         self.assertEqual(head['body'], b'')
         for method in ('GET', 'HEAD'):
-            unchanged = self.request(self.webp_path, REQUEST_METHOD=method,
-                                     HTTP_IF_NONE_MATCH=get['headers']['ETag'])
+            unchanged = self.request(self.webp_path, REQUEST_METHOD=method, HTTP_IF_NONE_MATCH=get['headers']['ETag'])
             self.assertEqual(unchanged['status'], '304 Not Modified')
             self.assertEqual(unchanged['body'], b'')
             self.assertEqual(unchanged['headers']['Content-Type'], 'image/webp')
@@ -88,10 +89,12 @@ class WebPHTTPTests(unittest.TestCase):
         self.assertEqual(self.request(old)['body'], PNG)
 
     def test_tampered_routes_fail_before_decompression_or_rendering(self):
-        invalid = (self.webp_path.replace('.w1.webp', '.png'),
-                   self.png_path[:-4] + '.w1.webp',
-                   self.webp_path.replace('.w1.', '.w2.'),
-                   self.webp_path.replace('/v5/', '/v1/'))
+        invalid = (
+            self.webp_path.replace('.w1.webp', '.png'),
+            self.png_path[:-4] + '.w1.webp',
+            self.webp_path.replace('.w1.', '.w2.'),
+            self.webp_path.replace('/v5/', '/v1/'),
+        )
         with patch.object(protocol.zlib, 'decompressobj', side_effect=AssertionError('No expansion')):
             for path in invalid:
                 with self.subTest(path=path):
@@ -117,8 +120,10 @@ class WebPHTTPTests(unittest.TestCase):
                 self.assertEqual(response['headers']['Cache-Control'], 'no-store')
                 self.assertNotIn('ETag', response['headers'])
                 self.assertFalse(response['body'].startswith(b'\x89PNG'))
-        for error, status in ((RuntimeError('private encoder failure'), '503 Service Unavailable'),
-                              (ValueError('private report failure'), '400 Bad Request')):
+        for error, status in (
+            (RuntimeError('private encoder failure'), '503 Service Unavailable'),
+            (ValueError('private report failure'), '400 Bad Request'),
+        ):
             self.renderer.render_webp.side_effect = error
             response = self.request(self.webp_path)
             self.assertEqual(response['status'], status)
@@ -134,8 +139,10 @@ class WebPHTTPTests(unittest.TestCase):
             self.assertEqual(self.request('/healthz')['status'], '200 OK')
 
     def test_queries_methods_and_unregistered_generation_keep_error_contract(self):
-        for environ, status in (({'QUERY_STRING': 'quality=0'}, '400 Bad Request'),
-                                ({'REQUEST_METHOD': 'POST'}, '405 Method Not Allowed')):
+        for environ, status in (
+            ({'QUERY_STRING': 'quality=0'}, '400 Bad Request'),
+            ({'REQUEST_METHOD': 'POST'}, '405 Method Not Allowed'),
+        ):
             response = self.request(self.webp_path, **environ)
             self.assertEqual(response['status'], status)
             self.assertEqual(response['headers']['Cache-Control'], 'no-store')

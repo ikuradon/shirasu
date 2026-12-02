@@ -39,8 +39,7 @@ def _rivers():
     verify_assets()
     decoder = zlib.decompressobj()
     raw = decoder.decompress((ASSETS / 'flood.geojson.zlib').read_bytes(), MAX_GEOMETRY_BYTES + 1)
-    if (len(raw) > MAX_GEOMETRY_BYTES or not decoder.eof
-            or decoder.unused_data or decoder.unconsumed_tail):
+    if len(raw) > MAX_GEOMETRY_BYTES or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
         raise RuntimeError('Invalid compressed flood geometry')
     collection = json.loads(raw)
     if collection.get('type') != 'FeatureCollection' or not isinstance(collection.get('features'), list):
@@ -48,9 +47,15 @@ def _rivers():
     features = {}
     for feature in collection['features']:
         code = feature.get('properties', {}).get('code')
-        if (feature.get('type') != 'Feature' or not isinstance(code, str)
-                or len(code) != 12 or not code.isascii() or not code.isdecimal()
-                or int(code) <= 0 or int(code) in features):
+        if (
+            feature.get('type') != 'Feature'
+            or not isinstance(code, str)
+            or len(code) != 12
+            or not code.isascii()
+            or not code.isdecimal()
+            or int(code) <= 0
+            or int(code) in features
+        ):
             raise RuntimeError('Invalid or duplicated flood forecast code')
         # Validate all parts, not just the line picked as a label anchor.
         _parts(feature)
@@ -63,7 +68,7 @@ def _rivers():
 def _parts(feature):
     # The shared line decoder retains disconnected parts and validates finite
     # geographic coordinates. Japanese reaches share a single longitude frame.
-    parts = layout._geometry(feature, 'tsunami', 139.)
+    parts = layout._geometry(feature, 'tsunami', 139.0)
     if any(not np.any(np.linalg.norm(np.diff(part, axis=0), axis=1) > 0) for part in parts):
         raise ValueError('Degenerate flood flow line')
     return parts
@@ -90,8 +95,7 @@ def _check_shared_segments(feature, level, levels):
     touching endpoints and duplicate zero-length vertices are not overlaps.
     """
     geometry = feature['geometry']
-    lines = ([geometry['coordinates']] if geometry['type'] == 'LineString'
-             else geometry['coordinates'])
+    lines = [geometry['coordinates']] if geometry['type'] == 'LineString' else geometry['coordinates']
     for line in lines:
         for start, end in zip(line[:-1], line[1:], strict=True):
             segment = tuple(sorted((tuple(start), tuple(end))))

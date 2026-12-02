@@ -27,9 +27,10 @@ KEY = bytes(range(32))
 
 def pages_for(text, *, serial=5):
     content = text.encode('utf-8')
-    chunks = [content[offset:offset + 18] for offset in range(0, len(content), 18)]
-    return tuple(nankai_page(chunk, number=index + 1, total=len(chunks), serial=serial)
-                 for index, chunk in enumerate(chunks))
+    chunks = [content[offset : offset + 18] for offset in range(0, len(content), 18)]
+    return tuple(
+        nankai_page(chunk, number=index + 1, total=len(chunks), serial=serial) for index, chunk in enumerate(chunks)
+    )
 
 
 class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
@@ -41,8 +42,9 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.clock = service_helpers.Clock()
         self.nostr = service_helpers.fake_nostr()
         self.publisher = ImagePublisher('https://images.example.test', 'topic', KEY)
-        self.images = SimpleNamespace(url=Mock(side_effect=self.publisher.url), mime='image/png',
-                                      supports_nankai_topic=True)
+        self.images = SimpleNamespace(
+            url=Mock(side_effect=self.publisher.url), mime='image/png', supports_nankai_topic=True
+        )
         self.outbox = Outbox(self.path, self.nostr.identity)
         self.addCleanup(lambda: self.outbox.close())
         self.stop = asyncio.Event()
@@ -65,7 +67,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event) + tags)
         self.assertEqual(len(tags), 1)
         self.assertEqual(tags[0][0], 'imeta')
-        url, = [field[4:] for field in tags[0][1:] if field.startswith('url ')]
+        (url,) = [field[4:] for field in tags[0][1:] if field.startswith('url ')]
         self.assertTrue(event.content().startswith(url + '\n\n'))
         entries = parse_path(urlsplit(url).path, {'topic': KEY})
         self.assertEqual(entries, (image_entry(representative),))
@@ -131,8 +133,9 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assert_full_text(text, body, reports)
         self.assertIn('【追加更新】', text)
         self.assertNotIn('【本文未受信】', text)
-        saved = self.outbox.connection.execute('SELECT event_json FROM events WHERE event_id = ?',
-                                                (notice.id().to_hex(),)).fetchone()
+        saved = self.outbox.connection.execute(
+            'SELECT event_json FROM events WHERE event_id = ?', (notice.id().to_hex(),)
+        ).fetchone()
         self.assertEqual(saved['event_json'], notice_json)
         self.assertEqual(self.nostr.send.await_count, 2)
 
@@ -160,8 +163,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_sixty_three_pages_preserve_all_text_but_use_one_url_record(self):
         self.assertGreater(63, MAX_REPORTS)
         chunks = tuple(f'Training page {page:02d}.'.encode().ljust(18, b' ') for page in range(1, 64))
-        reports = tuple(nankai_page(chunk, number=page, total=63)
-                        for page, chunk in enumerate(chunks, 1))
+        reports = tuple(nankai_page(chunk, number=page, total=63) for page, chunk in enumerate(chunks, 1))
         self.accept(reports)
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
@@ -171,8 +173,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.images.url.assert_called_once_with((image_entry(reports[0]),))
 
     async def test_invalid_complete_utf8_stays_text_only_with_original_pages(self):
-        reports = (nankai_page(b'\xff', number=1, total=2),
-                   nankai_page(b'TEST', number=2, total=2))
+        reports = (nankai_page(b'\xff', number=1, total=2), nankai_page(b'TEST', number=2, total=2))
         self.accept(reports)
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
@@ -207,16 +208,21 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_current_public_versions_never_enable_the_unpublished_topic(self):
         for version in ('v1', 'v2', 'v3', 'v4'):
-            self.assertFalse(ImagePublisher('https://images.example.test', 'topic', KEY,
-                                            version=version).supports_nankai_topic)
+            self.assertFalse(
+                ImagePublisher('https://images.example.test', 'topic', KEY, version=version).supports_nankai_topic
+            )
         self.reopen(self.publisher)
         reports = pages_for('訓練です。')
-        with patch.object(main, 'nankai_topic_entries', side_effect=AssertionError('Public topic disabled')), \
-                patch.object(ImagePublisher, 'url', side_effect=AssertionError('No topic URL')):
+        with (
+            patch.object(main, 'nankai_topic_entries', side_effect=AssertionError('Public topic disabled')),
+            patch.object(ImagePublisher, 'url', side_effect=AssertionError('No topic URL')),
+        ):
             self.accept(reports)
             self.assertTrue(await self.service.publish_one())
-        self.assertEqual([tag.to_vec() for tag in self.nostr.send.await_args.args[0].tags()],
-                         hashtag_tags(self.nostr.send.await_args.args[0]))
+        self.assertEqual(
+            [tag.to_vec() for tag in self.nostr.send.await_args.args[0].tags()],
+            hashtag_tags(self.nostr.send.await_args.args[0]),
+        )
 
     async def test_restart_and_capability_change_reuse_the_saved_signed_image_event(self):
         reports = pages_for('訓練です。')
@@ -230,17 +236,18 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.reopen(ImagePublisher('https://new-images.example.test', 'rotated', b'r' * 32))
         self.clock.now += 2
         self.nostr.send.side_effect = None
-        with patch.object(main, 'nankai_topic_entries', side_effect=AssertionError('No image selection on retry')), \
-                patch.object(main, 'image_alt_text', side_effect=AssertionError('No ALT regeneration')), \
-                patch.object(ImagePublisher, 'url', side_effect=AssertionError('No URL regeneration')):
+        with (
+            patch.object(main, 'nankai_topic_entries', side_effect=AssertionError('No image selection on retry')),
+            patch.object(main, 'image_alt_text', side_effect=AssertionError('No ALT regeneration')),
+            patch.object(ImagePublisher, 'url', side_effect=AssertionError('No URL regeneration')),
+        ):
             self.assertEqual(self.service.accept(reports[0]), 'duplicate')
             self.assertTrue(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_count, 2)
         for call in self.nostr.send.await_args_list:
             self.assertEqual(call.args[0].as_json(), saved_json)
             self.assertTrue(call.args[0].verify())
-        self.assertEqual(self.outbox.snapshot(self.clock())['counts'],
-                         {'pending': 0, 'sent': 1, 'expired': 0})
+        self.assertEqual(self.outbox.snapshot(self.clock())['counts'], {'pending': 0, 'sent': 1, 'expired': 0})
 
 
 if __name__ == '__main__':

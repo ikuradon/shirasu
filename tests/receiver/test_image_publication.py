@@ -38,15 +38,29 @@ class ImagePublicationTests(unittest.TestCase):
 
     def test_invalid_origin_cannot_publish_broken_or_credential_bearing_links(self):
         invalid = (
-            '', None, 'http://images.example.test', '//images.example.test', 'https://',
-            'https://user:password@images.example.test', 'https://images.example.test/path',
-            'https://images.example.test/?q=1', 'https://images.example.test/#fragment',
-            'https://images.example.test?', 'https://images.example.test#',
-            'https://images.example.test:bad', 'https://images.example.test:70000',
-            'https://images.example.test:', 'https://images.example.test:0',
-            'https://[broken', 'https://images.example.test\n', 'https://images.example.test\x7f',
-            'https://images.example.test\\bad', 'https://images.example.test%2fevil',
-            'https://images..example.test', 'https://-images.example.test', 'https://例.example.test',
+            '',
+            None,
+            'http://images.example.test',
+            '//images.example.test',
+            'https://',
+            'https://user:password@images.example.test',
+            'https://images.example.test/path',
+            'https://images.example.test/?q=1',
+            'https://images.example.test/#fragment',
+            'https://images.example.test?',
+            'https://images.example.test#',
+            'https://images.example.test:bad',
+            'https://images.example.test:70000',
+            'https://images.example.test:',
+            'https://images.example.test:0',
+            'https://[broken',
+            'https://images.example.test\n',
+            'https://images.example.test\x7f',
+            'https://images.example.test\\bad',
+            'https://images.example.test%2fevil',
+            'https://images..example.test',
+            'https://-images.example.test',
+            'https://例.example.test',
         )
         for origin in invalid:
             with self.subTest(origin=origin):
@@ -56,8 +70,14 @@ class ImagePublicationTests(unittest.TestCase):
             self.assertEqual(ImagePublisher(origin, 'k1', KEY).base_url, origin)
 
     def test_key_validation_rejects_short_wrong_type_and_unsafe_identifiers(self):
-        for kid, secret in (('k1', b'x' * 31), ('k1', b'x' * 33), ('k1', KEY.hex()),
-                            ('../key', KEY), ('', KEY), (1, KEY)):
+        for kid, secret in (
+            ('k1', b'x' * 31),
+            ('k1', b'x' * 33),
+            ('k1', KEY.hex()),
+            ('../key', KEY),
+            ('', KEY),
+            (1, KEY),
+        ):
             with self.subTest(key_id=kid, length=len(secret)):
                 with self.assertRaises(ValueError):
                     ImagePublisher('https://images.example.test', kid, secret)
@@ -87,8 +107,7 @@ class ImagePublicationTests(unittest.TestCase):
     def test_url_precedes_body_and_keeps_all_original_frames_at_the_end(self):
         message = '本文\n---\nNMEA: original one\nNMEA: original two'
         url = 'https://images.example.test/image.png'
-        self.assertEqual(with_image(message, url),
-                         url + '\n\n本文\n---\nNMEA: original one\nNMEA: original two')
+        self.assertEqual(with_image(message, url), url + '\n\n本文\n---\nNMEA: original one\nNMEA: original two')
         self.assertEqual(with_image('本文', url), url + '\n\n本文')
 
 

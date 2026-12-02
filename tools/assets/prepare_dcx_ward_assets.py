@@ -32,14 +32,15 @@ SOURCE_SHA256 = '56188bee85d4865f9d6da16e3c535a94bb9c93d0729d490e0121015de804ac6
 TERMS = 'https://www.jma.go.jp/jma/kishou/info/coment.html'
 DATE = '2026-11-11'
 # Retired codes must not borrow the current city's or a same-named ward's shape.
-HISTORICAL_CODES = frozenset((22131, 22132, 22133, 22134, 22135, 22136, 22137,
-                            27101, 27105, 27110, 27112, 28103, 28104, 40102, 40104))
+HISTORICAL_CODES = frozenset(
+    (22131, 22132, 22133, 22134, 22135, 22136, 22137, 27101, 27105, 27110, 27112, 28103, 28104, 40102, 40104)
+)
 WARD_CODES = frozenset(code for code, name in NAMES.items() if '市' in name and name.endswith('区'))
 EXPECTED_CODES = WARD_CODES - HISTORICAL_CODES
 SOURCE_CODES = frozenset(f'{code * 100:07d}' for code in EXPECTED_CODES)
 MAX_BYTES = 8 * 1024 * 1024
 
-NOTICE = '''JMA earthquake/tsunami municipality GIS / 気象庁の政令市区境界を加工
+NOTICE = """JMA earthquake/tsunami municipality GIS / 気象庁の政令市区境界を加工
 
 出典: 気象庁「予報区等GISデータの一覧」市町村等（地震津波関係）
 https://www.data.jma.go.jp/developer/gis.html
@@ -65,7 +66,7 @@ Shapely2.1.2 simplify(preserve_topology=True)、最大許容値0.002度で簡略
   python tools/assets/prepare_dcx_ward_assets.py --source /path/to/municipalities-quake.zip
 --source省略時は固定URLを取得する。--outputで出力先を指定できる。
 未公開DCXプレビュー専用。描画時の外部データ取得は行わない。
-'''
+"""
 
 
 def ward_code(code, region_name):
@@ -84,6 +85,7 @@ def ward_code(code, region_name):
 def source_features(path):
     import shapefile
     from shapely.geometry import shape
+
     with tempfile.TemporaryDirectory(prefix='shirasu-dcx-wards-') as directory:
         prefix = Path(directory) / 'wards'
         with zipfile.ZipFile(path) as archive:
@@ -105,17 +107,18 @@ def source_features(path):
 def convert(code, source_name, original):
     from shapely import make_valid
     from shapely.geometry import MultiPolygon, mapping
+
     parts = polygon_parts(original)
     holes = sum(len(part.interiors) for part in parts)
     if original.is_empty or original.area <= 0:
         raise ValueError('Empty ward geometry')
-    tolerance = .002
+    tolerance = 0.002
     while True:
         simplified = original.simplify(tolerance, preserve_topology=True)
-        if abs(simplified.area - original.area) / original.area <= .01:
+        if abs(simplified.area - original.area) / original.area <= 0.01:
             break
         tolerance /= 2
-        if tolerance < .000000125:
+        if tolerance < 0.000000125:
             raise ValueError(f'Cannot preserve ward area: {code}')
     simplified = MultiPolygon(polygon_parts(simplified))
     before_repair = simplified
@@ -125,16 +128,28 @@ def convert(code, source_name, original):
     for geometry in (before_repair, simplified):
         if len(geometry.geoms) != len(parts) or sum(len(p.interiors) for p in geometry.geoms) != holes:
             raise ValueError(f'Ward processing changed components or holes: {code}')
-    if (not simplified.is_valid or simplified.is_empty or repair_delta / original.area >= 1e-6
-            or abs(simplified.area - original.area) / original.area > .01):
+    if (
+        not simplified.is_valid
+        or simplified.is_empty
+        or repair_delta / original.area >= 1e-6
+        or abs(simplified.area - original.area) / original.area > 0.01
+    ):
         raise ValueError(f'Unexpected ward topology repair: {code}')
-    feature = {'type': 'Feature', 'properties': {'code': str(code * 100), 'name': NAMES[code],
-               'source_name': source_name}, 'geometry': mapping(simplified)}
-    stats = {'source_components': len(parts), 'source_holes': holes,
-             'components': len(simplified.geoms), 'holes': holes, 'source_valid': original.is_valid,
-             'relative_area_change': abs(simplified.area - original.area) / original.area,
-             'simplification_tolerance_degrees': tolerance,
-             'repair_area_change_square_degrees': repair_delta}
+    feature = {
+        'type': 'Feature',
+        'properties': {'code': str(code * 100), 'name': NAMES[code], 'source_name': source_name},
+        'geometry': mapping(simplified),
+    }
+    stats = {
+        'source_components': len(parts),
+        'source_holes': holes,
+        'components': len(simplified.geoms),
+        'holes': holes,
+        'source_valid': original.is_valid,
+        'relative_area_change': abs(simplified.area - original.area) / original.area,
+        'simplification_tolerance_degrees': tolerance,
+        'repair_area_change_square_degrees': repair_delta,
+    }
     return feature, stats
 
 
@@ -153,18 +168,30 @@ def prepare(source, output):
         features[code], statistics[str(code * 100)] = convert(code, source_name, geometry)
     if set(features) != EXPECTED_CODES:
         raise ValueError('Incomplete ward code coverage')
-    raw = (json.dumps({'type': 'FeatureCollection', 'features': [features[c] for c in sorted(features)]},
-                     ensure_ascii=False, separators=(',', ':')) + '\n').encode()
+    raw = (
+        json.dumps(
+            {'type': 'FeatureCollection', 'features': [features[c] for c in sorted(features)]},
+            ensure_ascii=False,
+            separators=(',', ':'),
+        )
+        + '\n'
+    ).encode()
     if len(raw) > MAX_BYTES:
         raise ValueError('Ward asset exceeds runtime expansion limit')
     compressed, notice = zlib.compress(raw, 9), NOTICE.encode()
     manifest = {
         'dcx_wards.geojson.zlib': {
-            'source': SOURCE, 'source_sha256': SOURCE_SHA256, 'retrieved': DATE,
-            'terms': TERMS, 'source_coordinate_system': 'JGD2011',
-            'sha256': hashlib.sha256(compressed).hexdigest(), 'bytes': len(compressed),
-            'uncompressed_bytes': len(raw), 'compression': 'zlib; level=9',
-            'feature_count': len(features), 'codes': sorted(code * 100 for code in features),
+            'source': SOURCE,
+            'source_sha256': SOURCE_SHA256,
+            'retrieved': DATE,
+            'terms': TERMS,
+            'source_coordinate_system': 'JGD2011',
+            'sha256': hashlib.sha256(compressed).hexdigest(),
+            'bytes': len(compressed),
+            'uncompressed_bytes': len(raw),
+            'compression': 'zlib; level=9',
+            'feature_count': len(features),
+            'codes': sorted(code * 100 for code in features),
             'excluded_historical_codes': {str(c * 100): NAMES[c] for c in sorted(HISTORICAL_CODES)},
             'processing': 'Exact regioncode/name match; no city substitution. Adaptive topology-preserving simplification; all components and holes retained.',
             'geometry': statistics,
@@ -193,7 +220,7 @@ def main():
                 shutil.copyfileobj(response, target, 1024 * 1024)
             result = prepare(source, args.output)
     entry = result['dcx_wards.geojson.zlib']
-    print(f"Wrote {entry['feature_count']} wards, {entry['bytes']} compressed bytes")
+    print(f'Wrote {entry["feature_count"]} wards, {entry["bytes"]} compressed bytes')
 
 
 if __name__ == '__main__':

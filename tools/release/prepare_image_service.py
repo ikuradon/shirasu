@@ -121,11 +121,15 @@ def prepare(destination, *, include_preview=False):
     for name in names:
         source = ROOT / name
         if source.is_symlink() or not source.is_file():
-            if (not source.is_symlink() and not source.exists()
-                    and name.startswith('image_service/assets/')
-                    and name != 'image_service/assets/v1/manifest.json'):
-                raise ValueError('Prepare vendor assets first: python3 -B tools/assets/prepare_vendor_assets.py'
-                                 f' (missing: {name})')
+            if (
+                not source.is_symlink()
+                and not source.exists()
+                and name.startswith('image_service/assets/')
+                and name != 'image_service/assets/v1/manifest.json'
+            ):
+                raise ValueError(
+                    f'Prepare vendor assets first: python3 -B tools/assets/prepare_vendor_assets.py (missing: {name})'
+                )
             raise ValueError(f'Missing or linked source: {name}')
     # A fresh directory prevents accidental inclusion of old deployments or keys.
     destination.mkdir(parents=True, exist_ok=False)
@@ -141,8 +145,11 @@ def prepare(destination, *, include_preview=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
-    parser.add_argument('--include-preview', action='store_true',
-                        help='include unpublished sources for local builds; not for deployment')
+    parser.add_argument(
+        '--include-preview',
+        action='store_true',
+        help='include unpublished sources for local builds; not for deployment',
+    )
     args = parser.parse_args()
     print(prepare(args.destination, include_preview=args.include_preview))
 

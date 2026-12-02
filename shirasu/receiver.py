@@ -24,8 +24,7 @@ class _CallbackFailure(Exception):
 
 
 class GpsdReceiver:
-    def __init__(self, host, port, on_report, on_state, stop_event,
-                 read_timeout=30, connect_timeout=5):
+    def __init__(self, host, port, on_report, on_state, stop_event, read_timeout=30, connect_timeout=5):
         self.host = host
         self.port = port
         self.on_report = on_report
@@ -68,15 +67,17 @@ class GpsdReceiver:
                 while not self.stop_event.is_set():
                     try:
                         azarashi.decode_stream(
-                            stream, msg_type='ublox', callback=self._report,
-                            unique=False, ignore_dcx=False,
+                            stream,
+                            msg_type='ublox',
+                            callback=self._report,
+                            unique=False,
+                            ignore_dcx=False,
                         )
                     except azarashi.AzarashiTimeoutError:
                         # A socket.makefile() cannot be reused after a timeout.
                         raise
                     except azarashi.AzarashiReadOn as error:
-                        logger.warning('GPSD frame skipped: %s: %s',
-                                       type(error).__name__, error.message)
+                        logger.warning('GPSD frame skipped: %s: %s', type(error).__name__, error.message)
         finally:
             with self._socket_lock:
                 if self._socket is sock:

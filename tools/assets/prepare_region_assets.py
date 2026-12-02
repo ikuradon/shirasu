@@ -171,8 +171,7 @@ def fetch(cache, filename):
 
 
 def source_metadata(*filenames):
-    return [{'url': SOURCES[name][0], 'sha256': SOURCES[name][1],
-             'retrieved': SOURCE_DATE} for name in filenames]
+    return [{'url': SOURCES[name][0], 'sha256': SOURCES[name][1], 'retrieved': SOURCE_DATE} for name in filenames]
 
 
 def gis_regions(data, expected_codes, anchors=None, *, repair=False):
@@ -196,8 +195,12 @@ def gis_regions(data, expected_codes, anchors=None, *, repair=False):
             original_parts = list(original.geoms) if original.geom_type == 'MultiPolygon' else [original]
             old_holes = sum(len(part.interiors) for part in original_parts)
             new_holes = sum(len(part.interiors) for part in simplified.geoms)
-            if ((not simplified.is_valid and not repair) or simplified.is_empty
-                    or len(original_parts) != len(simplified.geoms) or old_holes != new_holes):
+            if (
+                (not simplified.is_valid and not repair)
+                or simplified.is_empty
+                or len(original_parts) != len(simplified.geoms)
+                or old_holes != new_holes
+            ):
                 raise ValueError(f'Geometry/component/hole mismatch: {code}')
             before_repair = simplified
             if repair and not simplified.is_valid:
@@ -205,26 +208,42 @@ def gis_regions(data, expected_codes, anchors=None, *, repair=False):
                 if simplified.geom_type == 'Polygon':
                     simplified = MultiPolygon([simplified])
             repair_delta = abs(simplified.area - before_repair.area)
-            if (simplified.geom_type != 'MultiPolygon' or not simplified.is_valid
-                    or simplified.is_empty or repair_delta / before_repair.area >= 1e-6):
+            if (
+                simplified.geom_type != 'MultiPolygon'
+                or not simplified.is_valid
+                or simplified.is_empty
+                or repair_delta / before_repair.area >= 1e-6
+            ):
                 raise ValueError(f'Unexpected geometry repair: {code}')
             point = max(simplified.geoms, key=lambda part: part.area).representative_point()
-            features.append({'type': 'Feature', 'properties': {
-                'code': code, 'name': row.record.name,
-                'anchor': anchors[code]['gravity'] if anchors else [point.x, point.y],
-            }, 'geometry': mapping(simplified)})
-            statistics.append({
-                'code': code, 'components': len(simplified.geoms),
-                'holes': sum(len(part.interiors) for part in simplified.geoms),
-                'relative_area_change': abs(simplified.area - original.area) / original.area,
-            })
+            features.append(
+                {
+                    'type': 'Feature',
+                    'properties': {
+                        'code': code,
+                        'name': row.record.name,
+                        'anchor': anchors[code]['gravity'] if anchors else [point.x, point.y],
+                    },
+                    'geometry': mapping(simplified),
+                }
+            )
+            statistics.append(
+                {
+                    'code': code,
+                    'components': len(simplified.geoms),
+                    'holes': sum(len(part.interiors) for part in simplified.geoms),
+                    'relative_area_change': abs(simplified.area - original.area) / original.area,
+                }
+            )
             if repair:
-                statistics[-1].update({
-                    'source_valid': original.is_valid,
-                    'pre_repair_components': len(before_repair.geoms),
-                    'pre_repair_holes': new_holes,
-                    'repair_area_change_square_degrees': repair_delta,
-                })
+                statistics[-1].update(
+                    {
+                        'source_valid': original.is_valid,
+                        'pre_repair_components': len(before_repair.geoms),
+                        'pre_repair_holes': new_holes,
+                        'repair_area_change_square_degrees': repair_delta,
+                    }
+                )
             print(f'Converted area {code}', flush=True)
     if {int(feature['properties']['code']) for feature in features} != expected_codes:
         raise ValueError('GIS region code mismatch')
@@ -235,28 +254,29 @@ def build(cache, output):
     cache.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
     source = {name: fetch(cache, name) for name in SOURCES}
-    marine_codes = {int(feature['properties']['code'])
-                    for feature in json.loads(source['marines.json'])['features']}
+    marine_codes = {int(feature['properties']['code']) for feature in json.loads(source['marines.json'])['features']}
     labels = json.loads(source['marine_labels.json'])
     marine, marine_stats = gis_regions(source['marine-source.zip'], marine_codes, labels, repair=True)
     for feature in marine['features']:
         code = str(int(feature['properties']['code']))
         if feature['properties']['name'] != marine_forecast_region[int(code)]:
             raise ValueError(f'Marine name mismatch: {code}')
-        feature['properties'] = {'code': code, 'name': marine_forecast_region[int(code)],
-                                 'anchor': labels[code]['gravity']}
+        feature['properties'] = {
+            'code': code,
+            'name': marine_forecast_region[int(code)],
+            'anchor': labels[code]['gravity'],
+        }
     tsunami = json.loads(source['tsunami.json'])
     for feature in tsunami['features']:
         code = str(int(feature['properties']['code']))
-        longest = max((LineString(line) for line in feature['geometry']['coordinates']),
-                      key=lambda line: line.length)
+        longest = max((LineString(line) for line in feature['geometry']['coordinates']), key=lambda line: line.length)
         point = longest.interpolate(0.5, normalized=True)
-        feature['properties'] = {'code': code, 'name': tsunami_forecast_region[int(code)],
-                                 'anchor': [point.x, point.y]}
+        feature['properties'] = {'code': code, 'name': tsunami_forecast_region[int(code)], 'anchor': [point.x, point.y]}
     groups = {'marine': MARINE_GROUPS, 'tsunami': TSUNAMI_GROUPS}
     for layer, data, table, unknown in (
-            ('marine', marine, marine_forecast_region, 10000),
-            ('tsunami', tsunami, tsunami_forecast_region, 1000)):
+        ('marine', marine, marine_forecast_region, 10000),
+        ('tsunami', tsunami, tsunami_forecast_region, 1000),
+    ):
         codes = {int(feature['properties']['code']) for feature in data['features']}
         if len(codes) != len(data['features']):
             raise ValueError(f'Duplicate {layer} feature code')
@@ -286,11 +306,13 @@ def finish_manifest(output, stats, marine_stats):
             'validation': marine_stats,
         },
         'tsunami.geojson': {
-            'source': source_metadata('tsunami.json'), 'feature_count': 66,
+            'source': source_metadata('tsunami.json'),
+            'feature_count': 66,
             'processing': 'Official web display coastline unchanged; names from IS-QZSS-DCR-017 via azarashi 0.17.1; anchor at half of longest line.',
         },
         'prefectures.geojson': {
-            'source': source_metadata('prefectures-source.zip'), 'feature_count': 47,
+            'source': source_metadata('prefectures-source.zip'),
+            'feature_count': 47,
             'coordinate_reference': 'Source JGD2011 longitude/latitude retained; display map only.',
             'processing': 'Shapely 2.1.2 simplify(0.002, preserve_topology=True) per prefecture; every component/hole retained; no rounding. Shared boundaries may differ within simplification tolerance.',
             'anchor': 'Interior representative point of largest polygon; not an observation point.',

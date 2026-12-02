@@ -18,8 +18,14 @@ MANIFEST_SHA256 = '2' * 64
 
 
 def inspection(**changes):
-    values = {'id': IMAGE_ID, 'workdir': '/app', 'command': ['python', '-m', 'shirasu'],
-              'entrypoint': None, 'user': '10001:10001', 'volumes': None}
+    values = {
+        'id': IMAGE_ID,
+        'workdir': '/app',
+        'command': ['python', '-m', 'shirasu'],
+        'entrypoint': None,
+        'user': '10001:10001',
+        'volumes': None,
+    }
     values.update(changes)
     return '\n'.join(json.dumps(value) for value in values.values())
 
@@ -32,12 +38,17 @@ class PrepareReleaseComposeTests(unittest.TestCase):
         self.bundle = self.root / 'candidate'
         self.bundle.mkdir()
         self.output = self.root / 'runtime/compose.release.yaml'
-        self.manifest = {'schema_version': 5, 'manifest_sha256': MANIFEST_SHA256,
-                         'files': {'receiver/shirasu/service.py': '3' * 64, 'images/render.py': '4' * 64}}
+        self.manifest = {
+            'schema_version': 5,
+            'manifest_sha256': MANIFEST_SHA256,
+            'files': {'receiver/shirasu/service.py': '3' * 64, 'images/render.py': '4' * 64},
+        }
 
     def test_verified_image_id_is_pinned_without_starting_services_or_reading_settings(self):
-        with patch.object(release, 'verify_bundle', return_value=self.manifest) as verify, \
-                patch.object(release, '_docker', side_effect=[inspection(), '{"verified_files":1}']) as docker:
+        with (
+            patch.object(release, 'verify_bundle', return_value=self.manifest) as verify,
+            patch.object(release, '_docker', side_effect=[inspection(), '{"verified_files":1}']) as docker,
+        ):
             result = release.prepare(self.bundle, 'shirasu:verified', self.output)
         self.assertEqual(verify.call_count, 2)
         self.assertEqual(result['image_id'], IMAGE_ID)
@@ -59,9 +70,17 @@ class PrepareReleaseComposeTests(unittest.TestCase):
         self.assertEqual(json.loads(kwargs['input']), {'shirasu/service.py': '3' * 64})
 
     def test_wrong_image_startup_configuration_is_rejected(self):
-        for changed in ({'workdir': '/'}, {'command': ['other']}, {'entrypoint': ['sh']},
-                        {'user': '1234'}, {'user': ''}, {'user': 'root'}, {'user': None},
-                        {'volumes': {'/app': {}}}, {'id': 'sha256:short'}):
+        for changed in (
+            {'workdir': '/'},
+            {'command': ['other']},
+            {'entrypoint': ['sh']},
+            {'user': '1234'},
+            {'user': ''},
+            {'user': 'root'},
+            {'user': None},
+            {'volumes': {'/app': {}}},
+            {'id': 'sha256:short'},
+        ):
             with self.subTest(changed=changed), patch.object(release, '_docker', return_value=inspection(**changed)):
                 with self.assertRaises(ValueError):
                     release.inspect_image('shirasu:verified')
@@ -77,15 +96,23 @@ class PrepareReleaseComposeTests(unittest.TestCase):
         self.assertEqual(release.runtime_users({'schema_version': 5}), ('10001:10001',))
         for schema in (1, 2, 3, 4):
             self.assertEqual(release.runtime_users({'schema_version': schema}), release.ROOT_USERS)
-        for schema, user, accepted in ((4, '', True), (4, '10001:10001', False),
-                                       (5, '10001:10001', True), (5, '', False), (5, '0', False)):
+        for schema, user, accepted in (
+            (4, '', True),
+            (4, '10001:10001', False),
+            (5, '10001:10001', True),
+            (5, '', False),
+            (5, '0', False),
+        ):
             manifest = dict(self.manifest, schema_version=schema)
-            with self.subTest(schema=schema, user=user), \
-                    patch.object(release, 'verify_bundle', return_value=manifest), \
-                    patch.object(release, '_docker', side_effect=[inspection(user=user), '{"verified_files":1}']):
+            with (
+                self.subTest(schema=schema, user=user),
+                patch.object(release, 'verify_bundle', return_value=manifest),
+                patch.object(release, '_docker', side_effect=[inspection(user=user), '{"verified_files":1}']),
+            ):
                 if accepted:
-                    self.assertEqual(release.prepare(self.bundle, 'shirasu:verified', self.output)['image_id'],
-                                     IMAGE_ID)
+                    self.assertEqual(
+                        release.prepare(self.bundle, 'shirasu:verified', self.output)['image_id'], IMAGE_ID
+                    )
                     self.output.unlink()
                 else:
                     with self.assertRaises(ValueError):
@@ -127,9 +154,11 @@ class PrepareReleaseComposeTests(unittest.TestCase):
         changed = copy.deepcopy(self.manifest)
         changed['files']['receiver/shirasu/service.py'] = '5' * 64
         for second, reply in [(self.manifest, '{"verified_files":0}'), (changed, '{"verified_files":1}')]:
-            with self.subTest(second=second, reply=reply), \
-                    patch.object(release, 'verify_bundle', side_effect=[self.manifest, second]), \
-                    patch.object(release, '_docker', side_effect=[inspection(), reply]):
+            with (
+                self.subTest(second=second, reply=reply),
+                patch.object(release, 'verify_bundle', side_effect=[self.manifest, second]),
+                patch.object(release, '_docker', side_effect=[inspection(), reply]),
+            ):
                 with self.assertRaises(ValueError):
                     release.prepare(self.bundle, 'shirasu:verified', self.output)
                 self.assertFalse(self.output.exists())
@@ -144,8 +173,13 @@ class PrepareReleaseComposeTests(unittest.TestCase):
         code = release.VERIFY_IMAGE.replace("pathlib.Path('/app')", 'pathlib.Path(' + repr(str(app)) + ')')
 
         def check(success):
-            result = subprocess.run([sys.executable, '-B', '-c', code], input=json.dumps(expected),
-                                    text=True, capture_output=True, timeout=10)
+            result = subprocess.run(
+                [sys.executable, '-B', '-c', code],
+                input=json.dumps(expected),
+                text=True,
+                capture_output=True,
+                timeout=10,
+            )
             self.assertEqual(result.returncode == 0, success, result.stderr)
 
         main.write_bytes(content)
@@ -164,8 +198,11 @@ class PrepareReleaseComposeTests(unittest.TestCase):
         check(False)
 
     def test_docker_errors_do_not_dump_captured_output(self):
-        with patch.object(release.subprocess, 'run', return_value=subprocess.CompletedProcess(
-                [], 1, stdout='private data', stderr='private data')):
+        with patch.object(
+            release.subprocess,
+            'run',
+            return_value=subprocess.CompletedProcess([], 1, stdout='private data', stderr='private data'),
+        ):
             with self.assertRaises(ValueError) as raised:
                 release._docker(['image', 'inspect', 'example'])
         self.assertNotIn('private data', str(raised.exception))

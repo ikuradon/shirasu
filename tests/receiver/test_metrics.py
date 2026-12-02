@@ -20,8 +20,11 @@ class MetricsTests(unittest.TestCase):
         box = Outbox(self.path, 'private-account-identifier')
         self.addCleanup(box.close)
         for name, value in {
-            'running': True, 'gpsd_connected': True, 'relay_connected': True,
-            'heartbeat': self.now, 'last_received': self.now,
+            'running': True,
+            'gpsd_connected': True,
+            'relay_connected': True,
+            'heartbeat': self.now,
+            'last_received': self.now,
         }.items():
             box.set_status(name, value, self.now)
         return box
@@ -75,8 +78,7 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(values['delivery_failed'], 1)
         self.assertEqual(values['dropped_reports_total'], 4)
         text = self.collector.render().decode()
-        for sensitive in ('private-account-identifier', 'private-report-body',
-                          'secret-webhook-token', 'event-id'):
+        for sensitive in ('private-account-identifier', 'private-report-body', 'secret-webhook-token', 'event-id'):
             self.assertNotIn(sensitive, text)
         self.assertIn('# TYPE shirasu_dropped_reports_total counter\n', text)
         self.assertTrue(text.endswith('\n'))
@@ -131,8 +133,9 @@ class MetricsTests(unittest.TestCase):
     def test_epoch_timestamps_keep_submillisecond_precision(self):
         self.now = 1794148017.0343413
         self.open()
-        samples = dict(line.split() for line in self.collector.render().decode().splitlines()
-                       if not line.startswith('#'))
+        samples = dict(
+            line.split() for line in self.collector.render().decode().splitlines() if not line.startswith('#')
+        )
         for name in ('heartbeat_timestamp_seconds', 'last_received_timestamp_seconds'):
             self.assertLess(abs(float(samples['shirasu_' + name]) - self.now), 0.001)
 
@@ -141,13 +144,14 @@ class MetricsTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                for method, path, expected in [('GET', '/metrics', 200),
-                                                ('HEAD', '/metrics', 200),
-                                                ('GET', '/healthz', 200),
-                                                ('GET', '/missing', 404)]:
+                for method, path, expected in [
+                    ('GET', '/metrics', 200),
+                    ('HEAD', '/metrics', 200),
+                    ('GET', '/healthz', 200),
+                    ('GET', '/missing', 404),
+                ]:
                     with self.subTest(method=method, path=path):
-                        connection = http.client.HTTPConnection('127.0.0.1', server.server_port,
-                                                                timeout=2)
+                        connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=2)
                         try:
                             connection.request(method, path)
                             response = connection.getresponse()

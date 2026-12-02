@@ -28,46 +28,64 @@ class RestoreJobTests(unittest.TestCase):
         for name in sorted(candidate._names()):
             path = self.fixture / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            content = (candidate.CANDIDATE_PROFILE.encode() if name.endswith('/shirasu/images/versions.py')
-                       else ('fixture ' + name).encode())
+            content = (
+                candidate.CANDIDATE_PROFILE.encode()
+                if name.endswith('/shirasu/images/versions.py')
+                else ('fixture ' + name).encode()
+            )
             path.write_bytes(content)
             files[name] = hashlib.sha256(content).hexdigest()
-        self.manifest = {'schema_version': candidate.MANIFEST_SCHEMA, 'candidate_version': 'v5', 'rollback_version': 'v4',
-                         'source': {'commit': SOURCE, 'working_tree': False}, 'files': files}
+        self.manifest = {
+            'schema_version': candidate.MANIFEST_SCHEMA,
+            'candidate_version': 'v5',
+            'rollback_version': 'v4',
+            'source': {'commit': SOURCE, 'working_tree': False},
+            'files': files,
+        }
         self.raw = (json.dumps(self.manifest, sort_keys=True) + '\n').encode()
         self.digest = hashlib.sha256(self.raw).hexdigest()
         (self.fixture / candidate.MANIFEST_NAME).write_bytes(self.raw)
         self.manifest_path = self.root / candidate.MANIFEST_NAME
         self.manifest_path.write_bytes(self.raw)
         self.receipt = {
-            'schema_version': 1, 'version': 'v5', 'source_commit': SOURCE,
+            'schema_version': 1,
+            'version': 'v5',
+            'source_commit': SOURCE,
             'candidate_manifest_sha256': self.digest,
             'run': {'repository': REPOSITORY, 'id': '123', 'attempt': '1'},
             'images': {
-                'receiver': {'reference': 'ghcr.io/example/shirasu-receiver@sha256:' + '3' * 64,
-                             'image_id': IDS['receiver']},
-                'renderer': {'reference': 'ghcr.io/example/shirasu-images@sha256:' + '4' * 64,
-                             'image_id': IDS['renderer']},
+                'receiver': {
+                    'reference': 'ghcr.io/example/shirasu-receiver@sha256:' + '3' * 64,
+                    'image_id': IDS['receiver'],
+                },
+                'renderer': {
+                    'reference': 'ghcr.io/example/shirasu-images@sha256:' + '4' * 64,
+                    'image_id': IDS['renderer'],
+                },
             },
         }
         self.receipt_path = self.root / 'release.json'
         self.receipt_path.write_text(json.dumps(self.receipt))
         self.output = self.root / 'verification'
-        self.ctx = {'repository': REPOSITORY, 'sha': SOURCE, 'id': '123', 'attempt': '1',
-                    'tag': 'images-v5'}
-        self.release = {'id': 42, 'tag_name': 'images-v5', 'target_commitish': SOURCE,
-                        'draft': False, 'prerelease': False}
+        self.ctx = {'repository': REPOSITORY, 'sha': SOURCE, 'id': '123', 'attempt': '1', 'tag': 'images-v5'}
+        self.release = {
+            'id': 42,
+            'tag_name': 'images-v5',
+            'target_commitish': SOURCE,
+            'draft': False,
+            'prerelease': False,
+        }
         self.latest = {'id': 42, 'tag_name': 'images-v5'}
         self.operations = []
         self.context = self.enterContext(patch.object(check.publication, 'context', return_value=self.ctx))
         self.api = self.enterContext(patch.object(check.publication, 'api', side_effect=self.read_api))
-        self.tag_commit = self.enterContext(patch.object(check.publication, 'resolve_tag_commit',
-                                                         return_value=SOURCE))
+        self.tag_commit = self.enterContext(patch.object(check.publication, 'resolve_tag_commit', return_value=SOURCE))
         self.anonymous = self.enterContext(patch.object(check, 'verify_anonymous_pull'))
         self.restore = self.enterContext(patch.object(check, 'restore', side_effect=self.extract))
         self.compose = self.enterContext(patch.object(check, 'prepare_compose', side_effect=self.make_compose))
-        self.public = self.enterContext(patch.object(check.publication, 'ensure_public',
-                                                      side_effect=lambda *args: self.operations.append('public')))
+        self.public = self.enterContext(
+            patch.object(check.publication, 'ensure_public', side_effect=lambda *args: self.operations.append('public'))
+        )
         self.alias = self.enterContext(patch.object(check.publication, 'tag_image', side_effect=self.tag_image))
 
     def read_api(self, path):
@@ -84,8 +102,7 @@ class RestoreJobTests(unittest.TestCase):
         self.assertEqual((receipt, manifest), (self.receipt_path, self.manifest_path))
         self.assertFalse(output.exists())
         shutil.copytree(self.fixture, output)
-        return {'candidate_manifest_sha256': self.digest, 'source_commit': SOURCE,
-                'images': self.receipt['images']}
+        return {'candidate_manifest_sha256': self.digest, 'source_commit': SOURCE, 'images': self.receipt['images']}
 
     def make_compose(self, bundle, image_id, output):
         self.operations.append('compose')
@@ -118,8 +135,13 @@ class RestoreJobTests(unittest.TestCase):
         self.assertEqual(result['candidate_manifest_sha256'], self.digest)
         self.assertEqual(result['images'], self.receipt['images'])
         self.assertTrue(all(result['checks'].values()))
-        self.assertEqual(result['aliases'], {'receiver': 'ghcr.io/example/shirasu-receiver:latest',
-                                             'renderer': 'ghcr.io/example/shirasu-images:latest'})
+        self.assertEqual(
+            result['aliases'],
+            {
+                'receiver': 'ghcr.io/example/shirasu-receiver:latest',
+                'renderer': 'ghcr.io/example/shirasu-images:latest',
+            },
+        )
         self.assertEqual(json.loads((self.output / 'restore-result.json').read_text()), result)
         self.assertEqual(json.loads((self.output / 'restore-status.json').read_text())['state'], 'success')
         self.assertNotIn('files', result)
@@ -127,8 +149,9 @@ class RestoreJobTests(unittest.TestCase):
         self.assertNotIn('fixture ', json.dumps(result))
         self.assertEqual(candidate.verify_bundle(self.output / 'candidate')['files'], self.manifest['files'])
         self.assertEqual(self.alias.call_count, 2)
-        self.anonymous.assert_called_once_with(self.receipt['images'],
-                                               {'receiver': 'linux/arm64', 'renderer': 'linux/arm64'})
+        self.anonymous.assert_called_once_with(
+            self.receipt['images'], {'receiver': 'linux/arm64', 'renderer': 'linux/arm64'}
+        )
 
     def test_distribution_revision_restores_without_changing_renderer_version(self):
         self.receipt.update(schema_version=2, release_tag='images-v5-r1', platform='linux/arm64')
@@ -148,8 +171,13 @@ class RestoreJobTests(unittest.TestCase):
         self.alias.assert_not_called()
 
     def test_context_and_metadata_mismatches_fail_before_network_or_output(self):
-        for changed in ({'sha': 'b' * 40}, {'repository': 'Someone/Shirasu'}, {'id': '124'},
-                        {'attempt': '0'}, {'tag': 'images-v6'}):
+        for changed in (
+            {'sha': 'b' * 40},
+            {'repository': 'Someone/Shirasu'},
+            {'id': '124'},
+            {'attempt': '0'},
+            {'tag': 'images-v6'},
+        ):
             with self.subTest(changed=changed):
                 self.context.return_value = dict(self.ctx, **changed)
                 with self.assertRaises(ValueError):
@@ -173,8 +201,7 @@ class RestoreJobTests(unittest.TestCase):
 
     def test_wrong_or_unpublished_release_and_moved_git_tag_are_rejected(self):
         original = copy.deepcopy(self.release)
-        for changed in ({'id': 0}, {'tag_name': 'images-v4'},
-                        {'draft': True}, {'prerelease': True}):
+        for changed in ({'id': 0}, {'tag_name': 'images-v4'}, {'draft': True}, {'prerelease': True}):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 self.release = dict(original, **changed)
                 self.verify()
@@ -210,6 +237,7 @@ class RestoreJobTests(unittest.TestCase):
             result = self.extract(*args)
             (self.output / 'candidate/receiver/shirasu/service.py').write_text('changed')
             return result
+
         self.restore.side_effect = changed
         with self.assertRaisesRegex(ValueError, 'hash differs'):
             self.verify()
@@ -235,10 +263,12 @@ class RestoreJobTests(unittest.TestCase):
         second_output = self.root / 'another-verification'
         self.output = second_output
         self.public.side_effect = lambda *args: self.operations.append('public')
+
         def superseded(*args):
             result = self.make_compose(*args)
             self.latest = {'id': 43, 'tag_name': 'images-v6'}
             return result
+
         self.compose.side_effect = superseded
         with self.assertRaisesRegex(ValueError, 'Only the latest'):
             self.verify()
@@ -273,8 +303,7 @@ class RestoreJobTests(unittest.TestCase):
 
 class AnonymousPullTests(unittest.TestCase):
     def test_pull_uses_a_new_empty_config_and_compares_the_recorded_image_id(self):
-        image = {'reference': 'ghcr.io/example/shirasu-images@sha256:' + 'a' * 64,
-                 'image_id': IDS['renderer']}
+        image = {'reference': 'ghcr.io/example/shirasu-images@sha256:' + 'a' * 64, 'image_id': IDS['renderer']}
         paths = []
 
         def run(command):
@@ -285,8 +314,7 @@ class AnonymousPullTests(unittest.TestCase):
                 self.assertEqual(command[3:], ['pull', '--platform', platform, image['reference']])
                 paths.append(directory)
                 return ''
-            self.assertEqual(command, ['docker', 'image', 'inspect', '--format', '{{.Id}}',
-                                       image['reference']])
+            self.assertEqual(command, ['docker', 'image', 'inspect', '--format', '{{.Id}}', image['reference']])
             return image['image_id']
 
         # Older receipts recorded an arm64 renderer; newer ones an amd64 one.

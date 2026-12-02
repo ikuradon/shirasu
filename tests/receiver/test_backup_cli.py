@@ -18,7 +18,7 @@ from shirasu.outbox import Outbox
 
 ROOT = Path(__file__).resolve().parents[2]
 
-GUARDED_CLI = '''
+GUARDED_CLI = """
 import os
 import sqlite3
 from unittest.mock import patch
@@ -47,7 +47,7 @@ with patch.object(main, 'Nostr', side_effect=forbidden), \\
      patch('socket.create_connection', side_effect=forbidden), \\
      patch('socket.socket.connect', side_effect=forbidden):
     raise SystemExit(cli.main())
-'''
+"""
 
 
 class BackupCliTests(unittest.TestCase):
@@ -55,8 +55,7 @@ class BackupCliTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix='shirasu-backup-cli-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        shutil.copytree(ROOT / 'shirasu', self.root / 'shirasu',
-                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        shutil.copytree(ROOT / 'shirasu', self.root / 'shirasu', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         (self.root / 'config.py').write_text(
             "raise AssertionError('BACKUP_SIDE_EFFECT: config was imported')\n",
             encoding='utf-8',
@@ -87,13 +86,19 @@ class BackupCliTests(unittest.TestCase):
     def run_cli(self, *arguments, state_path=None, forbid_database=False, verify_only=False):
         before = list(self.box.connection.iterdump())
         result = subprocess.run(
-            [sys.executable, '-B', 'guarded_cli.py', *map(str, arguments)], cwd=self.root,
-            env={'PATH': os.environ.get('PATH', ''), 'PYTHONUNBUFFERED': '1',
-                 'PYTHONDONTWRITEBYTECODE': '1',
-                 'FORBID_DATABASE': '1' if forbid_database else '0',
-                 'VERIFY_ONLY': '1' if verify_only else '0',
-                 'SHIRASU_STATE_PATH': str(self.path if state_path is None else state_path)},
-            capture_output=True, encoding='utf-8', timeout=15,
+            [sys.executable, '-B', 'guarded_cli.py', *map(str, arguments)],
+            cwd=self.root,
+            env={
+                'PATH': os.environ.get('PATH', ''),
+                'PYTHONUNBUFFERED': '1',
+                'PYTHONDONTWRITEBYTECODE': '1',
+                'FORBID_DATABASE': '1' if forbid_database else '0',
+                'VERIFY_ONLY': '1' if verify_only else '0',
+                'SHIRASU_STATE_PATH': str(self.path if state_path is None else state_path),
+            },
+            capture_output=True,
+            encoding='utf-8',
+            timeout=15,
         )
         self.assertEqual(list(self.box.connection.iterdump()), before)
         self.assertFalse(Path(str(self.path) + '.lock').exists())
@@ -149,13 +154,25 @@ class BackupCliTests(unittest.TestCase):
         missing_state = self.root / 'unavailable-state' / 'state.sqlite3'
         for format_name in ('text', 'json'):
             with self.subTest(format=format_name):
-                result = self.run_cli('--verify-backup', self.destination, '--format', format_name,
-                                      state_path=missing_state, verify_only=True)
+                result = self.run_cli(
+                    '--verify-backup',
+                    self.destination,
+                    '--format',
+                    format_name,
+                    state_path=missing_state,
+                    verify_only=True,
+                )
                 self.assert_success(result)
                 if format_name == 'json':
                     verified = json.loads(result.stdout)
-                    for field in ('identity', 'counts', 'accounts', 'backup_created_at',
-                                  'status_updated_at', 'events_verified'):
+                    for field in (
+                        'identity',
+                        'counts',
+                        'accounts',
+                        'backup_created_at',
+                        'status_updated_at',
+                        'events_verified',
+                    ):
                         self.assertEqual(verified[field], summary[field])
                 else:
                     self.assertIn('検証', result.stdout)
@@ -202,8 +219,9 @@ class BackupCliTests(unittest.TestCase):
                         else:
                             raw = json.loads(self.events['pending'].as_json())
                             raw['content'] = 'tampered content'
-                            connection.execute('UPDATE events SET event_json = ? WHERE key = ?',
-                                               (json.dumps(raw), 'pending'))
+                            connection.execute(
+                                'UPDATE events SET event_json = ? WHERE key = ?', (json.dumps(raw), 'pending')
+                            )
                 before = bad.read_bytes()
                 self.assert_failure(self.run_cli('--verify-backup', bad, verify_only=True))
                 self.assertEqual(bad.read_bytes(), before)
@@ -212,8 +230,7 @@ class BackupCliTests(unittest.TestCase):
         raw = json.loads(self.events['pending'].as_json())
         raw['content'] = 'tampered before backup'
         with self.box.connection:
-            self.box.connection.execute('UPDATE events SET event_json = ? WHERE key = ?',
-                                        (json.dumps(raw), 'pending'))
+            self.box.connection.execute('UPDATE events SET event_json = ? WHERE key = ?', (json.dumps(raw), 'pending'))
         before = set(self.root.iterdir())
         self.assert_failure(self.run_cli('--backup', self.destination))
         self.assertFalse(self.destination.exists())
@@ -234,8 +251,10 @@ class BackupCliTests(unittest.TestCase):
             ('--backup', self.destination, '--input-format', 'nmea'),
             ('--verify-backup', self.path, '--received-at', '2026-11-08T00:00:00Z'),
             ('--backup', self.destination, '--format', 'xml'),
-            ('--backup',), ('--verify-backup',),
-            ('--backup', ''), ('--verify-backup', ''),
+            ('--backup',),
+            ('--verify-backup',),
+            ('--backup', ''),
+            ('--verify-backup', ''),
         ):
             with self.subTest(arguments=arguments):
                 result = self.run_cli(*arguments, forbid_database=True)

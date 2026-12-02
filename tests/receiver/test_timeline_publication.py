@@ -28,18 +28,25 @@ from tools.preview.timeline_catalog import load_scenarios
 class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.object(main, 'logger'))
-        self.enterContext(patch.object(main.Settings, 'load', side_effect=AssertionError(
-            'Timeline comparisons must not load production settings')))
+        self.enterContext(
+            patch.object(
+                main.Settings,
+                'load',
+                side_effect=AssertionError('Timeline comparisons must not load production settings'),
+            )
+        )
         for name, value in (('completed', False), ('reports', {}), ('announcement', None)):
             self.enterContext(patch.object(dcr.NankaiTroughEarthquake, name, value))
 
     async def assert_matches_service(self, records, arrivals, horizon, *, nankai_topics=True):
         records, arrivals = tuple(records), tuple(arrivals)
-        steps = plan_timeline(records, arrivals, until_seconds=horizon,
-                              nankai_topics=nankai_topics)
+        steps = plan_timeline(records, arrivals, until_seconds=horizon, nankai_topics=nankai_topics)
         expected = [(step.elapsed_seconds, post) for step in steps for post in step.posts]
-        expected_receipts = [(index, outcome) for step in steps
-                             for index, outcome in zip(step.received_indexes, step.outcomes, strict=True)]
+        expected_receipts = [
+            (index, outcome)
+            for step in steps
+            for index, outcome in zip(step.received_indexes, step.outcomes, strict=True)
+        ]
         clock = service_helpers.Clock()
         clock.now = 0
         nostr = service_helpers.fake_nostr()
@@ -58,12 +65,18 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
             delivered.append((clock.now, event))
 
         nostr.send.side_effect = send
-        images = SimpleNamespace(url=Mock(side_effect=image_url), mime='image/png',
-                                 supports_nankai_topic=nankai_topics)
+        images = SimpleNamespace(url=Mock(side_effect=image_url), mime='image/png', supports_nankai_topic=nankai_topics)
         with Outbox(':memory:', nostr.identity) as outbox:
             self.assertEqual(outbox.connection.execute('PRAGMA database_list').fetchone()[2], '')
-            service = main.Service(nostr, outbox, asyncio.Event(), clock=clock, images=images,
-                                   typhoon_wait_seconds=180, nankai_wait_seconds=180)
+            service = main.Service(
+                nostr,
+                outbox,
+                asyncio.Event(),
+                clock=clock,
+                images=images,
+                typhoon_wait_seconds=180,
+                nankai_wait_seconds=180,
+            )
 
             async def drain():
                 for _ in range(100):
@@ -82,8 +95,7 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
                 await drain()
                 while next_input < len(records) and arrivals[next_input] == second:
                     nmea, milliseconds = records[next_input]
-                    report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(
-                        milliseconds / 1000, UTC))
+                    report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
                     result = service.accept(report)
                     receipts.append((next_input, result))
                     next_input += 1
@@ -98,21 +110,23 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
             nostr.connected.assert_not_awaited()
             self.assertEqual(nostr.send.await_count, len(expected))
             for index, ((actual_time, event), (expected_time, post)) in enumerate(
-                    zip(delivered, expected, strict=True)):
+                zip(delivered, expected, strict=True)
+            ):
                 with self.subTest(post=index, kind=post.kind):
                     self.assertEqual(actual_time, expected_time)
                     self.assertTrue(event.verify())
                     self.assertEqual(event.kind().as_u16(), 1)
                     self.assertEqual(event.author().to_hex(), nostr.identity)
                     content = event.content()
-                    self.assertEqual([tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 't'],
-                                     hashtag_tags(event))
+                    self.assertEqual(
+                        [tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 't'], hashtag_tags(event)
+                    )
                     urls = [url for url in image_inputs if content.startswith(url + '\n\n')]
                     self.assertEqual(len(urls), int(post.image_enabled))
                     imeta = [tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 'imeta']
                     self.assertEqual(len(imeta), int(post.image_enabled))
                     if urls:
-                        url, = urls
+                        (url,) = urls
                         self.assertEqual(content.removeprefix(url + '\n\n'), post.text)
                         entries = tuple(records[i] for i in post.image_record_indexes)
                         self.assertEqual(image_inputs[url], entries)
@@ -121,8 +135,10 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertEqual(content, post.text)
                         self.assertEqual(post.image_record_indexes, ())
-                    self.assertEqual(post.text.partition('\n---\n')[2].splitlines(),
-                                     ['NMEA: ' + records[i][0] for i in post.record_indexes])
+                    self.assertEqual(
+                        post.text.partition('\n---\n')[2].splitlines(),
+                        ['NMEA: ' + records[i][0] for i in post.record_indexes],
+                    )
         return expected
 
     async def test_all_reception_scenarios_match_real_delivery_with_both_nankai_capabilities(self):
@@ -132,8 +148,8 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
             for scenario in scenarios:
                 with self.subTest(scenario=scenario.slug, nankai_topics=enabled):
                     await self.assert_matches_service(
-                        scenario.records, scenario.arrival_seconds, scenario.until_seconds,
-                        nankai_topics=enabled)
+                        scenario.records, scenario.arrival_seconds, scenario.until_seconds, nankai_topics=enabled
+                    )
 
     async def test_nankai_completion_at_deadline_posts_notice_then_complete_at_same_second(self):
         case = next(case for case in load_cases() if case.slug == 'nankai-advisory')
@@ -179,16 +195,16 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
         # already-queued ordinary post preceding the newly-built second group.
         marine = cases['marine'].records[0]
         expected = await self.assert_matches_service((*records, marine), (*arrivals, 390), 390)
-        self.assertEqual([(second, post.kind) for second, post in expected],
-                         [(180, 'nankai'), (390, 'single'), (390, 'nankai')])
+        self.assertEqual(
+            [(second, post.kind) for second, post in expected], [(180, 'nankai'), (390, 'single'), (390, 'nankai')]
+        )
         # Repeated or ignored frames do not signal Service.wake. They must not
         # turn the duplicate-only poll into an extra same-second publication.
         ignored = (service_helpers.NULL_NMEA, original[1])
         for label, receipt in (('duplicate', original), ('ignored', ignored)):
             for horizon, expected_times in ((390, [180]), (391, [180, 391])):
                 with self.subTest(receipt=label, horizon=horizon):
-                    expected = await self.assert_matches_service(
-                        (*records, receipt), (*arrivals, 390), horizon)
+                    expected = await self.assert_matches_service((*records, receipt), (*arrivals, 390), horizon)
                     self.assertEqual([second for second, _ in expected], expected_times)
 
 

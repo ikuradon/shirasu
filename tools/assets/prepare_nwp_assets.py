@@ -92,7 +92,7 @@ POINT_CODES = {
     86: ('WENZHOU', 'Wenzhou'),
 }
 
-NOTICE = '''NWPTAC forecast points / 北西太平洋津波予測地点の加工について
+NOTICE = """NWPTAC forecast points / 北西太平洋津波予測地点の加工について
 
 出典: 気象庁 Northwest Pacific Tsunami Advisory Center
 NWPTA FORECAST POINTS AND COASTAL BLOCKS
@@ -118,7 +118,7 @@ figure_numberは元表の図中番号であり、通報コードではない。
 保存した公式HTMLを使う場合:
   python tools/assets/prepare_nwp_assets.py --source /path/to/forecastpoint.html
 出力先は --output で変更できる。このデータは公開前のプレビュー用。
-'''
+"""
 
 
 class _TableRows(HTMLParser):
@@ -171,19 +171,25 @@ def parse_points(data):
         name, lat, lon, number = cells
         if not block or name in by_name:
             raise ValueError('Missing coastal block or duplicated forecast point')
-        by_name[name] = {'name': name, 'coastal_block': block,
-                         'latitude': coordinate(lat, 'latitude'),
-                         'longitude': coordinate(lon, 'longitude'), 'figure_number': int(number)}
-    if (set(by_name) != {names[0] for names in POINT_CODES.values()}
-            or len(by_name) != 61
-            or {point['figure_number'] for point in by_name.values()} != set(range(1, 62))):
+        by_name[name] = {
+            'name': name,
+            'coastal_block': block,
+            'latitude': coordinate(lat, 'latitude'),
+            'longitude': coordinate(lon, 'longitude'),
+            'figure_number': int(number),
+        }
+    if (
+        set(by_name) != {names[0] for names in POINT_CODES.values()}
+        or len(by_name) != 61
+        or {point['figure_number'] for point in by_name.values()} != set(range(1, 62))
+    ):
         raise ValueError('Official forecast-point coverage mismatch')
     if set(POINT_CODES) != set(coastal_region_en) - NON_SPECIFIC:
         raise ValueError('DCR coastal-code coverage mismatch')
     result = []
     for code, (official_name, decoder_name) in sorted(POINT_CODES.items()):
         point = by_name[official_name]
-        expected = f"{decoder_name} ({point['coastal_block'].title()})"
+        expected = f'{decoder_name} ({point["coastal_block"].title()})'
         if coastal_region_en[code].casefold() != expected.casefold():
             raise ValueError(f'DCR forecast-point name or coastal-block mismatch: {code}')
         result.append({'code': code, **point, 'decoder_name': coastal_region_en[code]})
@@ -200,9 +206,14 @@ def prepare(data, output):
     notice = NOTICE.encode()
     manifest = {
         'nwp_points.json': {
-            'source': SOURCE, 'source_sha256': SOURCE_SHA256, 'retrieved': DATE,
-            'terms': TERMS, 'sha256': hashlib.sha256(asset).hexdigest(), 'bytes': len(asset),
-            'feature_count': len(result['points']), 'excluded_non_specific_codes': sorted(NON_SPECIFIC),
+            'source': SOURCE,
+            'source_sha256': SOURCE_SHA256,
+            'retrieved': DATE,
+            'terms': TERMS,
+            'sha256': hashlib.sha256(asset).hexdigest(),
+            'bytes': len(asset),
+            'feature_count': len(result['points']),
+            'excluded_non_specific_codes': sorted(NON_SPECIFIC),
             'reserved_codes_in_mapped_range': [*range(42, 66), 73],
             'processing': 'Explicit DCR-017 code/name mapping checked against azarashi 0.17.1 and JMA coastal-block names; N/E positive, S/W negative; no interpolation, shifting or inferred positions. Figure numbers retained separately from DCR codes.',
         },

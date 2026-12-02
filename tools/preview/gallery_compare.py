@@ -26,6 +26,7 @@ _PNG = b'\x89PNG\r\n\x1a\n'
 @dataclass(frozen=True)
 class Baseline:
     """Validated immutable serialization and file bytes captured by load_baseline."""
+
     _manifest: bytes
     _inputs: tuple
     _assets: tuple
@@ -54,17 +55,21 @@ def _object(pairs):
 
 def _parse(data):
     try:
-        return json.loads(data.decode('utf-8'), object_pairs_hook=_object,
-                          parse_constant=lambda _: _fail('非有限のJSON数値です'))
+        return json.loads(
+            data.decode('utf-8'), object_pairs_hook=_object, parse_constant=lambda _: _fail('非有限のJSON数値です')
+        )
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError('比較ギャラリー: JSONを読み取れません') from error
 
 
 def _relative(value):
-    if (not isinstance(value, str) or len(value) > 512
-            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./-]*', value)
-            or any(part in ('', '.', '..') for part in value.split('/'))
-            or PurePosixPath(value).is_absolute()):
+    if (
+        not isinstance(value, str)
+        or len(value) > 512
+        or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./-]*', value)
+        or any(part in ('', '.', '..') for part in value.split('/'))
+        or PurePosixPath(value).is_absolute()
+    ):
         _fail('安全な相対ファイルパスが必要です')
     return value
 
@@ -80,9 +85,11 @@ class _Reader:
     def read(self, value, role):
         name = _relative(value)
         suffix = PurePosixPath(name).suffix.lower()
-        if ((role == 'image' and suffix != '.png')
-                or (role in ('manifest', 'records') and suffix != '.json')
-                or (role == 'license' and PurePosixPath(name).name != 'LICENSE.azarashi')):
+        if (
+            (role == 'image' and suffix != '.png')
+            or (role in ('manifest', 'records') and suffix != '.json')
+            or (role == 'license' and PurePosixPath(name).name != 'LICENSE.azarashi')
+        ):
             _fail('宣言された種類とファイル名が一致しません')
         if name in self.roles and self.roles[name] != role:
             _fail('同じファイルが異なる用途を持っています')
@@ -117,9 +124,12 @@ def _records(value, reader):
         if not isinstance(row, dict) or set(row) != {'nmea', 'received_ms'}:
             _fail('入力JSONの電文形式が不正です')
         sentence, milliseconds = row['nmea'], row['received_ms']
-        if (not isinstance(sentence, str)
-                or re.fullmatch(r'\$QZQSM,[0-9]{2},[0-9A-Fa-f]{63}\*[0-9A-Fa-f]{2}', sentence) is None
-                or type(milliseconds) is not int or not 0 <= milliseconds <= 253370764799999):
+        if (
+            not isinstance(sentence, str)
+            or re.fullmatch(r'\$QZQSM,[0-9]{2},[0-9A-Fa-f]{63}\*[0-9A-Fa-f]{2}', sentence) is None
+            or type(milliseconds) is not int
+            or not 0 <= milliseconds <= 253370764799999
+        ):
             _fail('入力JSONのNMEAまたは日時が不正です')
         checksum = 0
         for char in sentence[1:-3]:
@@ -137,14 +147,14 @@ def _png(data):
     while offset < len(data):
         if offset + 12 > len(data):
             _fail('PNGが途中で切れています')
-        length, = struct.unpack('>I', data[offset:offset + 4])
+        (length,) = struct.unpack('>I', data[offset : offset + 4])
         end = offset + length + 12
         if end > len(data):
             _fail('PNGチャンクが途中で切れています')
-        kind = data[offset + 4:offset + 8]
-        payload = data[offset + 8:end - 4]
-        crc, = struct.unpack('>I', data[end - 4:end])
-        if zlib.crc32(kind + payload) & 0xffffffff != crc:
+        kind = data[offset + 4 : offset + 8]
+        payload = data[offset + 8 : end - 4]
+        (crc,) = struct.unpack('>I', data[end - 4 : end])
+        if zlib.crc32(kind + payload) & 0xFFFFFFFF != crc:
             _fail('PNGチャンクのチェックサムが一致しません')
         if dimensions is None:
             if kind != b'IHDR' or length != 13:
@@ -175,10 +185,14 @@ def _decision(image):
         if not isinstance(reasons, list):
             _fail('表示理由の記録が不正です')
         for item in reasons:
-            if (not isinstance(item, dict) or not isinstance(item.get('code'), str)
-                    or not item['code'] or item.get('stage') not in _STAGES
-                    or not isinstance(item.get('message'), str)
-                    or ('detail' in item and not isinstance(item['detail'], str))):
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get('code'), str)
+                or not item['code']
+                or item.get('stage') not in _STAGES
+                or not isinstance(item.get('message'), str)
+                or ('detail' in item and not isinstance(item['detail'], str))
+            ):
                 _fail('表示理由の項目が不正です')
 
 
@@ -187,20 +201,27 @@ def _images(images, reader):
         _fail('画像セルの記録が不正です')
     for slot, image in images.items():
         if not isinstance(image, dict) or image.get('version') not in (
-                ('preview',) if slot == 'preview' else ('v1', 'v2', 'v3', 'v4')):
+            ('preview',) if slot == 'preview' else ('v1', 'v2', 'v3', 'v4')
+        ):
             _fail('画像の版が不正です')
         if 'alt' in image and (not isinstance(image['alt'], str) or not image['alt'].strip()):
             _fail('画像のALTは空でない文字列が必要です')
         _decision(image)
         if 'error' in image:
-            if (not isinstance(image['error'], str) or not image['error']
-                    or any(key in image for key in ('path', 'sha256', 'width', 'height', 'kind'))):
+            if (
+                not isinstance(image['error'], str)
+                or not image['error']
+                or any(key in image for key in ('path', 'sha256', 'width', 'height', 'kind'))
+            ):
                 _fail('描画エラーの記録が不正です')
             continue
-        if (image.get('kind') not in ('map', 'summary', 'topic')
-                or type(image.get('width')) is not int or type(image.get('height')) is not int
-                or not isinstance(image.get('sha256'), str)
-                or re.fullmatch('[0-9a-f]{64}', image['sha256']) is None):
+        if (
+            image.get('kind') not in ('map', 'summary', 'topic')
+            or type(image.get('width')) is not int
+            or type(image.get('height')) is not int
+            or not isinstance(image.get('sha256'), str)
+            or re.fullmatch('[0-9a-f]{64}', image['sha256']) is None
+        ):
             _fail('画像のメタ情報が不正です')
         data = reader.read(image.get('path'), 'image')
         if hashlib.sha256(data).hexdigest() != image['sha256']:
@@ -210,9 +231,12 @@ def _images(images, reader):
 
 
 def _indexes(value, count, *, allow_empty=False):
-    if (not isinstance(value, list) or (not value and not allow_empty)
-            or any(type(index) is not int or not 0 <= index < count for index in value)
-            or len(set(value)) != len(value)):
+    if (
+        not isinstance(value, list)
+        or (not value and not allow_empty)
+        or any(type(index) is not int or not 0 <= index < count for index in value)
+        or len(set(value)) != len(value)
+    ):
         _fail('画像入力の電文位置が不正です')
     return tuple(value)
 
@@ -229,28 +253,50 @@ def _text_only_slots(owner):
     if 'text_only_slots' not in owner:
         return
     slots = owner['text_only_slots']
-    if (not isinstance(slots, list) or any(slot not in ('preview', 'published') for slot in slots)
-            or len(set(slots)) != len(slots) or any(slot in owner['images'] for slot in slots)):
+    if (
+        not isinstance(slots, list)
+        or any(slot not in ('preview', 'published') for slot in slots)
+        or len(set(slots)) != len(slots)
+        or any(slot in owner['images'] for slot in slots)
+    ):
         _fail('本文のみの表示枠が不正または画像と矛盾しています')
 
 
 def _validate(manifest, reader):
-    if (not isinstance(manifest, dict) or type(manifest.get('schema_version')) is not int
-            or manifest['schema_version'] != 1 or not isinstance(manifest.get('cases'), list)
-            or len(manifest['cases']) > 1000):
+    if (
+        not isinstance(manifest, dict)
+        or type(manifest.get('schema_version')) is not int
+        or manifest['schema_version'] != 1
+        or not isinstance(manifest.get('cases'), list)
+        or len(manifest['cases']) > 1000
+    ):
         _fail('schema_version=1のギャラリーが必要です')
-    if ('commit' in manifest and manifest['commit'] is not None
-            and (not isinstance(manifest['commit'], str)
-                 or re.fullmatch(r'[0-9a-fA-F]{7,40}|[0-9a-fA-F]{64}', manifest['commit']) is None)):
+    if (
+        'commit' in manifest
+        and manifest['commit'] is not None
+        and (
+            not isinstance(manifest['commit'], str)
+            or re.fullmatch(r'[0-9a-fA-F]{7,40}|[0-9a-fA-F]{64}', manifest['commit']) is None
+        )
+    ):
         _fail('コミットの記録が不正です')
-    if 'working_tree' in manifest and manifest['working_tree'] is not None and type(manifest['working_tree']) is not bool:
+    if (
+        'working_tree' in manifest
+        and manifest['working_tree'] is not None
+        and type(manifest['working_tree']) is not bool
+    ):
         _fail('作業ツリーの記録が不正です')
     if 'post_preview' in manifest:
         value = manifest['post_preview']
-        if (not isinstance(value, dict) or type(value.get('images_enabled')) is not bool
-                or not isinstance(value.get('history'), str) or not isinstance(value.get('input_timing'), str)
-                or type(value.get('collection_wait_seconds')) is not int or value['collection_wait_seconds'] <= 0
-                or ('nankai_topic_images' in value and type(value['nankai_topic_images']) is not bool)):
+        if (
+            not isinstance(value, dict)
+            or type(value.get('images_enabled')) is not bool
+            or not isinstance(value.get('history'), str)
+            or not isinstance(value.get('input_timing'), str)
+            or type(value.get('collection_wait_seconds')) is not int
+            or value['collection_wait_seconds'] <= 0
+            or ('nankai_topic_images' in value and type(value['nankai_topic_images']) is not bool)
+        ):
             _fail('投稿プレビューの前提が不正です')
     if 'source_license_path' in manifest:
         try:
@@ -259,15 +305,19 @@ def _validate(manifest, reader):
             raise ValueError('比較ギャラリー: ライセンスを読み取れません') from error
     seen, inputs = set(), []
     for case in manifest['cases']:
-        if (not isinstance(case, dict) or not isinstance(case.get('slug'), str)
-                or re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', case['slug']) is None
-                or case['slug'] in seen or not isinstance(case.get('title'), str)
-                or not isinstance(case.get('category'), str) or not case['category']):
+        if (
+            not isinstance(case, dict)
+            or not isinstance(case.get('slug'), str)
+            or re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', case['slug']) is None
+            or case['slug'] in seen
+            or not isinstance(case.get('title'), str)
+            or not isinstance(case.get('category'), str)
+            or not case['category']
+        ):
             _fail('ケースの識別子・種別・見出しが不正または重複しています')
         seen.add(case['slug'])
         records = _records(case.get('records_path'), reader)
-        reference = (_records(case['cancel_reference_path'], reader)
-                     if 'cancel_reference_path' in case else ())
+        reference = _records(case['cancel_reference_path'], reader) if 'cancel_reference_path' in case else ()
         if type(case.get('record_count')) is not int or case['record_count'] != len(records):
             _fail('ケースの電文数が一致しません')
         if 'preview_record_indexes' in case:
@@ -282,12 +332,17 @@ def _validate(manifest, reader):
                 if not isinstance(post, dict):
                     _fail('投稿項目が不正です')
                 indexes = post.get('record_indexes')
-                if (post.get('kind') not in ('single', 'typhoon', 'nankai')
-                        or not isinstance(post.get('text'), str) or type(post.get('image_enabled')) is not bool
-                        or not isinstance(indexes, list) or not indexes
-                        or any(type(index) is not int or not 0 <= index < len(records) for index in indexes)
-                        or len(set(indexes)) != len(indexes)
-                        or type(post.get('record_count')) is not int or post['record_count'] != len(indexes)):
+                if (
+                    post.get('kind') not in ('single', 'typhoon', 'nankai')
+                    or not isinstance(post.get('text'), str)
+                    or type(post.get('image_enabled')) is not bool
+                    or not isinstance(indexes, list)
+                    or not indexes
+                    or any(type(index) is not int or not 0 <= index < len(records) for index in indexes)
+                    or len(set(indexes)) != len(indexes)
+                    or type(post.get('record_count')) is not int
+                    or post['record_count'] != len(indexes)
+                ):
                     _fail('投稿単位の記録が不正です')
                 _images(post.get('images'), reader)
                 _text_only_slots(post)
@@ -308,9 +363,13 @@ def load_baseline(directory):
     manifest.pop('baseline', None)
     for case in manifest['cases']:
         case.pop('comparison', None)
-    return Baseline(_json_bytes(manifest), inputs,
-                    tuple((name, reader.roles[name], data) for name, data in reader.files.items()
-                          if reader.roles[name] != 'manifest'))
+    return Baseline(
+        _json_bytes(manifest),
+        inputs,
+        tuple(
+            (name, reader.roles[name], data) for name, data in reader.files.items() if reader.roles[name] != 'manifest'
+        ),
+    )
 
 
 def _result(status, changes=(), note=''):
@@ -331,13 +390,20 @@ def _image_changes(current, previous):
     changes = []
     if any(current[key] != previous[key] for key in ('sha256', 'width', 'height')):
         changes.append('image')
-    if ((current['kind'], current.get('decision', {}).get('mode'))
-            != (previous['kind'], previous.get('decision', {}).get('mode'))):
+    if (current['kind'], current.get('decision', {}).get('mode')) != (
+        previous['kind'],
+        previous.get('decision', {}).get('mode'),
+    ):
         changes.append('mode')
+
     def reasons(image):
         value = image.get('decision', {})
-        return (tuple(sorted(json.dumps(reason, sort_keys=True, ensure_ascii=False) for reason in value['reasons']))
-                if 'reasons' in value else None)
+        return (
+            tuple(sorted(json.dumps(reason, sort_keys=True, ensure_ascii=False) for reason in value['reasons']))
+            if 'reasons' in value
+            else None
+        )
+
     if reasons(current) != reasons(previous):
         changes.append('reasons')
     changes.extend(_alt_changes(current, previous))
@@ -351,6 +417,7 @@ def _compare_posts(current, previous, manifest, old_manifest, *, same_input=True
         return _result('unavailable', note='投稿プレビューの前提が記録されていません')
     if not same_input:
         return _result('input_changed', note='通報の入力・順序・参照または種別が異なります')
+
     def conditions(value):
         result = dict(value['post_preview'])
         if current['category'] == 'NankaiTroughEarthquake':
@@ -358,12 +425,16 @@ def _compare_posts(current, previous, manifest, old_manifest, *, same_input=True
         else:
             result.pop('nankai_topic_images', None)
         return result
+
     if conditions(manifest) != conditions(old_manifest):
         return _result('input_changed', ('conditions',), '投稿プレビューの前提が異なります')
+
     def enabled(post):
         return post['image_enabled'] and 'preview' not in post.get('text_only_slots', ())
-    structure = lambda posts: [(p['kind'], p['record_indexes'], enabled(p),
-                               _post_image_indexes(p) if enabled(p) else ()) for p in posts]
+
+    structure = lambda posts: [
+        (p['kind'], p['record_indexes'], enabled(p), _post_image_indexes(p) if enabled(p) else ()) for p in posts
+    ]
     changes = []
     if structure(current['posts']) != structure(previous['posts']):
         changes.append('structure')
@@ -388,13 +459,20 @@ def _snapshot(baseline):
     manifest = baseline.manifest
     assets = {name: (role, data) for name, role, data in baseline._assets}
     copied = {}
+
     def path(name):
         role, data = assets[name]
         digest = hashlib.sha256(data).hexdigest()
-        destination = ('images/' + digest + '.png' if role == 'image' else
-                       'records/' + digest + '.json' if role == 'records' else 'LICENSE.azarashi')
+        destination = (
+            'images/' + digest + '.png'
+            if role == 'image'
+            else 'records/' + digest + '.json'
+            if role == 'records'
+            else 'LICENSE.azarashi'
+        )
         copied[destination] = data
         return destination
+
     if 'source_license_path' in manifest:
         manifest['source_license_path'] = path(manifest['source_license_path'])
     manifest.pop('published_version', None)
@@ -452,12 +530,21 @@ def attach_comparison(manifest, baseline, output):
                 images = _result('input_changed', ('structure',), '作業版画像に使う電文・順序が異なります')
             else:
                 changes = _image_changes(case['images'].get('preview'), old['images'].get('preview'))
-                images = (_result('unavailable', _alt_changes(case['images'].get('preview'), old['images'].get('preview')),
-                                  note='比較できる作業版画像がありません') if changes is None
-                          else _result('changed' if changes else 'unchanged', changes))
+                images = (
+                    _result(
+                        'unavailable',
+                        _alt_changes(case['images'].get('preview'), old['images'].get('preview')),
+                        note='比較できる作業版画像がありません',
+                    )
+                    if changes is None
+                    else _result('changed' if changes else 'unchanged', changes)
+                )
             posts = _compare_posts(case, old, manifest, snapshot)
-        comparisons[case['slug']] = {'images': images, 'posts': posts,
-                                     'previous': _prefixed(old) if old is not None else None}
+        comparisons[case['slug']] = {
+            'images': images,
+            'posts': posts,
+            'previous': _prefixed(old) if old is not None else None,
+        }
         for view, result in (('images', images), ('posts', posts)):
             counts[view][result['status']] += 1
     destination = reader.root / 'baseline'
@@ -472,10 +559,15 @@ def attach_comparison(manifest, baseline, output):
     with (destination / 'manifest.json').open('xb') as stream:
         stream.write(_json_bytes(snapshot))
     manifest['baseline'] = {
-        'commit': snapshot.get('commit'), 'working_tree': snapshot.get('working_tree'),
-        'manifest_path': 'baseline/manifest.json', 'counts': counts,
-        'unmatched_cases': [{'slug': case['slug'], 'title': case['title']}
-                            for case in snapshot['cases'] if case['slug'] not in current_inputs],
+        'commit': snapshot.get('commit'),
+        'working_tree': snapshot.get('working_tree'),
+        'manifest_path': 'baseline/manifest.json',
+        'counts': counts,
+        'unmatched_cases': [
+            {'slug': case['slug'], 'title': case['title']}
+            for case in snapshot['cases']
+            if case['slug'] not in current_inputs
+        ],
     }
     for case in manifest['cases']:
         case['comparison'] = comparisons[case['slug']]

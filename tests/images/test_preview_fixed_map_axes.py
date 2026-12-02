@@ -26,7 +26,7 @@ class FixedMapAxesTests(unittest.TestCase):
         fig = Figure(figsize=(4, 3), dpi=80, facecolor=wide.SEA)
         FigureCanvasAgg(fig)
         self.addCleanup(fig.clear)
-        ax = fig.add_axes((.1, .1, .8, .8), axes_class=axes_class, facecolor=wide.LAND)
+        ax = fig.add_axes((0.1, 0.1, 0.8, 0.8), axes_class=axes_class, facecolor=wide.LAND)
         ax.set_xlim(120, 150)
         ax.set_ylim(20, 50)
         ax.set_aspect('equal')
@@ -36,13 +36,22 @@ class FixedMapAxesTests(unittest.TestCase):
     def complex_patch(self):
         # Includes an off-screen polygon, a hole and Bezier curves. Clipping and
         # path transforms must remain the same when data-limit scans disappear.
-        outer = Path(((118, 22), (145, 22), (145, 55), (118, 55), (118, 22)),
-                     (Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO, Path.CLOSEPOLY))
-        hole = Path(((125, 28), (125, 34), (132, 34), (132, 28), (125, 28)),
-                    (Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO, Path.CLOSEPOLY))
+        outer = Path(
+            ((118, 22), (145, 22), (145, 55), (118, 55), (118, 22)),
+            (Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO, Path.CLOSEPOLY),
+        )
+        hole = Path(
+            ((125, 28), (125, 34), (132, 34), (132, 28), (125, 28)),
+            (Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO, Path.CLOSEPOLY),
+        )
         curve = Path.unit_circle().transformed(Affine2D().scale(4).translate(139, 42))
-        return PathPatch(Path.make_compound_path(outer, hole, curve),
-                         facecolor='#e2a444', edgecolor='#eef7fa', linewidth=1.7, alpha=.8)
+        return PathPatch(
+            Path.make_compound_path(outer, hole, curve),
+            facecolor='#e2a444',
+            edgecolor='#eef7fa',
+            linewidth=1.7,
+            alpha=0.8,
+        )
 
     def png(self, figure):
         stream = io.BytesIO()
@@ -65,16 +74,15 @@ class FixedMapAxesTests(unittest.TestCase):
         ordinary_figure, ordinary = self.axes(Axes)
         for ax in (fixed, ordinary):
             ax.add_patch(self.complex_patch())
-            ax.add_patch(Rectangle((.02, .02), .2, .15, transform=ax.transAxes,
-                                   facecolor='#527bbd', edgecolor='none'))
+            ax.add_patch(
+                Rectangle((0.02, 0.02), 0.2, 0.15, transform=ax.transAxes, facecolor='#527bbd', edgecolor='none')
+            )
         self.assertEqual(self.png(fixed_figure), self.png(ordinary_figure))
         for actual, expected in zip(fixed.patches, ordinary.patches):
             self.assertIs(actual.axes, fixed)
             self.assertIs(actual.get_figure(), fixed_figure)
-            np.testing.assert_array_equal(actual.get_transform().get_matrix(),
-                                          expected.get_transform().get_matrix())
-            np.testing.assert_array_equal(actual.get_clip_box().extents,
-                                          expected.get_clip_box().extents)
+            np.testing.assert_array_equal(actual.get_transform().get_matrix(), expected.get_transform().get_matrix())
+            np.testing.assert_array_equal(actual.get_clip_box().extents, expected.get_clip_box().extents)
         land = fixed.patches[0]
         self.assertIn(land, fixed.get_children())
         land.remove()
@@ -127,13 +135,15 @@ class FixedMapAxesTests(unittest.TestCase):
         figures = [wide.figure(), wide.figure()]
         for fig in figures:
             self.addCleanup(fig.clear)
-        ring = np.array(((125., 25.), (146., 25.), (146., 55.), (125., 55.), (125., 25.)))
-        sequences = (np.array(((137., 36.), (141., 42.))),)
+        ring = np.array(((125.0, 25.0), (146.0, 25.0), (146.0, 55.0), (125.0, 55.0), (125.0, 25.0)))
+        sequences = (np.array(((137.0, 36.0), (141.0, 42.0))),)
         views = []
-        with (patch.object(wide.terrain, '_land', return_value=(([ring], (125, 146, 25, 55)),)),
-              patch.object(wide.context, 'draw_prefecture_boundaries'),
-              patch.object(wide.scale, 'context_for', return_value=ScaleContext((), 4., ())),
-              patch.object(wide, 'text')):
+        with (
+            patch.object(wide.terrain, '_land', return_value=(([ring], (125, 146, 25, 55)),)),
+            patch.object(wide.context, 'draw_prefecture_boundaries'),
+            patch.object(wide.scale, 'context_for', return_value=ScaleContext((), 4.0, ())),
+            patch.object(wide, 'text'),
+        ):
             views.append(wide.map_axes(figures[0], sequences, force_locator=True))
             with patch.object(wide.base, 'FixedMapAxes', Axes):
                 views.append(wide.map_axes(figures[1], sequences, force_locator=True))
@@ -152,9 +162,10 @@ class FixedMapAxesTests(unittest.TestCase):
             self.assertEqual(actual.get_xlim(), expected.get_xlim())
             self.assertEqual(actual.get_ylim(), expected.get_ylim())
             np.testing.assert_array_equal(actual.get_position().bounds, expected.get_position().bounds)
-            np.testing.assert_array_equal(actual.transData.transform(sequences[0]),
-                                          expected.transData.transform(sequences[0]))
-        frame, = [p for p in fixed.locator.patches if p.get_gid() == 'preview-main-extent']
+            np.testing.assert_array_equal(
+                actual.transData.transform(sequences[0]), expected.transData.transform(sequences[0])
+            )
+        (frame,) = [p for p in fixed.locator.patches if p.get_gid() == 'preview-main-extent']
         self.assertAlmostEqual(frame.get_width(), fixed.visible_limits[1] - fixed.visible_limits[0])
         self.assertAlmostEqual(frame.get_height(), fixed.visible_limits[3] - fixed.visible_limits[2])
 

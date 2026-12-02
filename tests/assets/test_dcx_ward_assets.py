@@ -20,8 +20,9 @@ from tools.assets import prepare_dcx_ward_assets as builder
 ASSETS = Path(__file__).resolve().parents[2] / 'image_service/assets/preview'
 HAS_SHAPELY = importlib.util.find_spec('shapely') is not None
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('matplotlib', 'numpy'))
-HISTORICAL = frozenset((22131, 22132, 22133, 22134, 22135, 22136, 22137,
-                        27101, 27105, 27110, 27112, 28103, 28104, 40102, 40104))
+HISTORICAL = frozenset(
+    (22131, 22132, 22133, 22134, 22135, 22136, 22137, 27101, 27105, 27110, 27112, 28103, 28104, 40102, 40104)
+)
 
 
 class DcxWardAssetTests(unittest.TestCase):
@@ -34,8 +35,11 @@ class DcxWardAssetTests(unittest.TestCase):
         cls.features = {int(f['properties']['code']): f for f in cls.collection['features']}
 
     def test_all_171_current_wards_have_exact_codes_and_names(self):
-        expected = {code * 100 for code, name in NAMES.items()
-                    if '市' in name and name.endswith('区') and code not in HISTORICAL}
+        expected = {
+            code * 100
+            for code, name in NAMES.items()
+            if '市' in name and name.endswith('区') and code not in HISTORICAL
+        }
         self.assertEqual(len(expected), 171)
         self.assertEqual(set(self.features), expected)
         self.assertEqual(len(self.collection['features']), len(expected))
@@ -45,8 +49,9 @@ class DcxWardAssetTests(unittest.TestCase):
             expected_name = NAMES[raw_code // 1000 * 1000] + NAMES[raw_code].replace('市', '市のうち', 1)
             self.assertEqual(feature['properties']['source_name'], expected_name)
             self.assertEqual(builder.ward_code(f'{code:07d}', expected_name), raw_code)
-        self.assertEqual(len({name.split('市', 1)[0] for code, name in NAMES.items()
-                              if code * 100 in self.features}), 20)
+        self.assertEqual(
+            len({name.split('市', 1)[0] for code, name in NAMES.items() if code * 100 in self.features}), 20
+        )
 
     def test_supplement_is_disjoint_from_existing_dcr_municipalities(self):
         original = json.loads(zlib.decompress((ASSETS / 'municipalities.geojson.zlib').read_bytes()))
@@ -71,10 +76,10 @@ class DcxWardAssetTests(unittest.TestCase):
 
     def test_source_artifact_hashes_and_size_limit_are_pinned(self):
         entry = self.manifest['dcx_wards.geojson.zlib']
-        self.assertEqual(entry['source'],
-                         'https://www.data.jma.go.jp/developer/gis/20241128_AreaInformationCity_quake_GIS.zip')
-        self.assertEqual(entry['source_sha256'],
-                         '56188bee85d4865f9d6da16e3c535a94bb9c93d0729d490e0121015de804ac65')
+        self.assertEqual(
+            entry['source'], 'https://www.data.jma.go.jp/developer/gis/20241128_AreaInformationCity_quake_GIS.zip'
+        )
+        self.assertEqual(entry['source_sha256'], '56188bee85d4865f9d6da16e3c535a94bb9c93d0729d490e0121015de804ac65')
         self.assertEqual(entry['source_coordinate_system'], 'JGD2011')
         self.assertEqual(entry['terms'], 'https://www.jma.go.jp/jma/kishou/info/coment.html')
         self.assertEqual(entry['retrieved'], '2026-11-11')
@@ -108,9 +113,9 @@ class DcxWardAssetTests(unittest.TestCase):
                 self.assertEqual(stat['components'], stat['source_components'])
                 self.assertEqual(stat['holes'], stat['source_holes'])
                 self.assertTrue(stat['source_valid'])
-                self.assertLessEqual(stat['relative_area_change'], .01)
+                self.assertLessEqual(stat['relative_area_change'], 0.01)
                 self.assertGreater(stat['simplification_tolerance_degrees'], 0)
-                self.assertLessEqual(stat['simplification_tolerance_degrees'], .002)
+                self.assertLessEqual(stat['simplification_tolerance_degrees'], 0.002)
                 for polygon in polygons:
                     self.assertTrue(polygon)
                     for ring in polygon:
@@ -122,19 +127,25 @@ class DcxWardAssetTests(unittest.TestCase):
 
     def test_code_and_name_must_agree_without_inference(self):
         self.assertEqual(builder.ward_code('0110100', '北海道札幌市のうち中央区'), 1101)
-        for code, name in (('0110100', '北海道札幌市のうち北区'),
-                           ('0110101', '北海道札幌市のうち中央区'),
-                           ('0110000', '北海道札幌市'),
-                           ('0110100', '札幌市中央区'),
-                           ('110100', '北海道札幌市のうち中央区'),
-                           ('０１１０１００', '北海道札幌市のうち中央区'),
-                           ('', ''), (110100, '北海道札幌市のうち中央区')):
+        for code, name in (
+            ('0110100', '北海道札幌市のうち北区'),
+            ('0110101', '北海道札幌市のうち中央区'),
+            ('0110000', '北海道札幌市'),
+            ('0110100', '札幌市中央区'),
+            ('110100', '北海道札幌市のうち中央区'),
+            ('０１１０１００', '北海道札幌市のうち中央区'),
+            ('', ''),
+            (110100, '北海道札幌市のうち中央区'),
+        ):
             with self.subTest(code=code, name=name), self.assertRaises(ValueError):
                 builder.ward_code(code, name)
 
     def test_source_change_is_rejected_before_writing_anything(self):
         versions = {'azarashi': '0.17.1', 'pyshp': '2.3.1', 'shapely': '2.1.2'}
-        with tempfile.TemporaryDirectory() as directory, patch.object(builder, 'version', side_effect=versions.__getitem__):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(builder, 'version', side_effect=versions.__getitem__),
+        ):
             source, output = Path(directory) / 'changed.zip', Path(directory) / 'out'
             source.write_bytes(b'not the reviewed official GIS')
             with self.assertRaisesRegex(ValueError, 'source changed'):
@@ -144,6 +155,7 @@ class DcxWardAssetTests(unittest.TestCase):
     @unittest.skipUnless(HAS_SHAPELY, 'Optional GIS verification requires the asset environment')
     def test_all_output_geometries_are_valid_and_nonempty(self):
         from shapely.geometry import shape
+
         for code, feature in self.features.items():
             with self.subTest(code=code):
                 geometry = shape(feature['geometry'])
@@ -156,6 +168,7 @@ class DcxWardAssetTests(unittest.TestCase):
 class DcxWardRuntimeTests(unittest.TestCase):
     def setUp(self):
         from image_service import preview_dcx_areas
+
         self.areas = preview_dcx_areas
         self.areas._wards.cache_clear()
         self.areas.verify_assets.cache_clear()
@@ -193,10 +206,12 @@ class DcxWardRuntimeTests(unittest.TestCase):
 
     def test_decompression_is_bounded_and_rejects_truncated_or_extra_streams(self):
         compressed = (ASSETS / 'dcx_wards.geojson.zlib').read_bytes()
-        cases = (('over limit', zlib.compress(b'x' * 1025), 1024),
-                 ('truncated', compressed[:-2], 8 * 1024 * 1024),
-                 ('extra stream', compressed + zlib.compress(b'{}'), 8 * 1024 * 1024),
-                 ('trailing data', compressed + b'trailing', 8 * 1024 * 1024))
+        cases = (
+            ('over limit', zlib.compress(b'x' * 1025), 1024),
+            ('truncated', compressed[:-2], 8 * 1024 * 1024),
+            ('extra stream', compressed + zlib.compress(b'{}'), 8 * 1024 * 1024),
+            ('trailing data', compressed + b'trailing', 8 * 1024 * 1024),
+        )
         for name, content, limit in cases:
             with self.subTest(name=name):
                 self.areas._wards.cache_clear()

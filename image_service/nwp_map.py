@@ -35,9 +35,14 @@ def _positions():
         if type(code) is not int or code not in POINT_CODES or code in points:
             raise RuntimeError('Invalid or duplicated NWPTAC forecast point')
         lon, lat = row['longitude'], row['latitude']
-        if (type(lon) not in (int, float) or type(lat) not in (int, float)
-                or not math.isfinite(lon) or not math.isfinite(lat)
-                or not -180 <= lon <= 180 or not -85 < lat < 85):
+        if (
+            type(lon) not in (int, float)
+            or type(lat) not in (int, float)
+            or not math.isfinite(lon)
+            or not math.isfinite(lat)
+            or not -180 <= lon <= 180
+            or not -85 < lat < 85
+        ):
             raise RuntimeError('Invalid NWPTAC forecast position')
         points[code] = row
     if set(points) != POINT_CODES:

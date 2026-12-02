@@ -28,8 +28,13 @@ if HAS_RENDERER:
     from image_service.regional_reports import RegionNotice, seismic_intensity_map, tsunami_map
     from image_service.weather_map_v4 import weather_plan
 
-    ADAPTERS = {'weather': weather_plan, 'eew': eew_plan, 'marine': marine_map,
-                'seismic_intensity': seismic_intensity_map, 'tsunami': tsunami_map}
+    ADAPTERS = {
+        'weather': weather_plan,
+        'eew': eew_plan,
+        'marine': marine_map,
+        'seismic_intensity': seismic_intensity_map,
+        'tsunami': tsunami_map,
+    }
 
 
 @unittest.skipUnless(HAS_RENDERER, 'Regional preview tests use the isolated image environment')
@@ -44,23 +49,23 @@ class RegionalContextTests(unittest.TestCase):
     def assert_locator_clear(self, figure, ax):
         locator = next((axes for axes in figure.axes if axes.get_gid() == 'preview-locator'), None)
         self.assertIsNotNone(locator)
-        self.assertLess(locator.get_position().y1, .5, 'The locator belongs in the lower right')
-        self.assertGreater(locator.get_position().x0, .7)
+        self.assertLess(locator.get_position().y1, 0.5, 'The locator belongs in the lower right')
+        self.assertGreater(locator.get_position().x0, 0.7)
         obstacle = Bbox.from_extents(*context.LOCATOR_OBSTACLE).transformed(figure.transFigure)
         for annotation in ax.artists:
             if hasattr(annotation, 'offsetbox'):
-                self.assertFalse(annotation.offsetbox.get_window_extent(
-                    figure.canvas.get_renderer()).overlaps(obstacle))
+                self.assertFalse(
+                    annotation.offsetbox.get_window_extent(figure.canvas.get_renderer()).overlaps(obstacle)
+                )
         for line in ax.lines:
             if line.get_gid() == 'label-leader':
-                self.assertFalse(line.get_transform().transform_path(line.get_path()).intersects_bbox(
-                    obstacle, filled=False))
+                self.assertFalse(
+                    line.get_transform().transform_path(line.get_path()).intersects_bbox(obstacle, filled=False)
+                )
         frame = next(patch for patch in locator.patches if patch.get_gid() == 'preview-main-extent')
         left, right = ax.get_xlim()
         bottom, top = ax.get_ylim()
-        np.testing.assert_allclose(frame.get_bbox().extents,
-                                   (left, bottom, right, top),
-                                   rtol=0, atol=1e-10)
+        np.testing.assert_allclose(frame.get_bbox().extents, (left, bottom, right, top), rtol=0, atol=1e-10)
         return locator
 
     def test_all_five_received_regional_types_keep_labels_areas_and_context(self):
@@ -72,11 +77,15 @@ class RegionalContextTests(unittest.TestCase):
                 if name == 'marine':
                     plan = replace(plan, notices=plan.notices[:1])
                 figure, ax = self.draw(plan)
-                self.assertTrue(any(artist.get_gid() == 'preview-prefecture-boundaries'
-                                    for artist in ax.collections))
-                self.assertEqual({artist.get_gid() for artist in ax.collections
-                                  if (artist.get_gid() or '').startswith('region-anchor-')},
-                                 {f'region-anchor-{notice.code}' for notice in plan.notices})
+                self.assertTrue(any(artist.get_gid() == 'preview-prefecture-boundaries' for artist in ax.collections))
+                self.assertEqual(
+                    {
+                        artist.get_gid()
+                        for artist in ax.collections
+                        if (artist.get_gid() or '').startswith('region-anchor-')
+                    },
+                    {f'region-anchor-{notice.code}' for notice in plan.notices},
+                )
                 labels = '\n'.join(text.get_text() for text in figure.findobj(Text)).replace('\n', '')
                 for notice in plan.notices:
                     self.assertIn(notice.title.replace('\n', ''), labels)
@@ -84,21 +93,30 @@ class RegionalContextTests(unittest.TestCase):
                         self.assertIn(detail.replace('\n', ''), labels)
                 locator = self.assert_locator_clear(figure, ax)
                 if plan.layer in ('marine', 'tsunami'):
-                    self.assertFalse(any((artist.get_gid() or '').startswith(('region-area-', 'region-coast-'))
-                                         for artist in (*locator.patches, *locator.lines)),
-                                     'A local map needs only the locator frame, without duplicate warning symbols')
+                    self.assertFalse(
+                        any(
+                            (artist.get_gid() or '').startswith(('region-area-', 'region-coast-'))
+                            for artist in (*locator.patches, *locator.lines)
+                        ),
+                        'A local map needs only the locator frame, without duplicate warning symbols',
+                    )
                 helpers.RendererTests.assert_clear_leaders(self, figure, ax, len(plan.notices))
                 source = geography if plan.layer in ('weather', 'eew') else layout
                 prefix = 'region-coast-' if plan.layer == 'tsunami' else 'region-area-'
-                self.assertEqual({artist.get_gid() for artist in (*ax.patches, *ax.lines)
-                                  if (artist.get_gid() or '').startswith(prefix)},
-                                 {f'{prefix}{code}' for notice in plan.notices
-                                  for code in source._expand(plan.layer, notice.code)})
+                self.assertEqual(
+                    {
+                        artist.get_gid()
+                        for artist in (*ax.patches, *ax.lines)
+                        if (artist.get_gid() or '').startswith(prefix)
+                    },
+                    {f'{prefix}{code}' for notice in plan.notices for code in source._expand(plan.layer, notice.code)},
+                )
                 if name == 'weather':
                     badges = {}
                     for badge in figure.findobj(PaddedBox):
-                        texts = [text for text in badge.findobj(Text)
-                                 if (text.get_gid() or '').startswith('weather-hazard-')]
+                        texts = [
+                            text for text in badge.findobj(Text) if (text.get_gid() or '').startswith('weather-hazard-')
+                        ]
                         if texts:
                             badges[texts[0].get_gid()] = badge
                     for notice in plan.notices:
@@ -115,9 +133,14 @@ class RegionalContextTests(unittest.TestCase):
         self.assertEqual(len(figure.axes), 2, 'Do not stack a second island inset over the locator')
         self.assertFalse(any(axes.get_gid() == 'region-overview' for axes in figure.axes))
         area = next(patch for patch in locator.patches if patch.get_gid() == 'region-area-13')
-        expected = np.concatenate([ring for feature in layout._layer('prefectures')[13]
-                                   for polygon in layout._geometry(feature, 'prefectures', 139.)
-                                   for ring in polygon])
+        expected = np.concatenate(
+            [
+                ring
+                for feature in layout._layer('prefectures')[13]
+                for polygon in layout._geometry(feature, 'prefectures', 139.0)
+                for ring in polygon
+            ]
+        )
         actual = area.get_path().vertices
         self.assertEqual(len(actual), len(expected), 'Every island ring and hole must remain present')
         np.testing.assert_allclose(actual.min(axis=0), expected.min(axis=0), rtol=0, atol=0)
@@ -130,8 +153,10 @@ class RegionalContextTests(unittest.TestCase):
     def test_unknown_and_conflicting_regions_reject_before_any_map_is_drawn(self):
         original = seismic_intensity_map(base._decode(sample('seismic_intensity')))
         first = original.notices[0]
-        for notices in ((first, RegionNotice(99999, '未知', (), first.color)),
-                        (first, replace(first, color='#000000'))):
+        for notices in (
+            (first, RegionNotice(99999, '未知', (), first.color)),
+            (first, replace(first, color='#000000')),
+        ):
             figure = base._figure()
             self.addCleanup(figure.clear)
             with self.assertRaises(ValueError):
@@ -141,20 +166,24 @@ class RegionalContextTests(unittest.TestCase):
     def test_island_inside_main_body_but_under_locator_is_preserved_in_locator(self):
         original = seismic_intensity_map(base._decode(sample('seismic_intensity')))
         plan = replace(original, notices=tuple(n for n in original.notices if n.code == 13))
-        principal = [[139., 35.], [140., 35.], [140., 36.], [139., 36.], [139., 35.]]
+        principal = [[139.0, 35.0], [140.0, 35.0], [140.0, 36.0], [139.0, 36.0], [139.0, 35.0]]
         projected = np.asarray(principal)
         projected[:, 1] = base._my(projected[:, 1])
         limits, locator = context.limits([projected, np.asarray([[139.5, base._my(35.5)]])])
         self.assertTrue(locator)
-        x = float(limits[0] + .85 * (limits[1] - limits[0]))
-        y = float(limits[2] + .3 * (limits[3] - limits[2]))
+        x = float(limits[0] + 0.85 * (limits[1] - limits[0]))
+        y = float(limits[2] + 0.3 * (limits[3] - limits[2]))
         latitude = float(np.degrees(np.arctan(np.sinh(np.radians(y)))))
-        island = [[x, latitude], [x + .01, latitude], [x + .01, latitude + .01],
-                  [x, latitude + .01], [x, latitude]]
-        feature = {'type': 'Feature', 'properties': {'code': '13', 'anchor': [139.5, 35.5]},
-                   'geometry': {'type': 'MultiPolygon', 'coordinates': [[principal], [island]]}}
-        with patch.object(layout, '_layer', return_value={13: [feature]}), \
-                patch.object(layout, '_expand', return_value=(13,)):
+        island = [[x, latitude], [x + 0.01, latitude], [x + 0.01, latitude + 0.01], [x, latitude + 0.01], [x, latitude]]
+        feature = {
+            'type': 'Feature',
+            'properties': {'code': '13', 'anchor': [139.5, 35.5]},
+            'geometry': {'type': 'MultiPolygon', 'coordinates': [[principal], [island]]},
+        }
+        with (
+            patch.object(layout, '_layer', return_value={13: [feature]}),
+            patch.object(layout, '_expand', return_value=(13,)),
+        ):
             figure, main = self.draw(plan)
         position = figure.transFigure.inverted().transform(main.transData.transform((x, y)))
         self.assertTrue(context.LOCATOR_OBSTACLE[0] < position[0] < context.LOCATOR_OBSTACLE[2])
@@ -163,7 +192,7 @@ class RegionalContextTests(unittest.TestCase):
         locator = self.assert_locator_clear(figure, main)
         area = next(patch for patch in locator.patches if patch.get_gid() == 'region-area-13')
         self.assertEqual(len(area.get_path().vertices), len(principal) + len(island))
-        self.assertGreaterEqual(area.get_path().vertices[:, 0].max(), x + .01)
+        self.assertGreaterEqual(area.get_path().vertices[:, 0].max(), x + 0.01)
 
     def test_preview_drawing_does_not_change_published_weather_png(self):
         records = sample('weather')

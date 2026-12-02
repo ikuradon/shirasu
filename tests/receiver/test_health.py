@@ -11,11 +11,13 @@ STALE = HEARTBEAT_STALE_SECONDS
 
 
 def snapshot(pending_age=None, **status):
-    state = {'running': True, 'gpsd_connected': True, 'relay_connected': True,
-             'heartbeat': NOW, 'last_received': NOW}
+    state = {'running': True, 'gpsd_connected': True, 'relay_connected': True, 'heartbeat': NOW, 'last_received': NOW}
     state.update(status)
-    return {'status': state, 'counts': {'pending': 0 if pending_age is None else 1},
-            'oldest_pending_age_seconds': pending_age}
+    return {
+        'status': state,
+        'counts': {'pending': 0 if pending_age is None else 1},
+        'oldest_pending_age_seconds': pending_age,
+    }
 
 
 class ReceiverHealthTests(unittest.TestCase):
@@ -55,8 +57,11 @@ class ReceiverHealthTests(unittest.TestCase):
 
 class DeliveryErrorTests(unittest.TestCase):
     def error(self, **status):
-        values = {'last_delivery_error': 'relay unavailable', 'last_delivery_error_at': NOW - 10,
-                  'relay_confirmed_at': NOW - 5}
+        values = {
+            'last_delivery_error': 'relay unavailable',
+            'last_delivery_error_at': NOW - 10,
+            'relay_confirmed_at': NOW - 5,
+        }
         return snapshot(**{**values, **status})
 
     def test_no_error_is_never_active(self):
@@ -89,8 +94,14 @@ class BackupHealthTests(unittest.TestCase):
     INTERVAL = 3600
 
     def state(self, **values):
-        state = {'running': True, 'heartbeat': NOW, 'last_success': NOW - 60, 'last_attempt': NOW - 60,
-                 'last_error': None, 'retention_error': None}
+        state = {
+            'running': True,
+            'heartbeat': NOW,
+            'last_success': NOW - 60,
+            'last_attempt': NOW - 60,
+            'last_error': None,
+            'retention_error': None,
+        }
         state.update(values)
         return state
 

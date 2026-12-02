@@ -25,12 +25,12 @@ from image_service import render as base
 WIDTH, HEIGHT, DPI = 1920, 1080, 120
 SEA, LAND, COAST = '#191c21', '#363c42', '#737d86'
 WHITE, MUTED, ALERT, ACCENT = base.WHITE, base.MUTED, base.ALERT, base.ACCENT
-PANEL_X, PANEL_LEFT, PANEL_RIGHT = .755, .778, .978
-LOCATOR_POSITION = (.565, .07, .17, .23)
-LOCATOR_OBSTACLE = (.555, .06, .745, .34)
-BODY = (.04, .11, .71, .76)
-LOCATOR_BODY = (.04, .11, .55, .76)
-OBSTACLES = ((0, .78, PANEL_X, 1), (0, 0, PANEL_X, .055), (.745, 0, 1, 1))
+PANEL_X, PANEL_LEFT, PANEL_RIGHT = 0.755, 0.778, 0.978
+LOCATOR_POSITION = (0.565, 0.07, 0.17, 0.23)
+LOCATOR_OBSTACLE = (0.555, 0.06, 0.745, 0.34)
+BODY = (0.04, 0.11, 0.71, 0.76)
+LOCATOR_BODY = (0.04, 0.11, 0.55, 0.76)
+OBSTACLES = ((0, 0.78, PANEL_X, 1), (0, 0, PANEL_X, 0.055), (0.745, 0, 1, 1))
 CREDIT = '情報・区域：気象庁（加工） / 受信：みちびき / 地形：Natural Earth'
 
 
@@ -86,31 +86,31 @@ def figure():
     return fig
 
 
-def text(fig, x, y, value, size=18, color=WHITE, bold=False, ha='left',
-         gid='wide-text', **kwargs):
+def text(fig, x, y, value, size=18, color=WHITE, bold=False, ha='left', gid='wide-text', **kwargs):
     kwargs.setdefault('zorder', 30)
-    result = fig.text(x, y, str(value), fontproperties=base._font(size, bold),
-                      color=color, ha=ha, parse_math=False, **kwargs)
+    result = fig.text(
+        x, y, str(value), fontproperties=base._font(size, bold), color=color, ha=ha, parse_math=False, **kwargs
+    )
     result.set_gid(gid)
     return result
 
 
-def _rect(fig, x, y, width, height, color, *, alpha=1., zorder=20):
-    patch = Rectangle((x, y), width, height, transform=fig.transFigure,
-                      facecolor=color, edgecolor='none', alpha=alpha, zorder=zorder)
+def _rect(fig, x, y, width, height, color, *, alpha=1.0, zorder=20):
+    patch = Rectangle(
+        (x, y), width, height, transform=fig.transFigure, facecolor=color, edgecolor='none', alpha=alpha, zorder=zorder
+    )
     fig.add_artist(patch)
     return patch
 
 
 def panel(fig):
-    _rect(fig, PANEL_X, 0, 1 - PANEL_X, 1, '#090c10', alpha=.90)
-    _rect(fig, PANEL_X, 0, .0012, 1, '#8d969f', alpha=.25)
-    text(fig, PANEL_RIGHT, .976, 'SHIRASU', 11, MUTED, ha='right', gid='wide-header')
+    _rect(fig, PANEL_X, 0, 1 - PANEL_X, 1, '#090c10', alpha=0.90)
+    _rect(fig, PANEL_X, 0, 0.0012, 1, '#8d969f', alpha=0.25)
+    text(fig, PANEL_RIGHT, 0.976, 'SHIRASU', 11, MUTED, ha='right', gid='wide-header')
 
 
 def _width(fig, value, size, bold=False):
-    return fig.canvas.get_renderer().get_text_width_height_descent(
-        str(value), base._font(size, bold), False)[0]
+    return fig.canvas.get_renderer().get_text_width_height_descent(str(value), base._font(size, bold), False)[0]
 
 
 def _wrap(fig, value, size, width, bold=False):
@@ -136,9 +136,9 @@ def _wrap(fig, value, size, width, bold=False):
                 # Keep a word together where a whitespace boundary exists.
                 # Japanese closing punctuation stays with a preceding glyph.
                 split = current.rfind(' ') if char.isascii() and char.isalnum() else -1
-                if split > 0 and current[split + 1:].isascii():
+                if split > 0 and current[split + 1 :].isascii():
                     output.append(current[:split])
-                    current = current[split + 1:]
+                    current = current[split + 1 :]
                 elif char in '、。，．：；！？)]）］｝」』】〉》' or current[-1] in '([（［｛「『【〈《':
                     output.append(current[:-1])
                     current = current[-1:]
@@ -161,25 +161,31 @@ def header(fig, report, title, scope, *, utc=False, credit=None, markers=()):
         if token not in marker:
             marker += token
     if marker:
-        text(fig, .026, .957, marker, 17, ALERT, bold=True, gid='wide-header')
+        text(fig, 0.026, 0.957, marker, 17, ALERT, bold=True, gid='wide-header')
     for size in (35, 32, 29, 26, 23):
-        if _width(fig, title, size, True) <= WIDTH * .69:
+        if _width(fig, title, size, True) <= WIDTH * 0.69:
             break
     else:
         raise ValueError('Wide title does not fit')
-    text(fig, .024, .887, title, size, bold=True, gid='wide-header')
+    text(fig, 0.024, 0.887, title, size, bold=True, gid='wide-header')
     is_report = hasattr(report, 'report_time')
     at = report.report_time if is_report else report.timestamp
     zone = UTC if utc else base.JST
     if not isinstance(at, datetime) or at.utcoffset() is None:
         raise ValueError('Missing presentation timestamp')
     stamp = at.astimezone(zone).strftime('%Y/%m/%d %H:%M')
-    text(fig, .026, .841, stamp + (' 発表 / ' if is_report else ' 受信 / ')
-         + ('UTC' if utc else 'JST'), 15, gid='wide-header')
-    if _width(fig, scope, 13) > WIDTH * .69:
+    text(
+        fig,
+        0.026,
+        0.841,
+        stamp + (' 発表 / ' if is_report else ' 受信 / ') + ('UTC' if utc else 'JST'),
+        15,
+        gid='wide-header',
+    )
+    if _width(fig, scope, 13) > WIDTH * 0.69:
         raise ValueError('Wide scope does not fit')
-    text(fig, .026, .800, scope, 13, MUTED, gid='wide-header')
-    text(fig, .022, .022, credit or CREDIT, 10, MUTED, gid='wide-header')
+    text(fig, 0.026, 0.800, scope, 13, MUTED, gid='wide-header')
+    text(fig, 0.022, 0.022, credit or CREDIT, 10, MUTED, gid='wide-header')
 
 
 def sidebar(fig, heading, rows=(), *, intro=(), metrics=(), footnote=None):
@@ -192,9 +198,9 @@ def sidebar(fig, heading, rows=(), *, intro=(), metrics=(), footnote=None):
     heading_lines = _wrap(fig, heading, 21, width, True)
     if len(heading_lines) > 2:
         raise ValueError('Sidebar heading does not fit')
-    top = .929 * HEIGHT
+    top = 0.929 * HEIGHT
     heading_height = len(heading_lines) * 40
-    available = top - heading_height - .055 * HEIGHT
+    available = top - heading_height - 0.055 * HEIGHT
     blocks = None
     for size in (18, 17, 16, 15, 14):
         candidate = []
@@ -213,20 +219,29 @@ def sidebar(fig, heading, rows=(), *, intro=(), metrics=(), footnote=None):
                 value_size -= 1
             if _width(fig, value, value_size, True) > width - 18:
                 raise ValueError('Metric does not fit')
-            candidate.append(('metric', value, value_size, metric.color, True, None,
-                              value_size * DPI / 72 * 1.2 + 18, None))
+            candidate.append(
+                ('metric', value, value_size, metric.color, True, None, value_size * DPI / 72 * 1.2 + 18, None)
+            )
         for row in rows:
             if row.styles and len(row.styles) != len(row.lines):
                 raise ValueError('Sidebar hazard styles must match all values')
             for line in _wrap(fig, row.title, size + 1, width - 12, True):
-                candidate.append(('title', line, size + 1, row.color, True, None,
-                                  step + 6, row.gid))
+                candidate.append(('title', line, size + 1, row.color, True, None, step + 6, row.gid))
             for index, value in enumerate(row.lines):
                 style = row.styles[index] if row.styles else None
                 for line in _wrap(fig, value, size, width - 16):
-                    candidate.append(('line', line, size,
-                                      style.foreground if style else WHITE, False, style,
-                                      step + (8 if style else 0), row.gid))
+                    candidate.append(
+                        (
+                            'line',
+                            line,
+                            size,
+                            style.foreground if style else WHITE,
+                            False,
+                            style,
+                            step + (8 if style else 0),
+                            row.gid,
+                        )
+                    )
             candidate.append(('gap', '', size, WHITE, False, None, 10, None))
             if sum(block[6] for block in candidate) > available:
                 break
@@ -241,45 +256,57 @@ def sidebar(fig, heading, rows=(), *, intro=(), metrics=(), footnote=None):
         raise ValueError('Complete sidebar does not fit')
     y = top
     for line in heading_lines:
-        text(fig, PANEL_LEFT, y / HEIGHT, line, 21, bold=True,
-             va='top', gid='wide-sidebar-heading')
+        text(fig, PANEL_LEFT, y / HEIGHT, line, 21, bold=True, va='top', gid='wide-sidebar-heading')
         y -= 40
     for kind, value, size, color, bold, style, height, identity in blocks:
         if kind == 'gap':
             y -= height
             continue
         if kind == 'title':
-            _rect(fig, PANEL_LEFT - .004, (y - height + 5) / HEIGHT,
-                  PANEL_RIGHT - PANEL_LEFT + .004, height / HEIGHT,
-                  '#9ba4ac', alpha=.10, zorder=22)
+            _rect(
+                fig,
+                PANEL_LEFT - 0.004,
+                (y - height + 5) / HEIGHT,
+                PANEL_RIGHT - PANEL_LEFT + 0.004,
+                height / HEIGHT,
+                '#9ba4ac',
+                alpha=0.10,
+                zorder=22,
+            )
         if kind == 'metric':
-            _rect(fig, PANEL_LEFT, (y - height + 8) / HEIGHT, .0035,
-                  (height - 10) / HEIGHT, '#ff913e', zorder=22)
-        label = text(fig, PANEL_RIGHT if kind == 'metric' else PANEL_LEFT + .005,
-                     y / HEIGHT, value, size, color, bold=bold,
-                     ha='right' if kind == 'metric' else 'left', va='top',
-                     gid=identity or ('wide-hazard' if style else 'wide-sidebar'))
+            _rect(fig, PANEL_LEFT, (y - height + 8) / HEIGHT, 0.0035, (height - 10) / HEIGHT, '#ff913e', zorder=22)
+        label = text(
+            fig,
+            PANEL_RIGHT if kind == 'metric' else PANEL_LEFT + 0.005,
+            y / HEIGHT,
+            value,
+            size,
+            color,
+            bold=bold,
+            ha='right' if kind == 'metric' else 'left',
+            va='top',
+            gid=identity or ('wide-hazard' if style else 'wide-sidebar'),
+        )
         label._wide_sidebar = True
         if style:
-            label.set_bbox(dict(facecolor=style.background, edgecolor=style.edge,
-                                linewidth=1.1, boxstyle='square,pad=.13'))
+            label.set_bbox(
+                dict(facecolor=style.background, edgecolor=style.edge, linewidth=1.1, boxstyle='square,pad=.13')
+            )
         y -= height
 
 
-def _limits(sequences, rectangle, *, minimum=4., position=(0, 0, 1, 1)):
+def _limits(sequences, rectangle, *, minimum=4.0, position=(0, 0, 1, 1)):
     points = np.concatenate(tuple(sequences))
     if points.ndim != 2 or points.shape[1] != 2 or not np.isfinite(points).all():
         raise ValueError('Invalid wide map coordinates')
     low, high = points.min(axis=0), points.max(axis=0)
     left, bottom, right, top = rectangle
     aspect = position[2] * WIDTH / (position[3] * HEIGHT)
-    width = max(minimum, float(high[0] - low[0]) / (right - left),
-                float(high[1] - low[1]) / (top - bottom) * aspect)
+    width = max(minimum, float(high[0] - low[0]) / (right - left), float(high[1] - low[1]) / (top - bottom) * aspect)
     height = width / aspect
     centre = (low + high) / 2
     x, y = (left + right) / 2, (bottom + top) / 2
-    return (centre[0] - width * x, centre[0] + width * (1 - x),
-            centre[1] - height * y, centre[1] + height * (1 - y))
+    return (centre[0] - width * x, centre[0] + width * (1 - x), centre[1] - height * y, centre[1] + height * (1 - y))
 
 
 def _axes(fig, limits, *, position=(0, 0, 1, 1), graticule=True):
@@ -296,28 +323,38 @@ def _axes(fig, limits, *, position=(0, 0, 1, 1), graticule=True):
             if right + delta >= limits[0] and left + delta <= limits[1]:
                 paths.append(geometry._polygon_path([ring + np.array((delta, 0)) for ring in rings]))
     if paths:
-        ax.add_patch(PathPatch(Path.make_compound_path(*paths), facecolor=LAND,
-                               edgecolor=COAST, linewidth=.55, zorder=2, gid='v3-land'))
+        ax.add_patch(
+            PathPatch(
+                Path.make_compound_path(*paths),
+                facecolor=LAND,
+                edgecolor=COAST,
+                linewidth=0.55,
+                zorder=2,
+                gid='v3-land',
+            )
+        )
     if graticule:
         width = limits[1] - limits[0]
         spacing = 2 if width < 15 else 5 if width < 40 else 10
         for lon in np.arange(math.floor(limits[0] / spacing) * spacing, limits[1], spacing):
-            ax.axvline(lon, color='#2a3743', linewidth=.5, zorder=1)
+            ax.axvline(lon, color='#2a3743', linewidth=0.5, zorder=1)
         for lat in range(-80, 85, spacing):
             value = base._my(lat)
             if limits[2] <= value <= limits[3]:
-                ax.axhline(value, color='#2a3743', linewidth=.5, zorder=1)
+                ax.axhline(value, color='#2a3743', linewidth=0.5, zorder=1)
     ax.set_axis_off()
     return ax
 
 
-def map_axes(fig, sequences, *, full=(), minimum=4., force_locator=False, locator_context=()):
+def map_axes(fig, sequences, *, full=(), minimum=4.0, force_locator=False, locator_context=()):
     sequences, full = tuple(sequences), tuple(full)
     surroundings = scale.context_for(sequences, minimum=minimum)
     fitted = (*sequences, *surroundings.sequences)
     limits = _limits(fitted, BODY, minimum=surroundings.minimum)
+
     def visible(bounds):
         return (bounds[0], bounds[0] + PANEL_X * (bounds[1] - bounds[0]), *bounds[2:])
+
     show = force_locator or context.is_zoomed(visible(limits))
     if show:
         limits = _limits(fitted, LOCATOR_BODY, minimum=surroundings.minimum)
@@ -328,25 +365,46 @@ def map_axes(fig, sequences, *, full=(), minimum=4., force_locator=False, locato
     if show:
         shift = round(((viewport[0] + viewport[1]) / 2 - 135) / 360) * 360
         locator_land = tuple(locator_context) or (
-            np.array(((122 + shift, float(base._my(23))), (148 + shift, float(base._my(47))))),)
+            np.array(((122 + shift, float(base._my(23))), (148 + shift, float(base._my(47))))),
+        )
         extent = np.array(((viewport[0], viewport[2]), (viewport[1], viewport[3])))
-        inset_limits = _limits((*locator_land, extent, *full), (.05, .05, .95, .95),
-                               minimum=.1, position=LOCATOR_POSITION)
+        inset_limits = _limits(
+            (*locator_land, extent, *full), (0.05, 0.05, 0.95, 0.95), minimum=0.1, position=LOCATOR_POSITION
+        )
         # The locator is a plain base map. Forecast geometry, administrative
         # borders, tracks and reference markers belong only on the main map.
         inset = _axes(fig, inset_limits, position=LOCATOR_POSITION, graticule=False)
         inset.set_gid('preview-locator')
         inset.set_zorder(10)
-        inset.add_patch(Rectangle((0, 0), 1, 1, transform=inset.transAxes,
-                                  facecolor=SEA, edgecolor='#536777', linewidth=.7, zorder=0))
-        inset.add_patch(Rectangle((viewport[0], viewport[2]), viewport[1] - viewport[0],
-                                  viewport[3] - viewport[2], fill=False, edgecolor=WHITE,
-                                  linewidth=1.1, zorder=8, gid='preview-main-extent'))
-        text(fig, LOCATOR_POSITION[0], .315, '表示位置', 12, MUTED, gid='wide-locator')
-        text(fig, LOCATOR_POSITION[0] + LOCATOR_POSITION[2], .315,
-             '枠は主図範囲', 10, MUTED, ha='right', gid='wide-locator')
-    view = MapView(ax, inset, limits, viewport,
-                   OBSTACLES + ((LOCATOR_OBSTACLE,) if show else ()), surroundings.places)
+        inset.add_patch(
+            Rectangle(
+                (0, 0), 1, 1, transform=inset.transAxes, facecolor=SEA, edgecolor='#536777', linewidth=0.7, zorder=0
+            )
+        )
+        inset.add_patch(
+            Rectangle(
+                (viewport[0], viewport[2]),
+                viewport[1] - viewport[0],
+                viewport[3] - viewport[2],
+                fill=False,
+                edgecolor=WHITE,
+                linewidth=1.1,
+                zorder=8,
+                gid='preview-main-extent',
+            )
+        )
+        text(fig, LOCATOR_POSITION[0], 0.315, '表示位置', 12, MUTED, gid='wide-locator')
+        text(
+            fig,
+            LOCATOR_POSITION[0] + LOCATOR_POSITION[2],
+            0.315,
+            '枠は主図範囲',
+            10,
+            MUTED,
+            ha='right',
+            gid='wide-locator',
+        )
+    view = MapView(ax, inset, limits, viewport, OBSTACLES + ((LOCATOR_OBSTACLE,) if show else ()), surroundings.places)
     ax._wide_map_view = view
     return view
 
@@ -354,6 +412,7 @@ def map_axes(fig, sequences, *, full=(), minimum=4., force_locator=False, locato
 def context_names(fig):
     """Place quiet geographic names only after every forecast artist exists."""
     from image_service.preview_place_labels import draw_place_labels
+
     for ax in fig.axes:
         view = getattr(ax, '_wide_map_view', None)
         if view is not None:
@@ -363,35 +422,50 @@ def context_names(fig):
 def summary(fig, reports):
     first = reports[0]
     _, details, _, cancelled = base._metadata(first)
-    header(fig, first, base._title(first), '受信した通報の要旨',
-           credit='情報：みちびき / Shirasu' if not hasattr(first, 'report_time') else None)
-    sidebar(fig, '通報情報', (Row('配信区分', (details,)),),
-            footnote='全文は投稿本文を参照')
+    header(
+        fig,
+        first,
+        base._title(first),
+        '受信した通報の要旨',
+        credit='情報：みちびき / Shirasu' if not hasattr(first, 'report_time') else None,
+    )
+    sidebar(fig, '通報情報', (Row('配信区分', (details,)),), footnote='全文は投稿本文を参照')
     sources = reports[:1] if isinstance(first, base.dcr.NankaiTroughEarthquake) else reports
-    body = ('この通報は取り消されました。\n対象：' + base._title(first) if cancelled
-            else '\n\n'.join(str(report) for report in sources))
-    lines = _wrap(fig, body, 18, WIDTH * .68)
+    body = (
+        'この通報は取り消されました。\n対象：' + base._title(first)
+        if cancelled
+        else '\n\n'.join(str(report) for report in sources)
+    )
+    lines = _wrap(fig, body, 18, WIDTH * 0.68)
     for index, line in enumerate(lines[:19]):
-        text(fig, .04, .745 - index * .034, line, 18, va='top', gid='wide-summary')
+        text(fig, 0.04, 0.745 - index * 0.034, line, 18, va='top', gid='wide-summary')
     if len(lines) > 19:
-        text(fig, .72, .06, '抜粋 / 全文は投稿本文を参照', 13, ALERT,
-             ha='right', gid='wide-summary')
+        text(fig, 0.72, 0.06, '抜粋 / 全文は投稿本文を参照', 13, ALERT, ha='right', gid='wide-summary')
 
 
 def validate(fig):
     """Check shared chrome and panel text after the complete renderer ran."""
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
-    labels = [label for label in fig.texts if getattr(label, '_wide_sidebar', False)
-              or (label.get_gid() or '').startswith(
-                  ('wide-header', 'wide-sidebar', 'wide-hazard', 'wide-locator'))]
+    labels = [
+        label
+        for label in fig.texts
+        if getattr(label, '_wide_sidebar', False)
+        or (label.get_gid() or '').startswith(('wide-header', 'wide-sidebar', 'wide-hazard', 'wide-locator'))
+    ]
     for index, label in enumerate(labels):
-        box = (label.get_bbox_patch().get_window_extent(renderer) if label.get_bbox_patch()
-               else label.get_window_extent(renderer))
+        box = (
+            label.get_bbox_patch().get_window_extent(renderer)
+            if label.get_bbox_patch()
+            else label.get_window_extent(renderer)
+        )
         if box.x0 < 0 or box.x1 > WIDTH or box.y0 < 0 or box.y1 > HEIGHT:
             raise ValueError('Presentation text leaves the image')
-        for other in labels[index + 1:]:
-            other_box = (other.get_bbox_patch().get_window_extent(renderer) if other.get_bbox_patch()
-                         else other.get_window_extent(renderer))
+        for other in labels[index + 1 :]:
+            other_box = (
+                other.get_bbox_patch().get_window_extent(renderer)
+                if other.get_bbox_patch()
+                else other.get_window_extent(renderer)
+            )
             if box.overlaps(other_box):
                 raise ValueError('Presentation text overlaps')

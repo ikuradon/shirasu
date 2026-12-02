@@ -61,15 +61,21 @@ class RegionalRendererTests(unittest.TestCase):
         self.assertEqual(struct.unpack('>II', data[16:24]), (1440, 1200))
 
     def assert_regions(self, figure, codes, *, inset=False, coastline=False):
-        self.assertEqual(len(figure.axes), 2 if inset else 1,
-                         'The sample must retain its main map and any required overview')
-        anchors = {artist.get_gid() for artist in figure.axes[0].collections
-                   if (artist.get_gid() or '').startswith('region-anchor-')}
+        self.assertEqual(
+            len(figure.axes), 2 if inset else 1, 'The sample must retain its main map and any required overview'
+        )
+        anchors = {
+            artist.get_gid()
+            for artist in figure.axes[0].collections
+            if (artist.get_gid() or '').startswith('region-anchor-')
+        }
         self.assertEqual(anchors, {f'region-anchor-{code}' for code in codes})
         prefix = 'region-coast-' if coastline else 'region-area-'
-        selected = {artist.get_gid() for artist in
-                    [*figure.axes[0].patches, *figure.axes[0].lines]
-                    if (artist.get_gid() or '').startswith(prefix)}
+        selected = {
+            artist.get_gid()
+            for artist in [*figure.axes[0].patches, *figure.axes[0].lines]
+            if (artist.get_gid() or '').startswith(prefix)
+        }
         self.assertEqual(selected, {f'{prefix}{code}' for code in codes})
 
     def test_real_marine_map_keeps_seven_area_labels_and_both_hazards(self):
@@ -88,20 +94,29 @@ class RegionalRendererTests(unittest.TestCase):
         self.assert_regions(figure, {11, 12, 13, 14}, inset=True)
         main, overview = figure.axes
         self.assertEqual(overview.get_gid(), 'region-overview')
-        areas = {artist.get_gid() for artist in overview.patches
-                 if (artist.get_gid() or '').startswith('region-area-')}
+        areas = {artist.get_gid() for artist in overview.patches if (artist.get_gid() or '').startswith('region-area-')}
         self.assertEqual(areas, {f'region-area-{code}' for code in (11, 12, 13, 14)})
         extent = [artist for artist in overview.patches if artist.get_gid() == 'region-main-extent']
         self.assertEqual(len(extent), 1, 'The overview must locate the main map')
         left, right = main.get_xlim()
         bottom, top = main.get_ylim()
-        for actual, expected in zip(extent[0].get_bbox().bounds,
-                                    (left, bottom, right - left, top - bottom), strict=True):
+        for actual, expected in zip(
+            extent[0].get_bbox().bounds, (left, bottom, right - left, top - bottom), strict=True
+        ):
             self.assertAlmostEqual(actual, expected)
         texts = self.texts(figure)
-        for label in ('訓練', '都道府県別の受信震度', '東京都', '神奈川県', '5弱', '5強',
-                      '2026/11/09 23:45 JST', '県全体の揺れを示さず',
-                      '離島を含む全域', '破線は主図範囲'):
+        for label in (
+            '訓練',
+            '都道府県別の受信震度',
+            '東京都',
+            '神奈川県',
+            '5弱',
+            '5強',
+            '2026/11/09 23:45 JST',
+            '県全体の揺れを示さず',
+            '離島を含む全域',
+            '破線は主図範囲',
+        ):
             self.assertIn(label, texts)
 
     def test_tsunami_training_map_retains_warning_heights_and_arrival_meanings(self):
@@ -110,8 +125,17 @@ class RegionalRendererTests(unittest.TestCase):
         self.assertEqual(image.category, 'Tsunami')
         self.assert_regions(figure, {250, 300, 310}, coastline=True)
         texts = self.texts(figure)
-        for label in ('訓練', '津波警報', '茨城県', '千葉県九十九里・外房', '福島県',
-                      '予想高 3m', '11/10 00:15 JST', '津波到達中と推測', 'ただちに避難してください。'):
+        for label in (
+            '訓練',
+            '津波警報',
+            '茨城県',
+            '千葉県九十九里・外房',
+            '福島県',
+            '予想高 3m',
+            '11/10 00:15 JST',
+            '津波到達中と推測',
+            'ただちに避難してください。',
+        ):
             self.assertIn(label, texts)
 
     def test_cancellation_uses_text_instead_of_drawing_an_active_warning_map(self):
@@ -130,8 +154,12 @@ class RegionalRendererTests(unittest.TestCase):
         self.assertNotIn('取消', self.texts(figure))
 
     def test_unknown_single_item_rejects_the_whole_map(self):
-        cases = (('marine', (58, 14, 16383)), ('marine', (53, 5, 31)),
-                 ('seismic_intensity', (72, 6, 48)), ('tsunami', (100, 10, 1000)))
+        cases = (
+            ('marine', (58, 14, 16383)),
+            ('marine', (53, 5, 31)),
+            ('seismic_intensity', (72, 6, 48)),
+            ('tsunami', (100, 10, 1000)),
+        )
         for name, field in cases:
             with self.subTest(category=name, field=field):
                 records = changed(name, field)

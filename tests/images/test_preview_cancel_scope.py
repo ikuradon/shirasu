@@ -27,8 +27,9 @@ class CancelScopeTests(unittest.TestCase):
             # The reviewed weather Cancellation product is short-duration
             # record rain, Ww=21. The old all-weather cancel case is not that.
             original = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(at / 1000, UTC))
-            fields = tuple((56 + i * 24, 5, 21)
-                           for i in range(len(original.weather_forecast_regions_raw))) + tuple(fields)
+            fields = tuple((56 + i * 24, 5, 21) for i in range(len(original.weather_forecast_regions_raw))) + tuple(
+                fields
+            )
         sentence = _field_variant(sentence, ((41, 2, 2), *fields))
         return azarashi.decode(sentence, timestamp=datetime.fromtimestamp(at / 1000, UTC))
 
@@ -40,13 +41,14 @@ class CancelScopeTests(unittest.TestCase):
 
     def test_static_scope_for_every_supported_family_preserves_received_codes(self):
         for slug, layer, attribute in (
-                ('weather', 'weather', 'weather_forecast_regions_raw'),
-                ('eew', 'eew', 'eew_forecast_regions_raw'),
-                ('seismic-intensity', 'prefectures', 'prefectures_raw'),
-                ('tsunami-warning', 'tsunami', 'tsunami_forecast_regions_raw'),
-                ('flood-issue', 'flood', 'flood_forecast_regions_raw'),
-                ('volcano', 'volcano', 'volcano_name_raw'),
-                ('ash-detail', 'municipalities', 'local_governments_raw')):
+            ('weather', 'weather', 'weather_forecast_regions_raw'),
+            ('eew', 'eew', 'eew_forecast_regions_raw'),
+            ('seismic-intensity', 'prefectures', 'prefectures_raw'),
+            ('tsunami-warning', 'tsunami', 'tsunami_forecast_regions_raw'),
+            ('flood-issue', 'flood', 'flood_forecast_regions_raw'),
+            ('volcano', 'volcano', 'volcano_name_raw'),
+            ('ash-detail', 'municipalities', 'local_governments_raw'),
+        ):
             with self.subTest(slug=slug):
                 report = self.report(slug)
                 before = deepcopy(report.get_params())
@@ -81,15 +83,17 @@ class CancelScopeTests(unittest.TestCase):
     def test_original_reference_scope_checks_source_product_and_termination(self):
         for slug in ('weather-cancel-reference', 'typhoon-cancel-reference'):
             records = self.cases[slug].cancel_reference
-            reports = tuple(azarashi.decode(n, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
-                            for n, ms in records)
+            reports = tuple(azarashi.decode(n, timestamp=datetime.fromtimestamp(ms / 1000, UTC)) for n, ms in records)
             self.assertEqual(validate_reference(reports), reports)
         records = self.cases['weather-cancel-reference'].cancel_reference
-        for fields, code in ((((56, 5, 2),), 'unsupported_report'),
-                             (((56, 24, 0), (80, 24, (21 << 19) | 140000)), 'invalid_fields')):
-            reports = tuple(azarashi.decode(_field_variant(n, fields),
-                                           timestamp=datetime.fromtimestamp(ms / 1000, UTC))
-                            for n, ms in records)
+        for fields, code in (
+            (((56, 5, 2),), 'unsupported_report'),
+            (((56, 24, 0), (80, 24, (21 << 19) | 140000)), 'invalid_fields'),
+        ):
+            reports = tuple(
+                azarashi.decode(_field_variant(n, fields), timestamp=datetime.fromtimestamp(ms / 1000, UTC))
+                for n, ms in records
+            )
             with self.subTest(fields=fields), self.assertRaises(PreviewFallback) as raised:
                 validate_reference(reports)
             self.assertEqual(raised.exception.reason.code, code)
@@ -103,24 +107,26 @@ class CancelScopeTests(unittest.TestCase):
 
     def test_undefined_codes_never_drop_just_one_received_area(self):
         for slug, fields in (
-                ('weather', ((61, 19, 524287),)),
-                ('eew', ((200, 1, 1),)),  # Pl71 is reserved, not another prefecture.
-                ('seismic-intensity', ((72, 6, 63),)),
-                ('tsunami-warning', ((100, 10, 1000),)),
-                ('flood-issue', ((57, 40, 899999999999),)),
-                ('volcano', ((76, 12, 4000),)),
-                ('ash-detail', ((89, 23, 1399999),))):
+            ('weather', ((61, 19, 524287),)),
+            ('eew', ((200, 1, 1),)),  # Pl71 is reserved, not another prefecture.
+            ('seismic-intensity', ((72, 6, 63),)),
+            ('tsunami-warning', ((100, 10, 1000),)),
+            ('flood-issue', ((57, 40, 899999999999),)),
+            ('volcano', ((76, 12, 4000),)),
+            ('ash-detail', ((89, 23, 1399999),)),
+        ):
             with self.subTest(slug=slug):
                 self.assert_fallback((self.report(slug, fields),), 'unknown_area')
 
     def test_zero_terminators_cannot_hide_later_nonzero_wire_slots(self):
         for slug, fields in (
-                ('weather', ((56, 24, 0),)),
-                ('seismic-intensity', ((69, 9, 0),)),
-                ('tsunami-warning', ((84, 26, 0),)),
-                ('flood-issue', ((53, 44, 0), (97, 44, (2 << 40) | 830303020300))),
-                ('volcano', ((88, 23, 0), (111, 23, 120200))),
-                ('ash-detail', ((83, 29, 0),))):
+            ('weather', ((56, 24, 0),)),
+            ('seismic-intensity', ((69, 9, 0),)),
+            ('tsunami-warning', ((84, 26, 0),)),
+            ('flood-issue', ((53, 44, 0), (97, 44, (2 << 40) | 830303020300))),
+            ('volcano', ((88, 23, 0), (111, 23, 120200))),
+            ('ash-detail', ((83, 29, 0),)),
+        ):
             with self.subTest(slug=slug):
                 self.assert_fallback((self.report(slug, fields),), 'invalid_fields')
 
@@ -128,28 +134,37 @@ class CancelScopeTests(unittest.TestCase):
         self.assert_fallback((self.report('weather', ((56, 144, 0),)),), 'no_area')
         self.assert_fallback((self.report('eew', ((130, 80, 0),)),), 'no_area')
         for slug, fields in (
-                ('weather', ((61, 19, 0),)),
-                ('seismic-intensity', ((69, 3, 0),)),
-                ('tsunami-warning', ((100, 10, 0),)),
-                ('flood-issue', ((53, 4, 0),)),
-                ('ash-detail', ((83, 3, 0),))):
+            ('weather', ((61, 19, 0),)),
+            ('seismic-intensity', ((69, 3, 0),)),
+            ('tsunami-warning', ((100, 10, 0),)),
+            ('flood-issue', ((53, 4, 0),)),
+            ('ash-detail', ((83, 3, 0),)),
+        ):
             with self.subTest(slug=slug):
                 self.assert_fallback((self.report(slug, fields),), 'invalid_fields')
 
     def test_mutated_decoded_arrays_must_match_all_wire_slots(self):
         report = self.report()
         for attribute in ('weather_forecast_regions_raw', 'weather_related_disaster_sub_categories_raw'):
-            for mutation in (lambda values: values[:-1], lambda values: [True, *values[1:]],
-                             lambda values: [values[0] + 1, *values[1:]]):
+            for mutation in (
+                lambda values: values[:-1],
+                lambda values: [True, *values[1:]],
+                lambda values: [values[0] + 1, *values[1:]],
+            ):
                 with self.subTest(attribute=attribute, mutation=mutation):
                     changed = deepcopy(report)
                     setattr(changed, attribute, mutation(getattr(changed, attribute)))
                     self.assert_fallback((changed,), 'invalid_fields')
 
     def test_core_fields_and_time_are_compared_to_the_actual_payload(self):
-        for field, value in (('version', 0), ('disaster_category_no', 1),
-                             ('report_classification_no', True), ('information_type_no', 0),
-                             ('message', b''), ('report_time', datetime(2026, 11, 9))):
+        for field, value in (
+            ('version', 0),
+            ('disaster_category_no', 1),
+            ('report_classification_no', True),
+            ('information_type_no', 0),
+            ('message', b''),
+            ('report_time', datetime(2026, 11, 9)),
+        ):
             with self.subTest(field=field):
                 report = self.report()
                 setattr(report, field, value)

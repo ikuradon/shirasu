@@ -20,24 +20,57 @@ from shirasu.images.protocol import image_records
 
 DEFAULT_IMAGE_ALT = 'みちびき受信通報の図'
 _DCR_TITLES = {
-    dcr.EarthquakeEarlyWarning: '緊急地震速報', dcr.Hypocenter: '震源情報',
-    dcr.SeismicIntensity: '震度情報', dcr.Tsunami: '津波情報',
-    dcr.NorthwestPacificTsunami: '北西太平洋津波情報', dcr.Volcano: '火山情報',
-    dcr.AshFall: '降灰予報', dcr.Weather: '気象警報等',
-    dcr.Flood: '指定河川洪水予報', dcr.Marine: '海上警報', dcr.Typhoon: '台風情報',
+    dcr.EarthquakeEarlyWarning: '緊急地震速報',
+    dcr.Hypocenter: '震源情報',
+    dcr.SeismicIntensity: '震度情報',
+    dcr.Tsunami: '津波情報',
+    dcr.NorthwestPacificTsunami: '北西太平洋津波情報',
+    dcr.Volcano: '火山情報',
+    dcr.AshFall: '降灰予報',
+    dcr.Weather: '気象警報等',
+    dcr.Flood: '指定河川洪水予報',
+    dcr.Marine: '海上警報',
+    dcr.Typhoon: '台風情報',
 }
-_DCX_TITLES = {dcx.LAlert: 'Lアラート', dcx.JAlert: 'Jアラート',
-               dcx.MTInfo: '自治体情報', dcx.OutsideJapan: '海外向け防災情報'}
+_DCX_TITLES = {
+    dcx.LAlert: 'Lアラート',
+    dcx.JAlert: 'Jアラート',
+    dcx.MTInfo: '自治体情報',
+    dcx.OutsideJapan: '海外向け防災情報',
+}
 # These are hazard names, not invented Japanese warning/advisory levels.
 # Other defined A4 values retain the decoder table's original English name.
-_HAZARDS = {1: '空襲', 4: '生物学的危険', 5: '化学物質', 6: '爆発物',
-            8: 'ミサイル', 9: '原子力災害', 10: '原発事故', 11: '放射線',
-            13: 'サイレン試験', 24: '大規模火災', 27: '森林火災',
-            32: '降灰', 35: '土石流', 36: '地震', 39: '地すべり',
-            44: '津波', 46: '噴火', 47: '風・波・高潮', 58: '停電',
-            62: '沿岸浸水', 68: '洪水', 72: '雷', 74: '降雨',
-            76: '降雪', 79: '竜巻', 80: 'ハリケーン', 82: '台風',
-            95: '安全に関する警告', 113: '試験情報'}
+_HAZARDS = {
+    1: '空襲',
+    4: '生物学的危険',
+    5: '化学物質',
+    6: '爆発物',
+    8: 'ミサイル',
+    9: '原子力災害',
+    10: '原発事故',
+    11: '放射線',
+    13: 'サイレン試験',
+    24: '大規模火災',
+    27: '森林火災',
+    32: '降灰',
+    35: '土石流',
+    36: '地震',
+    39: '地すべり',
+    44: '津波',
+    46: '噴火',
+    47: '風・波・高潮',
+    58: '停電',
+    62: '沿岸浸水',
+    68: '洪水',
+    72: '雷',
+    74: '降雨',
+    76: '降雪',
+    79: '竜巻',
+    80: 'ハリケーン',
+    82: '台風',
+    95: '安全に関する警告',
+    113: '試験情報',
+}
 
 
 @dataclass(frozen=True)
@@ -71,9 +104,13 @@ def _release(report):
             flood = False
             values, regions = report.marine_warning_codes_raw, report.marine_forecast_regions_raw
         known = range(1, 5) if flood else marine_warning_code
-        if (not isinstance(values, (list, tuple)) or not isinstance(regions, (list, tuple))
-                or not values or len(values) != len(regions)
-                or any(not _known(value, known) for value in values)):
+        if (
+            not isinstance(values, (list, tuple))
+            or not isinstance(regions, (list, tuple))
+            or not values
+            or len(values) != len(regions)
+            or any(not _known(value, known) for value in values)
+        ):
             return 'unknown'
         flags = [value == (1 if flood else 0) for value in values]
         return 'all' if all(flags) else 'part' if any(flags) else 'none'
@@ -105,9 +142,8 @@ def _facts(report):
         title, camf = _DCX_TITLES[kind], report.camf
         # A6/A7 is hazard onset, never the issue time. No issue timestamp is
         # exposed by these layouts, so use only the explicitly labelled receipt.
-        if (not _known(camf.vn, (0, 1)) or report.dcx_version != camf.vn):
-            return _Facts(title, 'dcx', None, None, 'none', report.timestamp,
-                          ('未対応のDCXバージョンです。',))
+        if not _known(camf.vn, (0, 1)) or report.dcx_version != camf.vn:
+            return _Facts(title, 'dcx', None, None, 'none', report.timestamp, ('未対応のDCXバージョンです。',))
         state = {0: '発表', 1: '発表', 2: '更新', 3: '解除'}.get(camf.a1) if type(camf.a1) is int else None
         training = camf.a1 == 0 if _known(camf.a1, range(4)) else None
         if _known(camf.a10, (0,)) and _known(camf.a4, a4_hazard_type) and camf.a4 != 0:
@@ -193,9 +229,16 @@ def image_alt_text(entries):
             if is_nankai_entry(entry):
                 item = nankai_header(entry)
                 title = item.title if item.information == 2 else item.title + '（' + item.keyword + '）'
-                facts.append(_Facts(title, 'dcr', item.classification == 7,
-                                    {0: '発表', 1: '訂正', 2: '取消'}[item.information],
-                                    'none', item.issued_at))
+                facts.append(
+                    _Facts(
+                        title,
+                        'dcr',
+                        item.classification == 7,
+                        {0: '発表', 1: '訂正', 2: '取消'}[item.information],
+                        'none',
+                        item.issued_at,
+                    )
+                )
             else:
                 nmea, ms = entry
                 facts.append(_facts(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))))

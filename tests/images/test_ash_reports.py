@@ -16,8 +16,7 @@ def entries(*rows, extra=()):
     fields = [(83, 116, 0), *extra]
     for index, (municipality, hours, phenomenon) in enumerate(rows):
         offset = 83 + index * 29
-        fields.extend(((offset, 3, hours), (offset + 3, 3, phenomenon),
-                       (offset + 6, 23, municipality)))
+        fields.extend(((offset, 3, hours), (offset + 3, 3, phenomenon), (offset + 6, 23, municipality)))
     return received(*fields)
 
 
@@ -33,8 +32,7 @@ class AshReportTests(unittest.TestCase):
         self.assertEqual({notice.code for notice in plan.notices}, {4620100, 4621400, 4621800})
         kagoshima = next(notice for notice in plan.notices if notice.code == 4620100)
         self.assertEqual(kagoshima.title, '鹿児島県鹿児島市')
-        self.assertEqual(kagoshima.lines,
-                         ('基点＋1時間：多量の降灰', '基点＋1時間：小さな噴石の落下'))
+        self.assertEqual(kagoshima.lines, ('基点＋1時間：多量の降灰', '基点＋1時間：小さな噴石の落下'))
         self.assertEqual(plan.notice_lines, ('火山：桜島 / 基点時刻：2026/11/10 09:00 JST',))
         self.assertIn('市町村全域の降灰分布や噴石の落下範囲', plan.note)
         self.assertIn('未掲載地域の安全', plan.note)
@@ -46,18 +44,18 @@ class AshReportTests(unittest.TestCase):
         backgrounds = ('#d9d9d9', '#ffff00', '#ff0000', 'none')
         for hazard, (name, background) in enumerate(zip(names, backgrounds), 1):
             with self.subTest(hazard=hazard):
-                notice, = ash_plan([entries((4620100, 1, hazard))]).notices
+                (notice,) = ash_plan([entries((4620100, 1, hazard))]).notices
                 self.assertEqual(notice.lines, ('基点＋1時間：' + name,))
                 self.assertEqual(notice.styles[0].background, background)
                 self.assertNotIn('mm', notice.lines[0], 'The report supplies a category, not a measured amount')
-        stones, = ash_plan([entries((4620100, 1, 4))]).notices
+        (stones,) = ash_plan([entries((4620100, 1, 4))]).notices
         self.assertEqual(stones.styles[0].edge, '#ff0000')
         self.assertEqual(stones.styles[0].foreground, '#ffffff')
 
     def test_hours_remain_relative_forecast_values_without_invented_onset_or_intervals(self):
         for hours in range(1, 7):
             with self.subTest(hours=hours):
-                notice, = ash_plan([entries((4620100, hours, 1))]).notices
+                (notice,) = ash_plan([entries((4620100, hours, 1))]).notices
                 self.assertEqual(notice.lines, (f'基点＋{hours}時間：少量の降灰',))
                 self.assertNotIn('開始', notice.lines[0])
                 self.assertNotIn('〜', notice.lines[0])
@@ -65,11 +63,20 @@ class AshReportTests(unittest.TestCase):
     def test_multiple_hours_and_exact_duplicates_do_not_drop_information(self):
         one = entries((4620100, 3, 2), (4620100, 1, 3), (4620100, 1, 4))
         two = entries((4620100, 3, 2), (4620100, 2, 1))
-        notice, = ash_plan([one, two, one]).notices
-        self.assertEqual(notice.lines, ('基点＋1時間：多量の降灰', '基点＋1時間：小さな噴石の落下',
-                                      '基点＋2時間：少量の降灰', '基点＋3時間：やや多量の降灰'))
-        self.assertEqual(tuple(style.label for style in notice.styles),
-                         ('多量の降灰', '小さな噴石の落下', '少量の降灰', 'やや多量の降灰'))
+        (notice,) = ash_plan([one, two, one]).notices
+        self.assertEqual(
+            notice.lines,
+            (
+                '基点＋1時間：多量の降灰',
+                '基点＋1時間：小さな噴石の落下',
+                '基点＋2時間：少量の降灰',
+                '基点＋3時間：やや多量の降灰',
+            ),
+        )
+        self.assertEqual(
+            tuple(style.label for style in notice.styles),
+            ('多量の降灰', '小さな噴石の落下', '少量の降灰', 'やや多量の降灰'),
+        )
         self.assertEqual(ash_plan([one, two]), ash_plan([two, one]))
 
     def test_conflicting_ash_amounts_for_one_city_and_time_reject_the_whole_map(self):
@@ -82,8 +89,10 @@ class AshReportTests(unittest.TestCase):
     def test_same_time_different_cities_and_same_city_different_times_are_independent(self):
         plan = ash_plan([entries((4620100, 1, 1), (4621400, 1, 3), (4620100, 2, 3))])
         self.assertEqual(len(plan.notices), 2)
-        self.assertEqual(next(n.lines for n in plan.notices if n.code == 4620100),
-                         ('基点＋1時間：少量の降灰', '基点＋2時間：多量の降灰'))
+        self.assertEqual(
+            next(n.lines for n in plan.notices if n.code == 4620100),
+            ('基点＋1時間：少量の降灰', '基点＋2時間：多量の降灰'),
+        )
 
     def test_priority_training_preliminary_detailed_and_corrections_are_supported(self):
         for classification in (2, 7):
@@ -106,10 +115,22 @@ class AshReportTests(unittest.TestCase):
                 ash_plan([received((69, 2, kind))])
 
     def test_unknown_values_never_get_discarded_to_leave_a_plausible_partial_map(self):
-        fields = ([(89, 23, 0)], [(89, 23, 4699999)], [(89, 23, 4712345)],
-                  [(83, 3, 0)], [(83, 3, 7)], [(86, 3, 0)], [(86, 3, 5)],
-                  [(86, 3, 6)], [(86, 3, 7)], [(71, 12, 900)], [(71, 12, 901)],
-                  [(71, 12, 902)], [(71, 12, 4000)], [(71, 12, 100)])
+        fields = (
+            [(89, 23, 0)],
+            [(89, 23, 4699999)],
+            [(89, 23, 4712345)],
+            [(83, 3, 0)],
+            [(83, 3, 7)],
+            [(86, 3, 0)],
+            [(86, 3, 5)],
+            [(86, 3, 6)],
+            [(86, 3, 7)],
+            [(71, 12, 900)],
+            [(71, 12, 901)],
+            [(71, 12, 902)],
+            [(71, 12, 4000)],
+            [(71, 12, 100)],
+        )
         for changed in fields:
             with self.subTest(fields=changed), self.assertRaises(ValueError):
                 ash_plan([received(), received(*changed)])
@@ -130,35 +151,48 @@ class AshReportTests(unittest.TestCase):
         self.assertIn('2027/01/01 08:50 JST', year.notice_lines[0])
 
     def test_invalid_unknown_future_or_inconsistent_activity_time_requires_fallback(self):
-        for fields in (((53, 5, 0),), ((58, 5, 24),), ((63, 6, 60),),
-                       ((53, 5, 0), (58, 5, 31), (63, 6, 63)), ((58, 5, 1),)):
+        for fields in (
+            ((53, 5, 0),),
+            ((58, 5, 24),),
+            ((63, 6, 60),),
+            ((53, 5, 0), (58, 5, 31), (63, 6, 63)),
+            ((58, 5, 1),),
+        ):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 ash_plan([received(*fields)])
-        for value in (None, datetime(2026, 11, 10),
-                      datetime(2026, 11, 9, tzinfo=UTC),
-                      datetime(2026, 11, 10, 0, 0, 1, tzinfo=UTC)):
+        for value in (
+            None,
+            datetime(2026, 11, 10),
+            datetime(2026, 11, 9, tzinfo=UTC),
+            datetime(2026, 11, 10, 0, 0, 1, tzinfo=UTC),
+        ):
             changed = received()
             changed.activity_time = value
             with self.subTest(value=value), self.assertRaises(ValueError):
                 ash_plan([changed])
 
     def test_malformed_raw_times_and_numeric_lookalikes_are_not_coerced(self):
-        for raw in ({'day': 10, 'hour': False, 'minute': 0}, {'day': 10, 'hour': 0},
-                    {'day': 10, 'hour': '0', 'minute': 0}):
+        for raw in (
+            {'day': 10, 'hour': False, 'minute': 0},
+            {'day': 10, 'hour': 0},
+            {'day': 10, 'hour': '0', 'minute': 0},
+        ):
             value = received()
             value.activity_time_raw = raw
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 ash_plan([value])
-        for field, changed in (('expected_ash_fall_times_raw', True),
-                               ('ash_fall_warning_codes_raw', '3'), ('local_governments_raw', 4620100.0)):
+        for field, changed in (
+            ('expected_ash_fall_times_raw', True),
+            ('ash_fall_warning_codes_raw', '3'),
+            ('local_governments_raw', 4620100.0),
+        ):
             value = received()
             getattr(value, field)[0] = changed
             with self.subTest(field=field), self.assertRaises(ValueError):
                 ash_plan([value])
 
     def test_mixed_volcano_base_time_forecast_type_or_bulletin_rejects_whole_bundle(self):
-        for fields in (((71, 12, 503),), ((69, 2, 1),), ((63, 6, 5),),
-                       ((41, 2, 1),), ((35, 6, 11),), ((14, 3, 2),)):
+        for fields in (((71, 12, 503),), ((69, 2, 1),), ((63, 6, 5),), ((41, 2, 1),), ((35, 6, 11),), ((14, 3, 2),)):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 ash_plan([received(), received(*fields)])
         with self.assertRaises(ValueError):

@@ -32,8 +32,12 @@ class LicenseBundleTests(unittest.TestCase):
         self.version = '1.0'
 
     def distribution(self, name):
-        return SimpleNamespace(version=self.version, files=self.notices,
-                               metadata=self.metadata, locate_file=lambda path: self.root / str(path))
+        return SimpleNamespace(
+            version=self.version,
+            files=self.notices,
+            metadata=self.metadata,
+            locate_file=lambda path: self.root / str(path),
+        )
 
     def run_check(self):
         return check(self.root, [self.lock], self.distribution)

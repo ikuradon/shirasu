@@ -44,8 +44,7 @@ class WebPTranscodeTests(unittest.TestCase):
                 encoded, stages = probe.transcode_png(original)
                 self.assertEqual(rgba(encoded)[0], 'WEBP')
                 self.assertEqual(rgba(encoded)[1:], rgba(original)[1:])
-                self.assertEqual(set(stages), {'transcode_decode_ms', 'transcode_prepare_ms',
-                                               'transcode_encode_ms'})
+                self.assertEqual(set(stages), {'transcode_decode_ms', 'transcode_prepare_ms', 'transcode_encode_ms'})
                 self.assertTrue(all(value >= 0 for value in stages.values()))
 
     def test_invalid_source_and_unknown_variant_do_not_render(self):
@@ -81,12 +80,12 @@ class WebPRenderProbeTests(unittest.TestCase):
             return value
 
         def draw(fig, reports):
-            ax = fig.add_axes((.1, .15, .8, .65))
+            ax = fig.add_axes((0.1, 0.15, 0.8, 0.65))
             ax.set_xlim(0, 1)
             ax.set_ylim(0, 1)
-            ax.plot((.1, .9), (.2, .8), color='#e98833')
-            ax.text(.15, .6, 'warning', color='#5577aa')
-            fig.text(.1, .9, 'test image')
+            ax.plot((0.1, 0.9), (0.2, 0.8), color='#e98833')
+            ax.text(0.15, 0.6, 'warning', color='#5577aa')
+            fig.text(0.1, 0.9, 'test image')
 
         self.enterContext(patch.object(layout, 'figure', figure))
         self.enterContext(patch.object(FigureCanvasAgg, 'get_renderer', renderer))

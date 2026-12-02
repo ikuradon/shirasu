@@ -56,8 +56,7 @@ class Settings:
 
 def _timestamp(value):
     try:
-        return (isinstance(value, (float, int)) and not isinstance(value, bool)
-                and math.isfinite(value) and value >= 0)
+        return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
     except OverflowError:
         return False
 
@@ -105,10 +104,13 @@ def state_healthy(state, now, interval_seconds, file_present):
     """
     success = state.get('last_success')
     return bool(
-        state['running'] and 0 <= now - state['heartbeat'] <= HEARTBEAT_STALE_SECONDS
-        and _timestamp(success) and 0 <= now - success <= interval_seconds + 120
+        state['running']
+        and 0 <= now - state['heartbeat'] <= HEARTBEAT_STALE_SECONDS
+        and _timestamp(success)
+        and 0 <= now - success <= interval_seconds + 120
         and (state.get('last_attempt') is None or state['last_attempt'] <= now)
-        and not state.get('last_error') and not state.get('retention_error')
+        and not state.get('last_error')
+        and not state.get('retention_error')
         and file_present
     )
 
@@ -148,10 +150,16 @@ class Worker:
         self.monotonic = monotonic
         self.stop = stop_event if stop_event is not None else threading.Event()
         self.state = {
-            'version': 1, 'running': True, 'heartbeat': clock(),
-            'last_attempt': None, 'last_success': None, 'last_file': None,
-            'last_error': None, 'retention_error': None,
-            'interval_seconds': settings.interval_seconds, 'keep_count': settings.keep_count,
+            'version': 1,
+            'running': True,
+            'heartbeat': clock(),
+            'last_attempt': None,
+            'last_success': None,
+            'last_file': None,
+            'last_error': None,
+            'retention_error': None,
+            'interval_seconds': settings.interval_seconds,
+            'keep_count': settings.keep_count,
             'next_attempt_at': None,
         }
         self.deadline = monotonic()
@@ -205,12 +213,14 @@ class Worker:
     def prune(self, current):
         # The just-verified archive is always retained, even after clock rollback.
         source = Path(self.settings.state_path).resolve()
-        candidates = [path for path in self.directory.iterdir()
-                      if path != current and archive_path(self.directory, path.name) is not None
-                      and path.resolve() != source]
+        candidates = [
+            path
+            for path in self.directory.iterdir()
+            if path != current and archive_path(self.directory, path.name) is not None and path.resolve() != source
+        ]
         candidates.sort(key=lambda path: path.name, reverse=True)
         removed = 0
-        for path in candidates[max(0, self.settings.keep_count - 1):]:
+        for path in candidates[max(0, self.settings.keep_count - 1) :]:
             if archive_path(self.directory, path.name) is not None:
                 path.unlink()
                 removed += 1
@@ -226,11 +236,13 @@ class Worker:
         except Exception as error:
             self.state['last_error'] = _error_text(error)
             self.schedule(self.settings.retry_seconds)
-            logger.warning('Backup failed; retry_in=%ss reason=%s',
-                           self.settings.retry_seconds, self.state['last_error'])
+            logger.warning(
+                'Backup failed; retry_in=%ss reason=%s', self.settings.retry_seconds, self.state['last_error']
+            )
         else:
-            self.state.update(last_success=self.clock(), last_file=destination.name,
-                              last_error=None, retention_error=None)
+            self.state.update(
+                last_success=self.clock(), last_file=destination.name, last_error=None, retention_error=None
+            )
             self.schedule(self.settings.interval_seconds)
             self.save_status()
             logger.info('Backup verified file=%s events=%s', destination.name, summary['events_verified'])
@@ -248,8 +260,9 @@ class Worker:
         with worker_lock(self.directory):
             self.recover_schedule()
             self.save_status()
-            logger.info('Backup worker started interval=%ss keep=%s',
-                        self.settings.interval_seconds, self.settings.keep_count)
+            logger.info(
+                'Backup worker started interval=%ss keep=%s', self.settings.interval_seconds, self.settings.keep_count
+            )
             try:
                 while not self.stop.is_set():
                     remaining = self.deadline - self.monotonic()
@@ -272,8 +285,9 @@ def main(argv=None):
         settings = Settings.load()
         if args.health:
             return 0 if healthy(settings) else 1
-        logging.basicConfig(level=os.environ.get('SHIRASU_LOG_LEVEL', 'INFO'),
-                            format='%(asctime)s %(levelname)s %(name)s %(message)s')
+        logging.basicConfig(
+            level=os.environ.get('SHIRASU_LOG_LEVEL', 'INFO'), format='%(asctime)s %(levelname)s %(name)s %(message)s'
+        )
         worker = Worker(settings)
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, lambda signum, frame: worker.stop.set())

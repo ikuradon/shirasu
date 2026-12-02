@@ -21,9 +21,20 @@ class PreviewDispatchTests(unittest.TestCase):
     capture = flood_helpers.FloodRendererTests.capture
 
     def test_every_geographic_family_reaches_its_context_map(self):
-        cases = [(name, sample(name)) for name in (
-            'flood', 'ash_fall', 'weather', 'eew', 'marine', 'seismic_intensity',
-            'tsunami', 'volcano', 'northwest_pacific_tsunami')]
+        cases = [
+            (name, sample(name))
+            for name in (
+                'flood',
+                'ash_fall',
+                'weather',
+                'eew',
+                'marine',
+                'seismic_intensity',
+                'tsunami',
+                'volcano',
+                'northwest_pacific_tsunami',
+            )
+        ]
         cases.extend((('typhoon', helpers.TYPHOON), ('hypocenter', (helpers.hypocenter(),))))
         for name, records in cases:
             with self.subTest(category=name):
@@ -31,18 +42,20 @@ class PreviewDispatchTests(unittest.TestCase):
                 self.assertEqual(image.png[:8], b'\x89PNG\r\n\x1a\n')
                 self.assertTrue(figure.axes, 'A supported sample must retain its geographic map')
                 self.assertEqual(image.decision.as_dict(), {'mode': 'map', 'reasons': []})
-                self.assertTrue(any(artist.get_gid() == 'preview-prefecture-boundaries'
-                                    for artist in figure.axes[0].collections))
+                self.assertTrue(
+                    any(artist.get_gid() == 'preview-prefecture-boundaries' for artist in figure.axes[0].collections)
+                )
                 locators = [axis for axis in figure.axes if axis.get_gid() == 'preview-locator']
                 self.assertLessEqual(len(locators), 1)
                 for locator in locators:
-                    self.assertGreater(locator.get_position().x0, .5)
+                    self.assertGreater(locator.get_position().x0, 0.5)
                     self.assertLess(locator.get_position().x1, wide.PANEL_X)
-                    self.assertLess(locator.get_position().y1, .5)
+                    self.assertLess(locator.get_position().y1, 0.5)
                     # Every family shares a plain locator: land/coastline,
                     # its frame, and the main viewport rectangle only.
-                    self.assertEqual({artist.get_gid() for artist in locator.patches},
-                                     {'v3-land', None, 'preview-main-extent'})
+                    self.assertEqual(
+                        {artist.get_gid() for artist in locator.patches}, {'v3-land', None, 'preview-main-extent'}
+                    )
                     self.assertFalse(locator.lines)
                     self.assertFalse(locator.collections)
                     self.assertFalse(locator.artists)
@@ -53,8 +66,7 @@ class PreviewDispatchTests(unittest.TestCase):
             fig.add_subplot()
             raise ValueError('No readable context layout')
 
-        for kind, records in ((base.dcr.Weather, sample('weather')),
-                              (base.dcr.Typhoon, helpers.TYPHOON)):
+        for kind, records in ((base.dcr.Weather, sample('weather')), (base.dcr.Typhoon, helpers.TYPHOON)):
             with self.subTest(category=kind.__name__), patch.dict(preview.DRAWERS, {kind: fail}):
                 image, figure = self.capture(records)
             self.assertEqual(figure.axes, [])
@@ -64,14 +76,13 @@ class PreviewDispatchTests(unittest.TestCase):
 
     def test_known_constraint_is_classified_but_unknown_exception_text_stays_private(self):
         secret = '/private/data/<script>untrusted exception detail</script>'
-        for message, expected in (('Wide title does not fit', 'layout_unavailable'),
-                                  (secret, 'unclassified_fallback')):
+        for message, expected in (('Wide title does not fit', 'layout_unavailable'), (secret, 'unclassified_fallback')):
+
             def fail(fig, reports):
                 fig.add_subplot()
                 raise ValueError(message)
 
-            with self.subTest(expected=expected), \
-                    patch.dict(preview.DRAWERS, {base.dcr.Weather: fail}):
+            with self.subTest(expected=expected), patch.dict(preview.DRAWERS, {base.dcr.Weather: fail}):
                 image, figure = self.capture(sample('weather'))
             self.assertEqual(figure.axes, [])
             self.assertEqual(image.decision.mode, 'summary')
@@ -83,8 +94,9 @@ class PreviewDispatchTests(unittest.TestCase):
             image, figure = self.capture(sample('weather'))
         self.assertEqual(figure.axes, [])
         self.assertEqual(image.decision.reasons[0].code, 'unsupported_report')
-        with patch.dict(preview.DRAWERS, {base.dcr.Weather: unittest.mock.Mock(
-                side_effect=RuntimeError('renderer unavailable'))}):
+        with patch.dict(
+            preview.DRAWERS, {base.dcr.Weather: unittest.mock.Mock(side_effect=RuntimeError('renderer unavailable'))}
+        ):
             with self.assertRaisesRegex(RuntimeError, 'renderer unavailable'):
                 preview.render(sample('weather'))
 

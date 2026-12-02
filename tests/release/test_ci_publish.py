@@ -15,9 +15,15 @@ from tools.release import publish_ci_release as publish
 REPOSITORY = 'Example/Shirasu'
 SOURCE = 'a' * 40
 RECEIVER, RENDERER = ('sha256:' + x * 64 for x in ('1', '2'))
-ENV = {'GITHUB_ACTIONS': 'true', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-       'GITHUB_REF': 'refs/heads/main', 'GITHUB_REPOSITORY': REPOSITORY,
-       'GITHUB_SHA': SOURCE, 'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '1'}
+ENV = {
+    'GITHUB_ACTIONS': 'true',
+    'GITHUB_EVENT_NAME': 'workflow_dispatch',
+    'GITHUB_REF': 'refs/heads/main',
+    'GITHUB_REPOSITORY': REPOSITORY,
+    'GITHUB_SHA': SOURCE,
+    'GITHUB_RUN_ID': '123',
+    'GITHUB_RUN_ATTEMPT': '1',
+}
 
 
 class CIPublishTests(unittest.TestCase):
@@ -26,24 +32,39 @@ class CIPublishTests(unittest.TestCase):
         self.assertIsNone(publish.context(ENV)['tag'])
         tagged = dict(ENV, GITHUB_EVENT_NAME='push', GITHUB_REF='refs/tags/images-v5')
         self.assertEqual(publish.context(tagged)['tag'], 'images-v5')
-        self.assertEqual(publish.context(dict(tagged, GITHUB_REF='refs/tags/images-v5-r1'))['tag'],
-                         'images-v5-r1')
-        for changed in ({'GITHUB_EVENT_NAME': 'pull_request'}, {'GITHUB_EVENT_NAME': 'push'},
-                        {'GITHUB_REF': 'refs/heads/topic'}, {'GITHUB_ACTIONS': 'false'},
-                        {'GITHUB_REPOSITORY': 'owner/repo;command'}, {'GITHUB_RUN_ID': '../1'}):
+        self.assertEqual(publish.context(dict(tagged, GITHUB_REF='refs/tags/images-v5-r1'))['tag'], 'images-v5-r1')
+        for changed in (
+            {'GITHUB_EVENT_NAME': 'pull_request'},
+            {'GITHUB_EVENT_NAME': 'push'},
+            {'GITHUB_REF': 'refs/heads/topic'},
+            {'GITHUB_ACTIONS': 'false'},
+            {'GITHUB_REPOSITORY': 'owner/repo;command'},
+            {'GITHUB_RUN_ID': '../1'},
+        ):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 publish.context(dict(ENV, **changed))
-        for ref in ('refs/heads/main', 'refs/tags/v5', 'refs/tags/images-v0',
-                    'refs/tags/images-v05', 'refs/tags/images-v5/extra', 'refs/tags/images-v5;command'):
+        for ref in (
+            'refs/heads/main',
+            'refs/tags/v5',
+            'refs/tags/images-v0',
+            'refs/tags/images-v05',
+            'refs/tags/images-v5/extra',
+            'refs/tags/images-v5;command',
+        ):
             with self.subTest(ref=ref), self.assertRaises(ValueError):
                 publish.context(dict(tagged, GITHUB_REF=ref))
 
     def test_private_or_unlinked_packages_are_rejected_before_any_docker_operation(self):
-        for info in ({'visibility': 'private', 'repository': {'full_name': REPOSITORY}},
-                     {'visibility': 'public', 'repository': None},
-                     {'visibility': 'internal', 'repository': {'full_name': REPOSITORY}}):
-            with self.subTest(info=info), patch.object(publish, 'api', return_value=info), \
-                    patch.object(publish, 'run') as run:
+        for info in (
+            {'visibility': 'private', 'repository': {'full_name': REPOSITORY}},
+            {'visibility': 'public', 'repository': None},
+            {'visibility': 'internal', 'repository': {'full_name': REPOSITORY}},
+        ):
+            with (
+                self.subTest(info=info),
+                patch.object(publish, 'api', return_value=info),
+                patch.object(publish, 'run') as run,
+            ):
                 with self.assertRaises(ValueError):
                     publish.ensure_public(REPOSITORY, 'User', 'shirasu-images', '123-1')
                 run.assert_not_called()
@@ -56,12 +77,12 @@ class CIPublishTests(unittest.TestCase):
             if command[:2] == ['docker', 'build']:
                 directory = Path(command[-1])
                 self.assertEqual([p.name for p in directory.iterdir()], ['Dockerfile'])
-                self.assertEqual((directory / 'Dockerfile').read_text(),
-                                 'FROM scratch\nLABEL org.opencontainers.image.source="https://github.com/'
-                                 + REPOSITORY + '"\n')
+                self.assertEqual(
+                    (directory / 'Dockerfile').read_text(),
+                    'FROM scratch\nLABEL org.opencontainers.image.source="https://github.com/' + REPOSITORY + '"\n',
+                )
             else:
-                self.assertEqual(command, ['docker', 'push',
-                                          'ghcr.io/example/shirasu-images:bootstrap-123-1'])
+                self.assertEqual(command, ['docker', 'push', 'ghcr.io/example/shirasu-images:bootstrap-123-1'])
             return ''
 
         public = {'visibility': 'public', 'repository': {'full_name': REPOSITORY}}
@@ -71,27 +92,39 @@ class CIPublishTests(unittest.TestCase):
 
     def test_bootstrap_waits_briefly_only_for_package_visibility_404s(self):
         public = {'visibility': 'public', 'repository': {'full_name': REPOSITORY}}
-        with patch.object(publish, 'api', side_effect=[None, None, public]) as api, \
-                patch.object(publish, 'run'), patch.object(publish.time, 'sleep') as sleep:
+        with (
+            patch.object(publish, 'api', side_effect=[None, None, public]) as api,
+            patch.object(publish, 'run'),
+            patch.object(publish.time, 'sleep') as sleep,
+        ):
             publish.ensure_public(REPOSITORY, 'User', 'shirasu-images', '123-1')
         self.assertEqual(api.call_count, 3)
         self.assertTrue(all(call.kwargs == {'missing': True} for call in api.call_args_list))
         sleep.assert_called_once_with(1)
-        with patch.object(publish, 'api', return_value=None) as api, \
-                patch.object(publish, 'run'), patch.object(publish.time, 'sleep') as sleep:
+        with (
+            patch.object(publish, 'api', return_value=None) as api,
+            patch.object(publish, 'run'),
+            patch.object(publish.time, 'sleep') as sleep,
+        ):
             with self.assertRaisesRegex(ValueError, 'must be public'):
                 publish.ensure_public(REPOSITORY, 'User', 'shirasu-images', '123-1')
         self.assertEqual(api.call_count, 6)
         self.assertEqual(sleep.call_count, 4)
-        with patch.object(publish, 'api', side_effect=[None, ValueError('HTTP 403')]), \
-                patch.object(publish, 'run'), patch.object(publish.time, 'sleep') as sleep:
+        with (
+            patch.object(publish, 'api', side_effect=[None, ValueError('HTTP 403')]),
+            patch.object(publish, 'run'),
+            patch.object(publish.time, 'sleep') as sleep,
+        ):
             with self.assertRaisesRegex(ValueError, 'HTTP 403'):
                 publish.ensure_public(REPOSITORY, 'User', 'shirasu-images', '123-1')
         sleep.assert_not_called()
 
     def test_existing_tag_or_draft_cannot_be_overwritten(self):
-        for responses in ([{'ref': 'existing'}], [None, {'id': 8}],
-                          [None, None, [{'tag_name': 'images-v5', 'draft': True}]]):
+        for responses in (
+            [{'ref': 'existing'}],
+            [None, {'id': 8}],
+            [None, None, [{'tag_name': 'images-v5', 'draft': True}]],
+        ):
             with self.subTest(responses=responses), patch.object(publish, 'api', side_effect=responses):
                 with self.assertRaises(ValueError):
                     publish.require_new_version(REPOSITORY, 'images-v5')
@@ -100,11 +133,12 @@ class CIPublishTests(unittest.TestCase):
         light = {'object': {'type': 'commit', 'sha': SOURCE}}
         annotated = {'object': {'type': 'tag', 'sha': 'b' * 40}}
         for tag_objects in ([light], [annotated, light]):
-            with self.subTest(tag_objects=tag_objects), \
-                    patch.object(publish, 'api', side_effect=[*tag_objects, None, []]):
+            with (
+                self.subTest(tag_objects=tag_objects),
+                patch.object(publish, 'api', side_effect=[*tag_objects, None, []]),
+            ):
                 publish.require_new_version(REPOSITORY, 'images-v5', SOURCE)
-        for responses in ([None], [light, {'id': 8}],
-                          [light, None, [{'tag_name': 'images-v5', 'draft': True}]]):
+        for responses in ([None], [light, {'id': 8}], [light, None, [{'tag_name': 'images-v5', 'draft': True}]]):
             with self.subTest(responses=responses), patch.object(publish, 'api', side_effect=responses):
                 with self.assertRaises(ValueError):
                     publish.require_new_version(REPOSITORY, 'images-v5', SOURCE)
@@ -133,9 +167,13 @@ class CIPublishTests(unittest.TestCase):
         with patch.object(publish, 'api', side_effect=[[version] * 100, [occupied]]) as api:
             with self.assertRaisesRegex(ValueError, 'Fixed container tag already exists'):
                 publish.require_unused_image_tag(REPOSITORY, 'Organization', 'shirasu-images', 'images-v5')
-        self.assertEqual([call.args[0] for call in api.call_args_list],
-                         ['orgs/Example/packages/container/shirasu-images/versions?per_page=100&page=1',
-                          'orgs/Example/packages/container/shirasu-images/versions?per_page=100&page=2'])
+        self.assertEqual(
+            [call.args[0] for call in api.call_args_list],
+            [
+                'orgs/Example/packages/container/shirasu-images/versions?per_page=100&page=1',
+                'orgs/Example/packages/container/shirasu-images/versions?per_page=100&page=2',
+            ],
+        )
         with patch.object(publish, 'api', side_effect=[[version] * 100, []]):
             publish.require_unused_image_tag(REPOSITORY, 'User', 'shirasu-images', 'images-v5')
         for response in ({}, [{'metadata': {}}], [{'metadata': {'container': {'tags': None}}}]):
@@ -147,25 +185,27 @@ class CIPublishTests(unittest.TestCase):
         digest = 'sha256:' + 'f' * 64
         with patch.object(publish, 'run', side_effect=['', 'tag: digest: ' + digest, 'linux/arm64', '', RECEIVER]):
             result = publish.push_image(RECEIVER, 'ghcr.io/example/shirasu-receiver', 'run-123-1')
-        self.assertEqual(result, {'reference': 'ghcr.io/example/shirasu-receiver@' + digest,
-                                  'image_id': RECEIVER})
+        self.assertEqual(result, {'reference': 'ghcr.io/example/shirasu-receiver@' + digest, 'image_id': RECEIVER})
         with patch.object(publish, 'run', side_effect=['', 'tag: digest: ' + digest, 'linux/arm64', '', RENDERER]):
             with self.assertRaisesRegex(ValueError, 'differs'):
                 publish.push_image(RECEIVER, 'ghcr.io/example/shirasu-receiver', 'run-123-1')
 
     def test_container_alias_must_preserve_both_recorded_identities(self):
-        image = {'reference': 'ghcr.io/example/shirasu-receiver@sha256:' + 'f' * 64,
-                 'image_id': RECEIVER}
+        image = {'reference': 'ghcr.io/example/shirasu-receiver@sha256:' + 'f' * 64, 'image_id': RECEIVER}
         with patch.object(publish, 'push_image', return_value=image) as push:
             self.assertEqual(publish.tag_image(image, 'images-v5'), image)
         push.assert_called_once_with(RECEIVER, 'ghcr.io/example/shirasu-receiver', 'images-v5')
-        for changed in (dict(image, reference=image['reference'].replace('f' * 64, 'e' * 64)),
-                        dict(image, image_id=RENDERER)):
+        for changed in (
+            dict(image, reference=image['reference'].replace('f' * 64, 'e' * 64)),
+            dict(image, image_id=RENDERER),
+        ):
             with self.subTest(changed=changed), patch.object(publish, 'push_image', return_value=changed):
                 with self.assertRaisesRegex(ValueError, 'differs from the recorded image'):
                     publish.tag_image(image, 'latest')
-        for reference, tag in ((image['reference'].split('@')[0] + ':latest', 'latest'),
-                               (image['reference'], '../latest')):
+        for reference, tag in (
+            (image['reference'].split('@')[0] + ':latest', 'latest'),
+            (image['reference'], '../latest'),
+        ):
             with self.subTest(reference=reference, tag=tag), patch.object(publish, 'push_image') as push:
                 with self.assertRaises(ValueError):
                     publish.tag_image(dict(image, reference=reference), tag)
@@ -173,8 +213,10 @@ class CIPublishTests(unittest.TestCase):
 
     def test_permission_error_cannot_masquerade_as_an_absent_package(self):
         error = HTTPError('https://api.github.com/test', 403, 'private detail', {}, None)
-        with patch.dict(publish.os.environ, {'GITHUB_TOKEN': 'fixture-token'}, clear=True), \
-                patch.object(publish, 'urlopen', side_effect=error):
+        with (
+            patch.dict(publish.os.environ, {'GITHUB_TOKEN': 'fixture-token'}, clear=True),
+            patch.object(publish, 'urlopen', side_effect=error),
+        ):
             with self.assertRaisesRegex(ValueError, 'HTTP 403') as raised:
                 publish.api('test', missing=True)
         self.assertNotIn('fixture-token', str(raised.exception))
@@ -184,10 +226,16 @@ class CIPublishTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix='ci-publish-tests-')
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        manifest = {'schema_version': 1, 'candidate_version': 'v5', 'rollback_version': 'v4',
-                    'source': {'commit': SOURCE, 'working_tree': dirty},
-                    'files': {'receiver/shirasu/service.py': hashlib.sha256(b'receiver').hexdigest(),
-                              'images/render.py': hashlib.sha256(b'images').hexdigest()}}
+        manifest = {
+            'schema_version': 1,
+            'candidate_version': 'v5',
+            'rollback_version': 'v4',
+            'source': {'commit': SOURCE, 'working_tree': dirty},
+            'files': {
+                'receiver/shirasu/service.py': hashlib.sha256(b'receiver').hexdigest(),
+                'images/render.py': hashlib.sha256(b'images').hexdigest(),
+            },
+        }
         raw = (json.dumps(manifest, sort_keys=True) + '\n').encode()
         digest = hashlib.sha256(raw).hexdigest()
         for directory in ('candidate', 'public', 'renderer-public', 'results'):
@@ -206,8 +254,7 @@ class CIPublishTests(unittest.TestCase):
 
     def extract(self, image_id, platform, destination):
         # Only copies files out; the renderer image is for another CPU.
-        name, content = (('shirasu/service.py', b'receiver') if image_id == RECEIVER
-                         else ('render.py', b'images'))
+        name, content = ('shirasu/service.py', b'receiver') if image_id == RECEIVER else ('render.py', b'images')
         self.assertEqual(platform, 'linux/arm64' if image_id == RECEIVER else 'linux/amd64')
         (destination / name).parent.mkdir(parents=True)
         (destination / name).write_bytes(content)
@@ -218,9 +265,12 @@ class CIPublishTests(unittest.TestCase):
         def changed(image_id, platform, destination):
             self.extract(image_id, platform, destination)
             (destination / 'extra.py').write_bytes(b'')
-        with patch.object(publish, 'extract_app', side_effect=changed), \
-                patch.object(publish, 'run', side_effect=[RENDERER, 'linux/arm64']), \
-                patch.object(publish, 'api') as api:
+
+        with (
+            patch.object(publish, 'extract_app', side_effect=changed),
+            patch.object(publish, 'run', side_effect=[RENDERER, 'linux/arm64']),
+            patch.object(publish, 'api') as api,
+        ):
             with self.assertRaisesRegex(ValueError, 'differ from the candidate'):
                 publish.publish(root, 'receiver:test', 'renderer:test')
             api.assert_not_called()
@@ -235,8 +285,11 @@ class CIPublishTests(unittest.TestCase):
 
     def test_release_tag_must_match_the_candidate_version_before_docker_or_api(self):
         root = self.fixture()
-        with patch.dict(publish.os.environ, {'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/tags/images-v6'}), \
-                patch.object(publish, 'api') as api, patch.object(publish, 'run') as run:
+        with (
+            patch.dict(publish.os.environ, {'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/tags/images-v6'}),
+            patch.object(publish, 'api') as api,
+            patch.object(publish, 'run') as run,
+        ):
             with self.assertRaisesRegex(ValueError, 'candidate version'):
                 publish.publish(root, 'receiver:test', 'renderer:test')
             api.assert_not_called()
@@ -245,12 +298,14 @@ class CIPublishTests(unittest.TestCase):
     def test_explicit_tag_cannot_redirect_a_tag_push_or_use_an_invalid_version(self):
         root = self.fixture()
         invalid = [({}, value) for value in ('', 'images-v6-r2', 'images-v5-r0', '../images-v5-r2')]
-        invalid.append(({'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/tags/images-v5-r1'},
-                        'images-v5-r2'))
+        invalid.append(({'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/tags/images-v5-r1'}, 'images-v5-r2'))
         for environment, tag in invalid:
-            with self.subTest(environment=environment, tag=tag), \
-                    patch.dict(publish.os.environ, environment), \
-                    patch.object(publish, 'api') as api, patch.object(publish, 'run') as run:
+            with (
+                self.subTest(environment=environment, tag=tag),
+                patch.dict(publish.os.environ, environment),
+                patch.object(publish, 'api') as api,
+                patch.object(publish, 'run') as run,
+            ):
                 with self.assertRaises(ValueError):
                     publish.publish(root, 'receiver:test', 'renderer:test', release_tag=tag)
                 api.assert_not_called()
@@ -258,17 +313,31 @@ class CIPublishTests(unittest.TestCase):
 
     def test_wrong_cpu_platform_cannot_publish_an_unusable_image(self):
         root = self.fixture()
-        for outputs, message in (([RENDERER, 'linux/amd64'], 'receiver release image must be linux/arm64'),
-                                 ([RENDERER, 'linux/arm64', 'linux/arm64'],
-                                  'images release image must be linux/amd64')):
-            with self.subTest(message=message), patch.object(publish, 'run', side_effect=outputs), \
-                    patch.object(publish, 'api') as api:
+        for outputs, message in (
+            ([RENDERER, 'linux/amd64'], 'receiver release image must be linux/arm64'),
+            ([RENDERER, 'linux/arm64', 'linux/arm64'], 'images release image must be linux/amd64'),
+        ):
+            with (
+                self.subTest(message=message),
+                patch.object(publish, 'run', side_effect=outputs),
+                patch.object(publish, 'api') as api,
+            ):
                 with self.assertRaisesRegex(ValueError, message):
                     publish.publish(root, 'receiver:test', 'renderer:test')
                 api.assert_not_called()
 
-    def simulate(self, root, *, fail_upload=False, tag_push=False, main_status='ahead',
-                 existing_image_tag=False, existing_git_tag=False, expected_error=None, release_tag=None):
+    def simulate(
+        self,
+        root,
+        *,
+        fail_upload=False,
+        tag_push=False,
+        main_status='ahead',
+        existing_image_tag=False,
+        existing_git_tag=False,
+        expected_error=None,
+        release_tag=None,
+    ):
         calls, commands, uploads = [], [], []
         expected_tag = 'images-v5-r1' if release_tag is None else release_tag
 
@@ -283,8 +352,7 @@ class CIPublishTests(unittest.TestCase):
             if '/releases?' in path:
                 return []
             if '/versions?' in path:
-                return ([{'metadata': {'container': {'tags': [expected_tag]}}}]
-                        if existing_image_tag else [])
+                return [{'metadata': {'container': {'tags': [expected_tag]}}}] if existing_image_tag else []
             if '/packages/' in path:
                 return {'visibility': 'public', 'repository': {'full_name': REPOSITORY}}
             if kwargs.get('method') == 'POST':
@@ -315,8 +383,11 @@ class CIPublishTests(unittest.TestCase):
             return ''
 
         environment = {'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/tags/images-v5-r1'} if tag_push else {}
-        with patch.dict(publish.os.environ, environment), patch.object(publish, 'api', side_effect=api), \
-                patch.object(publish, 'run', side_effect=run):
+        with (
+            patch.dict(publish.os.environ, environment),
+            patch.object(publish, 'api', side_effect=api),
+            patch.object(publish, 'run', side_effect=run),
+        ):
             if fail_upload or expected_error:
                 with self.assertRaisesRegex(ValueError, expected_error or 'upload failure'):
                     publish.publish(root, 'receiver:test', 'renderer:test', release_tag=release_tag)
@@ -333,14 +404,20 @@ class CIPublishTests(unittest.TestCase):
 
     def test_publish_uses_tested_images_and_only_finalizes_after_receipt_upload(self):
         calls, commands = self.simulate(self.fixture())
-        self.assertEqual(calls[-1], ('repos/' + REPOSITORY + '/releases/42',
-                                    {'method': 'PATCH', 'body': {'draft': False}}))
+        self.assertEqual(
+            calls[-1], ('repos/' + REPOSITORY + '/releases/42', {'method': 'PATCH', 'body': {'draft': False}})
+        )
         self.assertFalse(any(command[:2] == ['docker', 'build'] for command in commands))
         self.assertFalse(any('--clobber' in command for command in commands))
         pushed = [command[-1] for command in commands if command[:2] == ['docker', 'push']]
-        self.assertCountEqual(pushed, ['ghcr.io/example/shirasu-' + role + ':' + tag
-                                      for role in ('receiver', 'images')
-                                      for tag in ('run-123-1', 'images-v5-r1')])
+        self.assertCountEqual(
+            pushed,
+            [
+                'ghcr.io/example/shirasu-' + role + ':' + tag
+                for role in ('receiver', 'images')
+                for tag in ('run-123-1', 'images-v5-r1')
+            ],
+        )
         self.assertFalse(any(':latest' in command[-1] for command in commands))
 
     def test_manual_run_publishes_the_requested_new_distribution_revision(self):
@@ -349,9 +426,14 @@ class CIPublishTests(unittest.TestCase):
         self.assertEqual(draft['tag_name'], 'images-v5-r2')
         self.assertEqual(draft['target_commitish'], SOURCE)
         pushed = [command[-1] for command in commands if command[:2] == ['docker', 'push']]
-        self.assertCountEqual(pushed, ['ghcr.io/example/shirasu-' + role + ':' + tag
-                                      for role in ('receiver', 'images')
-                                      for tag in ('run-123-1', 'images-v5-r2')])
+        self.assertCountEqual(
+            pushed,
+            [
+                'ghcr.io/example/shirasu-' + role + ':' + tag
+                for role in ('receiver', 'images')
+                for tag in ('run-123-1', 'images-v5-r2')
+            ],
+        )
         self.assertFalse(any('images-v5-r1' in part for command in commands for part in command))
         self.assertIn(('repos/' + REPOSITORY + '/git/ref/tags/images-v5-r2', {'missing': True}), calls)
         uploaded = next(command for command in commands if command[:3] == ['gh', 'release', 'upload'])
@@ -362,8 +444,10 @@ class CIPublishTests(unittest.TestCase):
         self.assertIn(('repos/' + REPOSITORY + '/compare/' + SOURCE + '...main', {}), calls)
 
     def test_explicit_manual_revision_still_rejects_existing_git_and_container_tags(self):
-        for options in ({'existing_git_tag': True, 'expected_error': 'already has a release/tag'},
-                        {'existing_image_tag': True, 'expected_error': 'Fixed container tag already exists'}):
+        for options in (
+            {'existing_git_tag': True, 'expected_error': 'already has a release/tag'},
+            {'existing_image_tag': True, 'expected_error': 'Fixed container tag already exists'},
+        ):
             with self.subTest(options=options):
                 calls, commands = self.simulate(self.fixture(), release_tag='images-v5-r2', **options)
                 self.assertFalse(any(kwargs.get('method') in ('POST', 'PATCH') for _, kwargs in calls))
@@ -376,14 +460,16 @@ class CIPublishTests(unittest.TestCase):
                 self.assertIn(('repos/' + REPOSITORY + '/compare/' + SOURCE + '...main', {}), calls)
         for status in ('behind', 'diverged', 'unknown', None):
             with self.subTest(status=status):
-                calls, commands = self.simulate(self.fixture(), tag_push=True, main_status=status,
-                                                expected_error='must belong to main')
+                calls, commands = self.simulate(
+                    self.fixture(), tag_push=True, main_status=status, expected_error='must belong to main'
+                )
                 self.assertFalse(any(options.get('method') == 'POST' for _, options in calls))
                 self.assertFalse(any(command[:2] == ['docker', 'push'] for command in commands))
 
     def test_preexisting_fixed_container_tag_stops_before_payload_upload(self):
-        calls, commands = self.simulate(self.fixture(), existing_image_tag=True,
-                                       expected_error='Fixed container tag already exists')
+        calls, commands = self.simulate(
+            self.fixture(), existing_image_tag=True, expected_error='Fixed container tag already exists'
+        )
         self.assertFalse(any(options.get('method') == 'POST' for _, options in calls))
         self.assertFalse(any(command[:2] == ['docker', 'push'] for command in commands))
 
@@ -395,20 +481,42 @@ class CIPublishTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'outputs'
             receipt = {'release_tag': 'images-v5-r1'}
-            with patch.dict(publish.os.environ, {'GITHUB_OUTPUT': str(output)}), \
-                    patch.object(publish, 'publish', return_value=receipt), patch('builtins.print'):
-                self.assertEqual(publish.main(['--check-root', directory, '--receiver-image', 'receiver',
-                                               '--renderer-image', 'images']), 0)
+            with (
+                patch.dict(publish.os.environ, {'GITHUB_OUTPUT': str(output)}),
+                patch.object(publish, 'publish', return_value=receipt),
+                patch('builtins.print'),
+            ):
+                self.assertEqual(
+                    publish.main(
+                        ['--check-root', directory, '--receiver-image', 'receiver', '--renderer-image', 'images']
+                    ),
+                    0,
+                )
             self.assertEqual(output.read_text(), 'release_tag=images-v5-r1\n')
 
     def test_cli_passes_explicit_revision_and_reports_it_to_following_jobs(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'outputs'
-            with patch.dict(publish.os.environ, {'GITHUB_OUTPUT': str(output)}), \
-                    patch.object(publish, 'publish', return_value={'release_tag': 'images-v5-r2'}) as called, \
-                    patch('builtins.print'):
-                self.assertEqual(publish.main(['--check-root', directory, '--receiver-image', 'receiver',
-                                              '--renderer-image', 'images', '--release-tag', 'images-v5-r2']), 0)
+            with (
+                patch.dict(publish.os.environ, {'GITHUB_OUTPUT': str(output)}),
+                patch.object(publish, 'publish', return_value={'release_tag': 'images-v5-r2'}) as called,
+                patch('builtins.print'),
+            ):
+                self.assertEqual(
+                    publish.main(
+                        [
+                            '--check-root',
+                            directory,
+                            '--receiver-image',
+                            'receiver',
+                            '--renderer-image',
+                            'images',
+                            '--release-tag',
+                            'images-v5-r2',
+                        ]
+                    ),
+                    0,
+                )
             called.assert_called_once_with(Path(directory), 'receiver', 'images', release_tag='images-v5-r2')
             self.assertEqual(output.read_text(), 'release_tag=images-v5-r2\n')
 
