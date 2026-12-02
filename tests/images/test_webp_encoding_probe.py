@@ -8,13 +8,16 @@ from unittest.mock import patch
 import weakref
 
 from PIL import Image, features
+
 from tools.preview import webp_encoding_probe as probe
+
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from image_service import render_preview as preview
+
     from image_service import preview_wide_layout as layout
+    from image_service import render_preview as preview
 
 
 class SyntheticReport:

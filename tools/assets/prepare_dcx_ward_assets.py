@@ -17,12 +17,15 @@ import urllib.request
 import zipfile
 import zlib
 
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
 from azarashi.definitions.qzss.dcx.ex1_target_area_code import ex1_target_area_code_ja as NAMES
+
 from tools.assets.prepare_municipality_assets import file_hash, polygon_parts
+
 
 SOURCE = 'https://www.data.jma.go.jp/developer/gis/20241128_AreaInformationCity_quake_GIS.zip'
 SOURCE_SHA256 = '56188bee85d4865f9d6da16e3c535a94bb9c93d0729d490e0121015de804ac65'

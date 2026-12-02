@@ -103,7 +103,7 @@ def capture_frame(drawer, reports):
     try:
         drawer(fig, tuple(reports))
         wide.validate(fig)
-        views = [getattr(ax, '_wide_map_view') for ax in fig.axes
+        views = [ax._wide_map_view for ax in fig.axes
                  if getattr(ax, '_wide_map_view', None) is not None]
         if len(views) != 1:
             raise ValueError('Cancellation reference has no unique map frame')

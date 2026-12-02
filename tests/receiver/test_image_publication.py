@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 from urllib.parse import urlsplit
@@ -79,7 +79,7 @@ class ImagePublicationTests(unittest.TestCase):
         timestamp = datetime(2026, 11, 8, 9, 0, 0, 123000, tzinfo=jst)
         entry = image_entry(SimpleNamespace(nmea=NMEA, timestamp=timestamp))
         self.assertEqual(entry, (NMEA, 1794096000123))
-        self.assertEqual(entry, image_entry(SimpleNamespace(nmea=NMEA, timestamp=timestamp.astimezone(timezone.utc))))
+        self.assertEqual(entry, image_entry(SimpleNamespace(nmea=NMEA, timestamp=timestamp.astimezone(UTC))))
         for invalid in (datetime(2026, 11, 8), None, 100):
             with self.assertRaises(ValueError):
                 image_entry(SimpleNamespace(nmea=NMEA, timestamp=invalid))

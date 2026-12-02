@@ -11,10 +11,11 @@ from azarashi.definitions.qzss.dcr.volcano_name import volcano_name
 from azarashi.reports import dcr
 import numpy as np
 
-from image_service import render as base
-from image_service import region_map
 from image_service import map_base_v3 as terrain
+from image_service import region_map
+from image_service import render as base
 from image_service.regional_reports import RegionMap, RegionNotice, _reports
+
 
 ASSETS = Path(__file__).parent / 'assets' / 'v3'
 COLORS = {

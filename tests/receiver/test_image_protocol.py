@@ -7,8 +7,16 @@ from unittest.mock import patch
 import zlib
 
 from shirasu.images.protocol import (
-    MAX_COMPRESSED_BYTES, MAX_EXPANDED_BYTES, MAX_PATH_LENGTH, MAX_REPORTS,
-    MAX_SPAN_MS, MAX_TIMESTAMP_MS, ProtocolError, load_keys, make_path, parse_path,
+    MAX_COMPRESSED_BYTES,
+    MAX_EXPANDED_BYTES,
+    MAX_PATH_LENGTH,
+    MAX_REPORTS,
+    MAX_SPAN_MS,
+    MAX_TIMESTAMP_MS,
+    ProtocolError,
+    load_keys,
+    make_path,
+    parse_path,
 )
 
 

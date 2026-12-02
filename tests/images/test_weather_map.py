@@ -2,7 +2,7 @@
 
 import unittest
 
-from image_service.weather_map import weather_plan, EMERGENCY, INFORMATION, RELEASE
+from image_service.weather_map import EMERGENCY, INFORMATION, RELEASE, weather_plan
 from tests.images.test_regional_reports import report
 
 

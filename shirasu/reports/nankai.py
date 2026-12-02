@@ -7,7 +7,7 @@ or an explicit metadata-only notice, becomes a signed outbox event.
 
 from calendar import isleap
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import hashlib
 import json
 import math
@@ -69,7 +69,7 @@ def _metadata(report):
     for value in (report.report_time, report.timestamp):
         if not isinstance(value, datetime) or value.utcoffset() is None:
             raise ValueError('A timezone-aware report time is required')
-    issued = report.report_time.astimezone(timezone.utc)
+    issued = report.report_time.astimezone(UTC)
     return (_group_key(issued, classification, information, serial, total),
             issued.timestamp(), classification, information, serial, page, total,
             round(report.timestamp.timestamp() * 1000))
@@ -83,7 +83,7 @@ class NankaiBatch:
     report_keys: tuple[str, ...]
     entries: tuple[tuple[str, int], ...]
     pages: tuple[int, ...]
-    body: bytes
+    body: bytes | None  # None when a stored page cannot be restored; the summary then fails.
     issued_at: float
     classification: int
     information: int
@@ -341,19 +341,20 @@ class NankaiCollector:
                 mode = ('cancelled' if group['information_type'] == 2 else
                         'complete' if len(rows) == group['total'] else 'missing')
                 keys = tuple(row['report_key'] for row in rows)
-                texts = []
+                texts: list[bytes] = []
+                damaged = False
                 for row in rows:
                     try:
                         text = _stored_text(row, group)
                     except ValueError:
-                        texts = None  # In every mode the summary then fails, and fail() removes the page.
+                        damaged = True  # In every mode the summary then fails, and fail() removes the page.
                         break
                     if text != row['text']:
                         # Only the text column is damaged: restore it from the saved frame.
                         self.connection.execute('UPDATE nankai_reports SET text=? WHERE identity=? AND report_key=?',
                                                 (text, self.identity, row['report_key']))
                     texts.append(text)
-                body = None if texts is None else b''.join(texts)
+                body = None if damaged else b''.join(texts)
                 key = hashlib.sha256(('nankai:' + group['group_key'] + ':' + mode + ':' + ':'.join(keys)).encode()).hexdigest()
                 return NankaiBatch(key, group['group_key'], group['generation'], keys,
                                    tuple((row['nmea'], row['received_ms']) for row in rows),
@@ -441,7 +442,7 @@ def _heading(batch, marker=''):
                                report_classification=report_classification[batch.classification],
                                information_type_no=batch.information,
                                information_type=information_type[batch.information])
-    at = datetime.fromtimestamp(batch.issued_at, timezone.utc).astimezone(JST)
+    at = datetime.fromtimestamp(batch.issued_at, UTC).astimezone(JST)
     return [marker + _header(metadata, '南海トラフ地震関連情報'),
             f'情報種別：{information_serial_code[batch.serial]}',
             f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST', '']
@@ -509,13 +510,13 @@ def _stored_frame(sentence, received_ms):
     if (bits(0, 8) not in (0x53, 0x9a, 0xc6) or bits(8, 6) != 43
             or bits(17, 4) != 4 or bits(214, 6) != 1 or crc != bits(226, 24)):
         raise ValueError('Invalid stored Nankai frame')
-    received = datetime.fromtimestamp(received_ms / 1000, timezone.utc)
+    received = datetime.fromtimestamp(received_ms / 1000, UTC)
     month, day, hour, minute = bits(21, 4), bits(25, 5), bits(30, 5), bits(35, 6)
     year = received.year + (1 if received.month - month > 6 else -1 if month - received.month > 6 else 0)
     if month == 2 and day == 29 and not isleap(year):
         candidates = [candidate for candidate in range(max(1, year - 8), min(9999, year + 8) + 1) if isleap(candidate)]
-        year = min(candidates, key=lambda candidate: abs(datetime(candidate, 2, 29, hour, minute, tzinfo=timezone.utc) - received))
-    issued = datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+        year = min(candidates, key=lambda candidate: abs(datetime(candidate, 2, 29, hour, minute, tzinfo=UTC) - received))
+    issued = datetime(year, month, day, hour, minute, tzinfo=UTC)
     classification, information, serial, page, total = bits(14, 3), bits(41, 2), bits(53, 4), bits(201, 6), bits(207, 6)
     raw = data[1:27] + bytes((data[27] & 0xf0,))
     key = hashlib.sha256(b'DCR:NankaiTroughEarthquake:' + raw).hexdigest()
@@ -571,7 +572,7 @@ def validate_storage(connection):
         for name in ('issued_at','first_at','last_seen'):
             _finite(row[name])
         try:
-            issued = datetime.fromtimestamp(row['issued_at'], timezone.utc)
+            issued = datetime.fromtimestamp(row['issued_at'], UTC)
         except (ValueError, OverflowError, OSError) as error:
             raise ValueError('Invalid Nankai issue time') from error
         if row['group_key'] != _group_key(issued,row['classification'],row['information_type'],row['serial'],row['total']):
@@ -584,7 +585,7 @@ def validate_storage(connection):
             raise ValueError('Invalid Nankai deadline')
         groups[(row['identity'],row['group_key'])] = row
     slots = set()
-    counts = {}
+    counts: dict[tuple, int] = {}
     for row in connection.execute('SELECT * FROM nankai_reports'):
         group = groups.get((row['identity'],row['group_key']))
         if (group is None or row['state'] not in REPORT_STATES or not isinstance(row['received_ms'], int)

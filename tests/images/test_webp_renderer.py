@@ -5,7 +5,9 @@ import unittest
 from unittest.mock import patch
 
 from PIL import Image
-from image_service import render_preview as preview, webp_w1
+
+from image_service import render_preview as preview
+from image_service import webp_w1
 from tests.images import test_webp_encoding_probe as probe_tests
 
 

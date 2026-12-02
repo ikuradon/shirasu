@@ -1,5 +1,5 @@
 import copy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import json
 import unittest
 from unittest.mock import patch
@@ -13,7 +13,7 @@ from shirasu.reports.format import report_message
 
 DCR_NMEA = '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05'
 MARINE_NMEA = '$QZQSM,58,53ADF5A111800283FC5083541042820D5047EA17994309A8622000113240198*7B'
-RECEIVED_AT = datetime(2026, 11, 8, tzinfo=timezone.utc)
+RECEIVED_AT = datetime(2026, 11, 8, tzinfo=UTC)
 
 
 class InspectionTests(unittest.TestCase):

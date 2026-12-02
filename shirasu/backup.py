@@ -103,7 +103,7 @@ def verify_backup(path):
         except (KeyError, TypeError, ValueError, OverflowError) as error:
             raise ValueError('バックアップ作成日時が不正です') from error
         identity = _identity(identity)
-        accounts = {}
+        accounts: dict[str, dict] = {}
 
         def account(value):
             value = _identity(value)

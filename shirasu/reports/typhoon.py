@@ -5,7 +5,7 @@ render anything. Only a completed, already-signed summary enters the outbox.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -50,7 +50,7 @@ def _finite(value):
 def _aware(value):
     if not isinstance(value, datetime) or value.utcoffset() is None:
         raise ValueError('A timezone-aware report time is required')
-    return value.astimezone(timezone.utc)
+    return value.astimezone(UTC)
 
 
 def _group_key(storm, issued, information):
@@ -96,7 +96,7 @@ class TyphoonBatch:
     def reports(self):
         # Decoded on use: a saved point the decoder no longer accepts fails
         # only this summary, which the caller can then post point by point.
-        return tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+        return tuple(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
                      for nmea, ms in self.entries)
 
 
@@ -450,7 +450,7 @@ def typhoon_summary(reports, update=False):
 
 def _check_stored(row, group):
     try:
-        report = azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, timezone.utc))
+        report = azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, UTC))
         derived, storm, issued, information, slot, _ = _metadata(report)
     except Exception as error:
         raise ValueError('Cannot decode stored typhoon report') from error
@@ -490,7 +490,7 @@ def validate_storage(connection):
         if not isinstance(row['storm_key'], str) or not re.fullmatch(r'[1-9][0-9]?:[1237]', row['storm_key']):
             raise ValueError('Invalid typhoon storm identity')
         try:
-            issued = datetime.fromtimestamp(row['issued_at'], timezone.utc)
+            issued = datetime.fromtimestamp(row['issued_at'], UTC)
         except (ValueError, OverflowError, OSError) as error:
             raise ValueError('Invalid typhoon issue time') from error
         if row['group_key'] != _group_key(row['storm_key'], issued, row['information_type']):
@@ -500,7 +500,7 @@ def validate_storage(connection):
         groups[(row['identity'], row['group_key'])] = row
     pending_groups = set()
     active_slots = set()
-    active_counts = {}
+    active_counts: dict[tuple, int] = {}
     for row in connection.execute('SELECT * FROM typhoon_reports'):
         group = groups.get((row['identity'], row['group_key']))
         if group is None or row['state'] not in REPORT_STATES or not isinstance(row['received_ms'], int):

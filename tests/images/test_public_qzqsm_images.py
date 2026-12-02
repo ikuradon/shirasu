@@ -5,7 +5,7 @@ scenario values are checked separately from our existing synthetic edge cases.
 """
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import importlib.util
 import struct
 import unittest
@@ -15,6 +15,7 @@ from shirasu.images.protocol import make_path, parse_path
 from shirasu.images.publication import image_entry
 from tests.qzqsm_samples import decode_reports, official_scenarios
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 KEY = bytes(range(32))  # Public test key, never a deployment credential.
 RECEIVER = 'dcr_receiver_20260924'
@@ -22,9 +23,10 @@ RECEIVER = 'dcr_receiver_20260924'
 if HAS_RENDERER:
     from matplotlib.colors import to_rgba
     from matplotlib.text import Text
+
     from image_service import render as base
-    from image_service import render_v4 as published
     from image_service import render_preview as preview
+    from image_service import render_v4 as published
     from image_service.ash_reports import ash_plan
     from image_service.regional_reports import tsunami_map
 
@@ -115,7 +117,7 @@ class PublicQzqsmImageTests(unittest.TestCase):
 
     def test_typhoon_keeps_all_seven_received_points_and_the_signed_date_context(self):
         reports = [report for report in self.reports_of('Typhoon')
-                   if report.report_time == datetime(2026, 9, 24, 0, 50, tzinfo=timezone.utc)]
+                   if report.report_time == datetime(2026, 9, 24, 0, 50, tzinfo=UTC)]
         self.assertEqual(len(reports), 7)
         self.assertEqual({report.typhoon_number_raw for report in reports}, {26})
         self.assertEqual([report.elapsed_time_from_reference_time_raw for report in reports],

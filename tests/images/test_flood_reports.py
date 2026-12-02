@@ -4,7 +4,7 @@ import copy
 from datetime import datetime
 import unittest
 
-from image_service.flood_reports import flood_plan, NON_SPECIFIC_CODES, REGION_CODES
+from image_service.flood_reports import NON_SPECIFIC_CODES, REGION_CODES, flood_plan
 from tests.images.test_regional_reports import report
 
 

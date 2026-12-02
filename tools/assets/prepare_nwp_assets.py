@@ -16,6 +16,7 @@ import urllib.request
 
 from azarashi.definitions.qzss.dcr.coastal_region import coastal_region_en
 
+
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = 'https://www.data.jma.go.jp/eqev/data/nwptac/forecastpoint.html'
 SOURCE_SHA256 = '4d91a6b422ffdd19e3a20439aa6eca027289e61565cdb66fc5f4897b75202ddb'

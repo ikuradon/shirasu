@@ -9,14 +9,15 @@ import unittest
 from unittest.mock import Mock, patch
 
 from shirasu.images.nankai import header
-from tools.release.prepare_image_service import FILES, PREVIEW_FILES
 from tests.images import test_image_renderer as helpers
+from tools.release.prepare_image_service import FILES, PREVIEW_FILES
 
 
 ROOT = Path(__file__).resolve().parents[2]
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from azarashi.reports import dcr
+
     from image_service import preview_nankai as card
     from image_service import preview_wide_layout as wide
     from image_service import render as base

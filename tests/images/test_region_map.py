@@ -9,16 +9,18 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('image_service', 'azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
-    from image_service import region_map as region
-    from image_service import render as base
-    from image_service.regional_reports import RegionMap, RegionNotice
     from matplotlib.colors import to_rgb
     from matplotlib.lines import Line2D
     from matplotlib.path import Path as ShapePath
     from matplotlib.transforms import Bbox
     import numpy as np
+
+    from image_service import region_map as region
+    from image_service import render as base
+    from image_service.regional_reports import RegionMap, RegionNotice
 
 
 def feature(code, kind, coordinates, anchor):

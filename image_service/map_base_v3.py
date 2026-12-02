@@ -7,12 +7,13 @@ import math
 from pathlib import Path
 import zlib
 
-from matplotlib.path import Path as ShapePath
 from matplotlib.patches import PathPatch, Rectangle
+from matplotlib.path import Path as ShapePath
 import numpy as np
 
-from image_service import render as base
 from image_service import region_map as style
+from image_service import render as base
+
 
 ASSETS = Path(__file__).parent / 'assets' / 'v3'
 

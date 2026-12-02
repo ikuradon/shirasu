@@ -19,6 +19,7 @@ import zlib
 import shapefile
 from shapely.geometry import shape
 
+
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = 'https://naturalearth.s3.amazonaws.com/10m_physical/ne_10m_land.zip'
 SOURCE_PAGE = 'https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/'

@@ -5,15 +5,17 @@ import io
 import unittest
 from unittest.mock import patch
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
-    import numpy as np
     from matplotlib.axes import Axes
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
     from matplotlib.patches import PathPatch, Rectangle
     from matplotlib.path import Path
     from matplotlib.transforms import Affine2D
+    import numpy as np
+
     from image_service import preview_wide_layout as wide
     from image_service.preview_scale import ScaleContext
 

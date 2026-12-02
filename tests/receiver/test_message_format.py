@@ -1,7 +1,7 @@
 """Preserve received details while formatting supported report instructions."""
 
 import copy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import unittest
 
 import azarashi
@@ -20,7 +20,7 @@ from tests.receiver.test_dcx_instructions import evacuation_report, mtinfo_repor
 MARINE = '$QZQSM,58,53ADF5A111800283FC5083541042820D5047EA17994309A8622000113240198*7B'
 DCR = '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05'
 DCX = '$QZQSM,55,53B0000DE000000000000000000000000000000000000000000000000E41D10*04'
-RECEIVED_AT = datetime(2026, 11, 8, 3, tzinfo=timezone.utc)
+RECEIVED_AT = datetime(2026, 11, 8, 3, tzinfo=UTC)
 
 
 class PostMessageTests(unittest.TestCase):
@@ -135,7 +135,7 @@ class MessageFormatTests(unittest.TestCase):
                          f'\n#QZSS #海上警報\n---\nNMEA: {MARINE}')
 
     def test_jst_conversion_handles_a_utc_date_boundary(self):
-        self.report.report_time = datetime(2026, 12, 31, 16, 5, tzinfo=timezone.utc)
+        self.report.report_time = datetime(2026, 12, 31, 16, 5, tzinfo=UTC)
         self.assertIn('発表時刻：1月1日 01:05 JST', report_message(self.report))
 
     def test_formatting_does_not_mutate_the_report_or_its_lists(self):

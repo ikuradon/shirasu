@@ -7,15 +7,17 @@ from unittest.mock import patch
 
 from tests.images.test_image_renderer_v3 import changed, sample
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
     from matplotlib.text import Text
     from matplotlib.transforms import Bbox
+
     from image_service import preview_wide_layout as wide
     from image_service import preview_wide_tsunami as maps
     from image_service import render as base
-    from tools.preview.gallery_catalog import load_cases
     from tests.images.test_regional_reports import report
+    from tools.preview.gallery_catalog import load_cases
 
 
 @unittest.skipUnless(HAS_RENDERER, 'Wide tsunami maps use the isolated image environment')

@@ -7,7 +7,7 @@ This module has no receiver, database, image or third-party dependencies.
 
 from calendar import isleap
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from shirasu.images.protocol import MAX_TIMESTAMP_MS, _nmea
 
@@ -92,14 +92,14 @@ def _frame(entry):
     month, day, hour, minute = bits(21, 4), bits(25, 5), bits(30, 5), bits(35, 6)
     if not (1 <= month <= 12 and 1 <= day <= 31 and hour <= 23 and minute <= 59):
         raise ValueError('Invalid Nankai issue date fields')
-    received = datetime.fromtimestamp(original[1] / 1000, timezone.utc)
+    received = datetime.fromtimestamp(original[1] / 1000, UTC)
     year = received.year + (1 if received.month - month > 6 else -1 if month - received.month > 6 else 0)
     if month == 2 and day == 29 and not isleap(year):
         candidates = [candidate for candidate in range(max(1, year - 8), min(9999, year + 8) + 1)
                       if isleap(candidate)]
         year = min(candidates, key=lambda candidate: abs(
-            datetime(candidate, 2, 29, hour, minute, tzinfo=timezone.utc) - received))
-    issued = datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+            datetime(candidate, 2, 29, hour, minute, tzinfo=UTC) - received))
+    issued = datetime(year, month, day, hour, minute, tzinfo=UTC)
     text = bytes(bits(57 + index * 8, 8) for index in range(18))
     return NankaiHeader(issued, classification, information, serial, page, total), text, original
 

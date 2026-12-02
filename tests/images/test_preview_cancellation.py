@@ -4,16 +4,16 @@ import importlib.util
 import unittest
 from unittest.mock import patch
 
-from tools.preview.gallery_catalog import load_cases, _field_variant
 from tests.images.test_image_renderer_v3 import changed, sample
+from tools.preview.gallery_catalog import _field_variant, load_cases
+
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
+    from image_service import preview_cancel_map as backgrounds
+    from image_service import preview_cancellation as cancellation
     from image_service import render as base
     from image_service import render_preview as preview
-    from image_service import preview_cancellation as cancellation
-    from image_service import preview_cancel_map as backgrounds
-    from image_service import preview_wide_layout as wide
 
 
 @unittest.skipUnless(HAS_RENDERER, 'Cancellation images use the isolated renderer')

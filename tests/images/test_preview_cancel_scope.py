@@ -1,13 +1,15 @@
 """Cancellation geography is complete received context, not an inferred match."""
 
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 import importlib.util
 import unittest
+
 
 HAS_DECODER = importlib.util.find_spec('azarashi') is not None
 if HAS_DECODER:
     import azarashi
+
     from image_service.preview_cancel_scope import Scope, plan_scope, validate_cancellation, validate_reference
     from image_service.preview_diagnostics import PreviewFallback
     from tools.preview.gallery_catalog import _field_variant, load_cases
@@ -24,11 +26,11 @@ class CancelScopeTests(unittest.TestCase):
         if slug == 'weather':
             # The reviewed weather Cancellation product is short-duration
             # record rain, Ww=21. The old all-weather cancel case is not that.
-            original = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(at / 1000, timezone.utc))
+            original = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(at / 1000, UTC))
             fields = tuple((56 + i * 24, 5, 21)
                            for i in range(len(original.weather_forecast_regions_raw))) + tuple(fields)
         sentence = _field_variant(sentence, ((41, 2, 2), *fields))
-        return azarashi.decode(sentence, timestamp=datetime.fromtimestamp(at / 1000, timezone.utc))
+        return azarashi.decode(sentence, timestamp=datetime.fromtimestamp(at / 1000, UTC))
 
     def assert_fallback(self, reports, code):
         with self.assertRaises(PreviewFallback) as raised:
@@ -79,14 +81,14 @@ class CancelScopeTests(unittest.TestCase):
     def test_original_reference_scope_checks_source_product_and_termination(self):
         for slug in ('weather-cancel-reference', 'typhoon-cancel-reference'):
             records = self.cases[slug].cancel_reference
-            reports = tuple(azarashi.decode(n, timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+            reports = tuple(azarashi.decode(n, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
                             for n, ms in records)
             self.assertEqual(validate_reference(reports), reports)
         records = self.cases['weather-cancel-reference'].cancel_reference
         for fields, code in ((((56, 5, 2),), 'unsupported_report'),
                              (((56, 24, 0), (80, 24, (21 << 19) | 140000)), 'invalid_fields')):
             reports = tuple(azarashi.decode(_field_variant(n, fields),
-                                           timestamp=datetime.fromtimestamp(ms / 1000, timezone.utc))
+                                           timestamp=datetime.fromtimestamp(ms / 1000, UTC))
                             for n, ms in records)
             with self.subTest(fields=fields), self.assertRaises(PreviewFallback) as raised:
                 validate_reference(reports)
@@ -95,7 +97,7 @@ class CancelScopeTests(unittest.TestCase):
     def test_original_reports_and_release_reports_are_not_cancellations(self):
         for slug in ('weather', 'tsunami-release', 'flood-release'):
             sentence, at = self.cases[slug].records[0]
-            report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(at / 1000, timezone.utc))
+            report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(at / 1000, UTC))
             with self.subTest(slug=slug):
                 self.assert_fallback((report,), 'invalid_fields')
 

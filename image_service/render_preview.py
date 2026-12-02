@@ -1,24 +1,25 @@
 """Unpublished 16:9 renderer; never registered as a signed URL generation."""
 
-import io
 from dataclasses import dataclass
+import io
 
 from azarashi.reports import dcr, dcx
 from matplotlib import patheffects
 from matplotlib.text import Text
-from shirasu.images.nankai import header as nankai_header, is_nankai_entry
 
-from image_service import render as base
-from image_service import render_v4 as published
-from image_service import nwp_map, ash_map, flood_map, preview_dcx_areas
-from image_service import preview_wide_layout as layout
-from image_service import preview_wide_regions as regions
-from image_service import preview_wide_points as points
-from image_service import preview_wide_special as special
-from image_service import preview_wide_dcx as dcx_images
+from image_service import ash_map, flood_map, nwp_map, preview_dcx_areas
 from image_service import preview_cancellation as cancellation
 from image_service import preview_nankai as nankai
+from image_service import preview_wide_dcx as dcx_images
+from image_service import preview_wide_layout as layout
+from image_service import preview_wide_points as points
+from image_service import preview_wide_regions as regions
+from image_service import preview_wide_special as special
+from image_service import render as base
+from image_service import render_v4 as published
 from image_service.preview_diagnostics import Decision, error_reasons, reason, unique_reasons
+from shirasu.images.nankai import header as nankai_header
+from shirasu.images.nankai import is_nankai_entry
 
 
 @dataclass(frozen=True)

@@ -113,7 +113,7 @@ def _nmea(value):
 
 
 def _records(reports):
-    records = []
+    records: list[tuple[str, int]] = []
     try:
         iterator = iter(reports)
     except TypeError as error:

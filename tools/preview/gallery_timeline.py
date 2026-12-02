@@ -9,20 +9,24 @@ times rather than a claim about relay acknowledgements or historical reception.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import azarashi
 from azarashi.reports import dcr, dcx
 
-from shirasu.reports.format import report_message
-from shirasu.reports.nankai import NankaiCollector, nankai_summary
 from shirasu.images.nankai import nankai_topic_entries
 from shirasu.outbox import Outbox, report_key
+from shirasu.reports.format import report_message
+from shirasu.reports.nankai import NankaiCollector, nankai_summary
+from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 from tools.preview.gallery_posts import (
-    WAIT_SECONDS, PlannedPost, _PREVIEW_EVENT, _image_eligible, _inputs,
+    _PREVIEW_EVENT,
+    WAIT_SECONDS,
+    PlannedPost,
+    _image_eligible,
+    _inputs,
     _isolated_decoder,
 )
-from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 
 
 MAX_ELAPSED_SECONDS = 7 * 24 * 60 * 60
@@ -163,7 +167,7 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
             advance(now)
             try:
                 report = azarashi.decode(sentence, timestamp=datetime.fromtimestamp(
-                    milliseconds / 1000, timezone.utc))
+                    milliseconds / 1000, UTC))
             except azarashi.AzarashiException as error:
                 raise ValueError(f'Cannot decode posting input {index}') from error
             if isinstance(report, (dcx.NullMsg, dcx.Unknown)):

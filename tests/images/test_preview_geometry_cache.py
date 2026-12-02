@@ -9,13 +9,15 @@ import unittest
 from unittest.mock import patch
 import weakref
 
+
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
-    import numpy as np
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.colors import to_rgba
     from matplotlib.figure import Figure
     from matplotlib.path import Path
+    import numpy as np
+
     from image_service import preview_geometry_cache as cached
     from image_service import region_map as frozen
 

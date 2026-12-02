@@ -16,6 +16,7 @@ import urllib.request
 import zipfile
 import zlib
 
+
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = 'https://www.data.jma.go.jp/developer/gis/20190125_AreaInformationPrefectureEarthquake_GIS.zip'
 SOURCE_SHA256 = '5f36a66e2a2bbdc2eb04d4c7be0dc9d710903040d4b721716a0b1368d80da235'
@@ -66,7 +67,7 @@ def _line_parts(geometry):
 
 def prepare(source, output):
     import shapefile
-    from shapely import line_merge, make_valid, STRtree
+    from shapely import STRtree, line_merge, make_valid
     from shapely.geometry import MultiLineString, shape
 
     for package, expected in (('pyshp', '2.3.1'), ('shapely', '2.1.2')):

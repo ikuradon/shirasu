@@ -8,12 +8,13 @@ import re
 import subprocess
 import sys
 
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
-from tools.release.prepare_release_candidate import verify_bundle
 from tools.release.layout import commands, healthchecks, is_legacy
+from tools.release.prepare_release_candidate import verify_bundle
 
 
 SERVICES = ('shirasu', 'metrics', 'backup')

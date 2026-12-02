@@ -19,6 +19,7 @@ import zlib
 
 from azarashi.definitions.qzss.dcr.local_government import local_government
 
+
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = 'https://www.data.jma.go.jp/developer/gis/20241226_AreaInformationCity_volcano_GIS.zip'
 SOURCE_SHA256 = '3cd58fc7b0a5f1aebec04a1065f4a4f73633e05185f7660196f8a7cb6159ab5e'

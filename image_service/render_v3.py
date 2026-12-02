@@ -6,13 +6,14 @@ from azarashi.reports import dcr
 from matplotlib import patheffects
 from matplotlib.text import Text
 
+from image_service import map_base_v3, map_v3
 from image_service import render as v1
 from image_service import render_v2 as v2
-from image_service import map_v3
-from image_service import map_base_v3
 from image_service.eew_map import eew_plan
+from image_service.volcano_map import draw_volcano
+from image_service.volcano_map import verify_assets as verify_volcano_assets
 from image_service.weather_map import weather_plan
-from image_service.volcano_map import draw_volcano, verify_assets as verify_volcano_assets
+
 
 ADAPTERS = {dcr.Weather: weather_plan, dcr.EarthquakeEarlyWarning: eew_plan}
 

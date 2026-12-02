@@ -5,7 +5,7 @@ The URL's receipt timestamps are the decoder's sole date context.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from functools import lru_cache
 import hashlib
 import io
@@ -16,21 +16,25 @@ from pathlib import Path
 import threading
 import unicodedata
 
+
 # Matplotlib may cache fonts in temporary storage; rendered PNGs remain in memory.
 os.environ.setdefault('MPLCONFIGDIR', '/tmp/shirasu-matplotlib-v1')
 
 import azarashi
-from azarashi.reports import dcr, dcx
 from azarashi.definitions.qzss.dcr.latitude_and_longitude import is_position
+from azarashi.reports import dcr, dcx
 import matplotlib
+
+
 matplotlib.use('Agg')
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
-from matplotlib.offsetbox import AnnotationBbox, TextArea, VPacker
 from matplotlib.lines import Line2D
+from matplotlib.offsetbox import AnnotationBbox, TextArea, VPacker
 from matplotlib.patches import Polygon
 import numpy as np
+
 
 ASSETS = Path(__file__).parent / 'assets' / 'v1'
 JST = timezone(timedelta(hours=9))
@@ -126,7 +130,7 @@ def _decode(records):
     for nmea, milliseconds in records:
         if not isinstance(milliseconds, int) or isinstance(milliseconds, bool):
             raise ValueError('Invalid reception time')
-        report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(milliseconds / 1000, timezone.utc))
+        report = azarashi.decode(nmea, timestamp=datetime.fromtimestamp(milliseconds / 1000, UTC))
         if isinstance(report, (dcx.NullMsg, dcx.Unknown)):
             raise ValueError('No renderable report')
         if not isinstance(report, (dcr.Base, dcx.AlertBase)):
@@ -403,7 +407,7 @@ def _annotations(fig, ax, positions, labels):
 
 
 def _typhoon(fig, reports):
-    points = sorted(reports, key=lambda r: (r.reference_time or datetime.max.replace(tzinfo=timezone.utc),
+    points = sorted(reports, key=lambda r: (r.reference_time or datetime.max.replace(tzinfo=UTC),
                                            r.reference_time_type_raw, r.nmea))
     if any(report.reference_time is None or report.reference_time_type_raw not in (1, 2, 3)
            or _coordinates(report.coordinates_of_typhoon_raw) is None for report in points):

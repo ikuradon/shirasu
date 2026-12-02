@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
@@ -16,8 +17,8 @@ if __package__ in (None, ''):
 from tools.release import publish_ci_release as publication
 from tools.release.prepare_release_candidate import MAX_MANIFEST_BYTES, verify_bundle
 from tools.release.prepare_release_compose import prepare as prepare_compose
-from tools.release.restore_release_candidate import read_json, restore, validate_receipt
 from tools.release.release_identity import image_platforms, receipt_tag
+from tools.release.restore_release_candidate import read_json, restore, validate_receipt
 
 
 def require(condition, message):

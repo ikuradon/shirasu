@@ -12,14 +12,14 @@ if HAS_RENDERER:
     from matplotlib.text import Text
     import numpy as np
 
-    from image_service import render as base
-    from image_service import render_v4 as published
     from image_service import preview_wide_layout as wide
     from image_service import preview_wide_regions as maps
+    from image_service import render as base
+    from image_service import render_v4 as published
     from image_service.eew_map import eew_plan
     from image_service.weather_map_v4 import weather_plan
-    from tools.preview.gallery_catalog import load_cases
     from tests.images.test_regional_reports import report
+    from tools.preview.gallery_catalog import load_cases
 
 
 @unittest.skipUnless(HAS_RENDERER, 'Wide regional maps use the isolated image environment')

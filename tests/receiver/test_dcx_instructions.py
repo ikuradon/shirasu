@@ -5,8 +5,7 @@ import unittest
 
 import azarashi
 
-from shirasu.reports.dcx import (MtInfoEvacuation, MtInfoEvacuationError,
-                              is_evacuation_destination, mtinfo_evacuation)
+from shirasu.reports.dcx import MtInfoEvacuation, MtInfoEvacuationError, is_evacuation_destination, mtinfo_evacuation
 from tests.qzqsm_samples import frames, reference_time
 from tools.preview.gallery_catalog import _field_variant
 

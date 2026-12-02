@@ -14,14 +14,17 @@ from dataclasses import dataclass
 import math
 
 from azarashi.definitions.camf.a4_hazard_category_and_type import a4_hazard_type
-from azarashi.definitions.camf.d_fields import d1_magnitude_on_richter_scale, d2_seismic_coefficient
-from azarashi.definitions.camf.d_fields import d4_vector_length_between_centre_of_main_ellipse_and_epicentre_value
+from azarashi.definitions.camf.d_fields import (
+    d1_magnitude_on_richter_scale,
+    d2_seismic_coefficient,
+    d4_vector_length_between_centre_of_main_ellipse_and_epicentre_value,
+)
 from azarashi.definitions.qzss.dcx.ex1_target_area_code import ex1_target_area_code_ja
 from azarashi.definitions.qzss.dcx.ex9_target_area_code import ex9_target_area_code_ja
 from azarashi.reports import dcx
 
-from shirasu.reports.dcx import MtInfoEvacuationError, is_evacuation_destination, mtinfo_evacuation
 from image_service.preview_diagnostics import PreviewFallback, Reason, error_reason, unique_reasons
+from shirasu.reports.dcx import MtInfoEvacuationError, is_evacuation_destination, mtinfo_evacuation
 
 
 @dataclass(frozen=True)

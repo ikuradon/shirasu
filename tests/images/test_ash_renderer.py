@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from shirasu.images.protocol import make_path
 from tests.images import test_image_renderer as helpers
-from tests.images.test_image_renderer_v3 import sample, changed
+from tests.images.test_image_renderer_v3 import changed, sample
+
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 NAME = 'ash_fall'
@@ -16,12 +17,13 @@ if HAS_RENDERER:
     from matplotlib.colors import to_rgba
     from matplotlib.text import Text
     from matplotlib.transforms import Bbox
-    from image_service import render as base
-    from image_service import render_v4 as published
-    from image_service import render_preview as preview
+
     from image_service import ash_map, volcano_map
     from image_service import preview_wide_layout as wide
     from image_service import preview_wide_special as special
+    from image_service import render as base
+    from image_service import render_preview as preview
+    from image_service import render_v4 as published
 
 
 def forecast(*entries):
@@ -84,13 +86,13 @@ class AshForecastRendererTests(unittest.TestCase):
                 self.assertNotIn(cell_identity, labels)
                 labels[cell_identity] = label
         cells = {}
-        for patch in figure.artists:
-            identity = patch.get_gid() or ''
+        for artist in figure.artists:
+            identity = artist.get_gid() or ''
             if identity.startswith('ash-cell-'):
                 _, _, municipality, hour, lane = identity.split('-')
                 key = int(municipality), int(hour), lane
                 self.assertNotIn(key, cells)
-                cells[key] = patch, labels.pop(identity)
+                cells[key] = artist, labels.pop(identity)
         self.assertFalse(labels, 'Every forecast value must have a visible time cell')
         self.assertTrue(cells, 'Supported forecasts must retain the time matrix')
         return cells
@@ -177,15 +179,15 @@ class AshForecastRendererTests(unittest.TestCase):
         # Check the actual coloured rectangles, not the invisible text halo
         # suppressors, for clipping, overlap and complete text containment.
         renderer = figure.canvas.get_renderer()
-        boxes = [patch.get_window_extent(renderer) for patch, _ in cells.values()]
+        boxes = [cell.get_window_extent(renderer) for cell, _ in cells.values()]
         for index, box in enumerate(boxes):
             self.assertGreaterEqual(box.x0, wide.PANEL_X * wide.WIDTH)
             self.assertLessEqual(box.x1, wide.WIDTH)
             self.assertGreaterEqual(box.y0, 0)
             self.assertLessEqual(box.y1, wide.HEIGHT)
             self.assertFalse(any(box.overlaps(other) for other in boxes[index + 1:]))
-        for patch, label in cells.values():
-            box, text_box = patch.get_window_extent(renderer), label.get_window_extent(renderer)
+        for cell, label in cells.values():
+            box, text_box = cell.get_window_extent(renderer), label.get_window_extent(renderer)
             self.assertTrue(box.contains(text_box.x0, text_box.y0))
             self.assertTrue(box.contains(text_box.x1, text_box.y1))
 
