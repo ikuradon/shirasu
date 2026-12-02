@@ -158,6 +158,17 @@ max-complexity = 10
 # Not enforced yet: the whole-tree reformat is a separate change (with .git-blame-ignore-revs).
 quote-style = "single"
 
+[tool.coverage.run]
+# Measured in CI's coverage job; reported only, with no minimum.
+branch = true
+parallel = true
+source = ["shirasu", "image_service.app"]
+# Each test group imports only some of the measured modules.
+disable_warnings = ["module-not-imported"]
+
+[tool.coverage.report]
+skip_empty = true
+
 [tool.mypy]
 python_version = "3.12"
 files = ["shirasu"]
