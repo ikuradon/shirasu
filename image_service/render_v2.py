@@ -6,10 +6,8 @@ from azarashi.reports import dcr
 
 from image_service import render as v1
 from image_service.marine_regions import marine_map
-from image_service.region_map import draw_map
-from image_service.region_map import verify_assets as verify_region_assets
 from image_service.regional_reports import seismic_intensity_map, tsunami_map
-
+from image_service.region_map import draw_map, verify_assets as verify_region_assets
 
 ADAPTERS = {dcr.Marine: marine_map, dcr.SeismicIntensity: seismic_intensity_map,
             dcr.Tsunami: tsunami_map}

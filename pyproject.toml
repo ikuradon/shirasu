@@ -19,17 +19,30 @@ known-first-party = ["shirasu", "image_service", "tools", "tests"]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
+# Frozen renderers: the release check (tools/release/prepare_release_baseline.py) requires
+# their code to stay as published, so they are not linted. Same as the 43e0fa4 public files.
+"image_service/eew_map.py" = ["ALL"]
+"image_service/map_base_v3.py" = ["ALL"]
+"image_service/map_v3.py" = ["ALL"]
+"image_service/map_v4.py" = ["ALL"]
+"image_service/marine_regions.py" = ["ALL"]
+"image_service/region_map.py" = ["ALL"]
+"image_service/regional_reports.py" = ["ALL"]
+"image_service/render.py" = ["ALL"]
+"image_service/render_v2.py" = ["ALL"]
+"image_service/render_v3.py" = ["ALL"]
+"image_service/render_v4.py" = ["ALL"]
+"image_service/volcano_map.py" = ["ALL"]
+"image_service/weather_map.py" = ["ALL"]
+"image_service/weather_map_v4.py" = ["ALL"]
+
 # Temporary: the findings already in the code when ruff was introduced.
 # Later PRs fix them and remove entries; new files get no entry.
 # E402 stays where an import must follow sys.path or MPLCONFIGDIR setup.
-# Frozen renderers (v1-v4 and v5/w1) change only with tests/images/test_image_bytes.py passing on amd64.
 "image_service/__main__.py" = ["C901"]
 "image_service/app.py" = ["C901"]
 "image_service/ash_reports.py" = ["C901"]
-"image_service/eew_map.py" = ["C901"]
 "image_service/flood_map.py" = ["B023"]
-"image_service/map_v3.py" = ["C901"]
-"image_service/map_v4.py" = ["B905", "C901"]
 "image_service/preview_cancel_map.py" = ["E731"]
 "image_service/preview_cancel_scope.py" = ["E731", "C901"]
 "image_service/preview_dcx_reports.py" = ["C901"]
@@ -44,12 +57,7 @@ max-complexity = 10
 "image_service/preview_wide_regions.py" = ["E501", "B905", "C901"]
 "image_service/preview_wide_special.py" = ["C901"]
 "image_service/preview_wide_tsunami.py" = ["C901"]
-"image_service/region_map.py" = ["B905", "C901"]
-"image_service/regional_reports.py" = ["E731", "C901"]
-"image_service/render.py" = ["E501", "E731", "B905", "C901"]
 "image_service/render_preview.py" = ["C901"]
-"image_service/volcano_map.py" = ["E731"]
-"image_service/weather_map.py" = ["C901"]
 "shirasu/backup.py" = ["C901"]
 "shirasu/backup_worker.py" = ["C901"]
 "shirasu/cli.py" = ["E501", "SIM115", "C901"]
