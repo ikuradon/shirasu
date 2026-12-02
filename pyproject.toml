@@ -4,6 +4,8 @@
 line-length = 120
 target-version = "py312"
 extend-exclude = [".venv*", "dist", "vendor"]
+# Apply the excludes below also to paths passed explicitly (editors, pre-commit).
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "F", "B", "SIM", "C90", "I", "UP"]
@@ -150,8 +152,30 @@ max-complexity = 10
 "tools/release/verify_ci_restore.py" = ["E402"]
 
 [tool.ruff.format]
-# Not enforced yet: the whole-tree reformat is a separate change (with .git-blame-ignore-revs).
+# Enforced in CI (ruff format --check). Line length comes from [tool.ruff]; indentation is
+# the default 4 spaces. The whole-tree reformat is listed in .git-blame-ignore-revs.
 quote-style = "single"
+indent-style = "space"
+line-ending = "lf"
+# Frozen renderers and the other 43e0fa4 public sources compared byte for byte by the release
+# check (tools/release/prepare_release_baseline.py, REVISED_RENDERERS): never reformatted.
+exclude = [
+    "image_service/__init__.py",
+    "image_service/eew_map.py",
+    "image_service/map_base_v3.py",
+    "image_service/map_v3.py",
+    "image_service/map_v4.py",
+    "image_service/marine_regions.py",
+    "image_service/region_map.py",
+    "image_service/regional_reports.py",
+    "image_service/render.py",
+    "image_service/render_v2.py",
+    "image_service/render_v3.py",
+    "image_service/render_v4.py",
+    "image_service/volcano_map.py",
+    "image_service/weather_map.py",
+    "image_service/weather_map_v4.py",
+]
 
 [tool.coverage.run]
 # Measured in CI's coverage job; reported only, with no minimum.
