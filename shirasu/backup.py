@@ -68,9 +68,7 @@ def _validate_schema(connection):
             raise ValueError('状態DBの主キーが不正です')
 
 
-def verify_backup(path):
-    """Validate a standalone archive; success does not establish relay history freshness."""
-    path = Path(path).absolute()
+def _check_file(path):
     if not path.is_file():
         raise FileNotFoundError('バックアップファイルがありません')
     if any(os.path.lexists(item) for item in _sidecars(path)):
@@ -84,6 +82,86 @@ def verify_backup(path):
     if header[18:20] != b'\x01\x01':
         raise ValueError('WALに依存しない単独のバックアップファイルを指定してください')
 
+
+def _created_at(connection):
+    """Check the archive's integrity and format; return when it was made."""
+    result = connection.execute('PRAGMA integrity_check').fetchall()
+    if [row[0] for row in result] != ['ok']:
+        raise ValueError('バックアップのSQLite整合性検査に失敗しました')
+    metadata = dict(connection.execute('SELECT name, value FROM metadata').fetchall())
+    if metadata.get('backup_format_version') != BACKUP_FORMAT_VERSION:
+        raise ValueError('この形式のバックアップには対応していません')
+    try:
+        created_at = float(metadata['backup_created_at'])
+        _finite(created_at, 'バックアップ作成日時')
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise ValueError('バックアップ作成日時が不正です') from error
+    return created_at
+
+
+def _check_event(row):
+    state = row['state']
+    if state not in STATES:
+        raise ValueError('保存された配送状態が不正です')
+    if not isinstance(row['key'], str) or not row['key']:
+        raise ValueError('保存された通報キーが不正です')
+    if not isinstance(row['attempts'], int) or row['attempts'] < 0:
+        raise ValueError('保存された失敗回数が不正です')
+    if not isinstance(row['last_error'], str):
+        raise ValueError('保存された失敗理由が不正です')
+    for name in ('created_at', 'last_seen', 'next_attempt_at'):
+        _finite(row[name], '配送日時')
+    if state == 'sent':
+        _finite(row['sent_at'], '送信日時')
+    elif row['sent_at'] is not None:
+        raise ValueError('未送信の記録に送信日時があります')
+    if state != 'corrupt':  # A corrupt event was quarantined by the daemon: its signature is damaged.
+        _check_signature(row)
+
+
+def _check_signature(row):
+    try:
+        event = Event.from_json(row['event_json'])
+        valid = (event.verify() and event.id().to_hex() == row['event_id']
+                 and event.author().to_hex() == row['identity'])
+    except Exception as error:
+        raise ValueError('保存された署名イベントを読み取れません') from error
+    if not valid:
+        raise ValueError('保存された署名イベントの署名・ID・投稿アカウントが一致しません')
+
+
+def _count_events(connection, account):
+    total = dict.fromkeys(STATES, 0)
+    for row in connection.execute('SELECT * FROM events'):
+        owner = account(row['identity'])
+        _check_event(row)
+        owner['counts'][row['state']] += 1
+        total[row['state']] += 1
+    return total
+
+
+def _status_updated_at(connection, account):
+    """Check every saved status value; return the latest update time, or None."""
+    updated_at = None
+    for row in connection.execute('SELECT identity, name, value, updated_at FROM status'):
+        owner = account(row['identity'])
+        if not isinstance(row['name'], str) or not row['name']:
+            raise ValueError('保存された状態項目が不正です')
+        try:
+            json.loads(row['value'], parse_constant=_reject_json_constant)
+        except (TypeError, ValueError, RecursionError) as error:
+            raise ValueError('保存された状態JSONが不正です') from error
+        timestamp = _finite(row['updated_at'], '状態更新日時')
+        previous = owner['status_updated_at']
+        owner['status_updated_at'] = timestamp if previous is None else max(previous, timestamp)
+        updated_at = timestamp if updated_at is None else max(updated_at, timestamp)
+    return updated_at
+
+
+def verify_backup(path):
+    """Validate a standalone archive; success does not establish relay history freshness."""
+    path = Path(path).absolute()
+    _check_file(path)
     with read_connection(path, None) as (connection, identity):
         _validate_schema(connection)
         # Collections share this database and must survive a restore too.
@@ -93,17 +171,7 @@ def verify_backup(path):
         from shirasu.reports.typhoon import validate_storage as validate_typhoon_storage
         validate_typhoon_storage(connection)
         validate_nankai_storage(connection)
-        result = connection.execute('PRAGMA integrity_check').fetchall()
-        if [row[0] for row in result] != ['ok']:
-            raise ValueError('バックアップのSQLite整合性検査に失敗しました')
-        metadata = dict(connection.execute('SELECT name, value FROM metadata').fetchall())
-        if metadata.get('backup_format_version') != BACKUP_FORMAT_VERSION:
-            raise ValueError('この形式のバックアップには対応していません')
-        try:
-            created_at = float(metadata['backup_created_at'])
-            _finite(created_at, 'バックアップ作成日時')
-        except (KeyError, TypeError, ValueError, OverflowError) as error:
-            raise ValueError('バックアップ作成日時が不正です') from error
+        created_at = _created_at(connection)
         identity = _identity(identity)
         accounts: dict[str, dict] = {}
 
@@ -114,54 +182,8 @@ def verify_backup(path):
                                                'status_updated_at': None})
 
         account(identity)
-        total = dict.fromkeys(STATES, 0)
-        for row in connection.execute('SELECT * FROM events'):
-            owner = account(row['identity'])
-            state = row['state']
-            if state not in STATES:
-                raise ValueError('保存された配送状態が不正です')
-            if not isinstance(row['key'], str) or not row['key']:
-                raise ValueError('保存された通報キーが不正です')
-            if not isinstance(row['attempts'], int) or row['attempts'] < 0:
-                raise ValueError('保存された失敗回数が不正です')
-            if not isinstance(row['last_error'], str):
-                raise ValueError('保存された失敗理由が不正です')
-            for name in ('created_at', 'last_seen', 'next_attempt_at'):
-                _finite(row[name], '配送日時')
-            if state == 'sent':
-                _finite(row['sent_at'], '送信日時')
-            elif row['sent_at'] is not None:
-                raise ValueError('未送信の記録に送信日時があります')
-            if state == 'corrupt':
-                # Quarantined by the daemon because its signed event is damaged.
-                owner['counts'][state] += 1
-                total[state] += 1
-                continue
-            try:
-                event = Event.from_json(row['event_json'])
-                valid = (event.verify() and event.id().to_hex() == row['event_id']
-                         and event.author().to_hex() == row['identity'])
-            except Exception as error:
-                raise ValueError('保存された署名イベントを読み取れません') from error
-            if not valid:
-                raise ValueError('保存された署名イベントの署名・ID・投稿アカウントが一致しません')
-            owner['counts'][state] += 1
-            total[state] += 1
-
-        updated_at = None
-        for row in connection.execute('SELECT identity, name, value, updated_at FROM status'):
-            owner = account(row['identity'])
-            if not isinstance(row['name'], str) or not row['name']:
-                raise ValueError('保存された状態項目が不正です')
-            try:
-                json.loads(row['value'], parse_constant=_reject_json_constant)
-            except (TypeError, ValueError, RecursionError) as error:
-                raise ValueError('保存された状態JSONが不正です') from error
-            timestamp = _finite(row['updated_at'], '状態更新日時')
-            previous = owner['status_updated_at']
-            owner['status_updated_at'] = timestamp if previous is None else max(previous, timestamp)
-            updated_at = timestamp if updated_at is None else max(updated_at, timestamp)
-
+        total = _count_events(connection, account)
+        updated_at = _status_updated_at(connection, account)
         # An archive made before rejected events existed keeps version 1.
         schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
         return {'path': str(path), 'schema_version': schema_version,

@@ -101,16 +101,16 @@ class OutboxBoundaryTests(unittest.TestCase):
         self.enqueue(box, 'first', 10)
         with box.connection:
             # The buffered report already counted towards capacity.
-            box._save('collected', signed_note('collected-event'), 'collected-event', 11)
+            box.save_in_transaction('collected', signed_note('collected-event'), 'collected-event', 11)
         self.assertEqual(box.pending_count(), 2)
         with box.connection:
-            box._save('first', signed_note('replacement'), 'replacement', 12)
+            box.save_in_transaction('first', signed_note('replacement'), 'replacement', 12)
         rows = {row['key']: dict(row) for row in box.connection.execute('SELECT * FROM events')}
         self.assertEqual(rows['first']['event_id'], 'first-event')
         self.assertEqual((rows['first']['created_at'], rows['first']['last_seen']), (10, 12))
         with box.connection:
             # An older receipt never moves last_seen backwards.
-            box._save('first', signed_note('replacement'), 'replacement', 5)
+            box.save_in_transaction('first', signed_note('replacement'), 'replacement', 5)
         self.assertEqual(box.connection.execute("SELECT last_seen FROM events WHERE key='first'").fetchone()[0], 12)
 
 

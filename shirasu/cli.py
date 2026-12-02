@@ -79,7 +79,7 @@ def run_preview(args):
     return 1 if total['errors'] or not total['decoded'] else 0
 
 
-def main(argv=None):
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--status', action='store_true', help='print saved runtime state (default: JSON)')
@@ -100,7 +100,11 @@ def main(argv=None):
     parser.add_argument('--input-format', choices=('nmea', 'ubx'), help='preview input format (default: nmea)')
     parser.add_argument('--received-at', type=received_at,
                         help='preview reference date/time with timezone (default: current UTC time)')
-    args = parser.parse_args(argv)
+    return parser
+
+
+def check_options(parser, args):
+    """Refuse option combinations before any work; parser.error exits with status 2."""
     if args.format and not (args.status or args.history or args.show
                             or args.backup is not None or args.verify_backup is not None):
         parser.error('--format requires --status, --history, --show, --backup or --verify-backup')
@@ -112,63 +116,92 @@ def main(argv=None):
         parser.error('--input-format and --received-at require --preview')
     if args.preview and args.preview.count('-') > 1:
         parser.error('standard input (-) can only be used once')
-    logging.basicConfig(level=os.environ.get('SHIRASU_LOG_LEVEL', 'INFO'),
-                        format='%(asctime)s %(levelname)s %(name)s %(message)s')
-    if args.backup is not None or args.verify_backup is not None:
-        try:
-            if args.backup is not None:
-                summary = create_backup(state_path(), args.backup)
-            else:
-                summary = verify_backup(args.verify_backup)
-            if args.format == 'json':
-                print(json.dumps(summary, ensure_ascii=True, indent=2))
-            else:
-                print(format_backup(summary, created=args.backup is not None))
-            return 0
-        except Exception as error:
-            operation = '作成' if args.backup is not None else '検証'
-            print(f'バックアップを{operation}できません: {clean_text(error)}', file=sys.stderr)
-            return 1
-    if args.preview:
-        return run_preview(args)
-    if args.status or args.health or args.history or args.show:
-        # Inspection commands never load config, start workers, or maintain state.
-        try:
-            path = state_path()
-            if args.show:
-                detail = prepare_event(read_event(path, args.show))
-                if args.format == 'json':
-                    # Preserve stored content exactly, escaping terminal controls.
-                    print(json.dumps(detail, ensure_ascii=True, indent=2))
-                else:
-                    print(format_event(detail))
-                return 0
-            if args.history:
-                history = prepare_history(read_history(path, state=args.state, limit=args.limit or 20))
-                if args.format == 'json':
-                    print(json.dumps(history, ensure_ascii=False, indent=2))
-                else:
-                    print(format_history(history))
-                return 0
-            now = time.time()
-            snapshot = read_status(path, now=now)
-            ok = healthy(snapshot, now)
-            if args.status:
-                snapshot = dict(snapshot, healthy=ok)
-                if args.format == 'text':
-                    print(format_status(snapshot, now))
-                else:
-                    print(json.dumps(snapshot, ensure_ascii=False, indent=2))
-            return 0 if args.status or ok else 1
-        except Exception as error:
-            print(f'保存状態を読み取れません: {error}', file=sys.stderr)
-            return 1
+
+
+def run_backup(args):
+    created = args.backup is not None
+    try:
+        summary = create_backup(state_path(), args.backup) if created else verify_backup(args.verify_backup)
+        if args.format == 'json':
+            print(json.dumps(summary, ensure_ascii=True, indent=2))
+        else:
+            print(format_backup(summary, created=created))
+        return 0
+    except Exception as error:
+        operation = '作成' if created else '検証'
+        print(f'バックアップを{operation}できません: {clean_text(error)}', file=sys.stderr)
+        return 1
+
+
+def show_event(path, args):
+    detail = prepare_event(read_event(path, args.show))
+    if args.format == 'json':
+        # Preserve stored content exactly, escaping terminal controls.
+        print(json.dumps(detail, ensure_ascii=True, indent=2))
+    else:
+        print(format_event(detail))
+    return 0
+
+
+def show_history(path, args):
+    history = prepare_history(read_history(path, state=args.state, limit=args.limit or 20))
+    if args.format == 'json':
+        print(json.dumps(history, ensure_ascii=False, indent=2))
+    else:
+        print(format_history(history))
+    return 0
+
+
+def show_status(path, args):
+    """Print --status (always exit 0) or check --health (exit 1 when unhealthy)."""
+    now = time.time()
+    snapshot = read_status(path, now=now)
+    ok = healthy(snapshot, now)
+    if args.status:
+        snapshot = dict(snapshot, healthy=ok)
+        if args.format == 'text':
+            print(format_status(snapshot, now))
+        else:
+            print(json.dumps(snapshot, ensure_ascii=False, indent=2))
+    return 0 if args.status or ok else 1
+
+
+def run_inspection(args):
+    # Inspection commands never load config, start workers, or maintain state.
+    try:
+        path = state_path()
+        if args.show:
+            return show_event(path, args)
+        if args.history:
+            return show_history(path, args)
+        return show_status(path, args)
+    except Exception as error:
+        print(f'保存状態を読み取れません: {error}', file=sys.stderr)
+        return 1
+
+
+def run_receiver():
     try:
         # The deployment's config.py is read only to run the receiver; the
-        # inspection, preview and backup commands above work without it.
+        # inspection, preview and backup commands work without it.
         import config
         asyncio.run(service.run(service.Settings.load(config)))
         return 0
     except Exception:
         service.logger.exception('Shirasu stopped with an error')
         return 1
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    check_options(parser, args)
+    logging.basicConfig(level=os.environ.get('SHIRASU_LOG_LEVEL', 'INFO'),
+                        format='%(asctime)s %(levelname)s %(name)s %(message)s')
+    if args.backup is not None or args.verify_backup is not None:
+        return run_backup(args)
+    if args.preview:
+        return run_preview(args)
+    if args.status or args.health or args.history or args.show:
+        return run_inspection(args)
+    return run_receiver()
