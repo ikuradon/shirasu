@@ -204,6 +204,7 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
 | `RETRY_MAX_AGE_SECONDS` | `SHIRASU_RETRY_MAX_AGE_SECONDS` | 3600 |
 | `DEDUP_SECONDS` | `SHIRASU_DEDUP_SECONDS` | 86400 |
 | `MAX_PENDING` | `SHIRASU_MAX_PENDING` | 1000 |
+| （新設） | `SHIRASU_STATUS_EVENT`（`1`で[稼働状況の公開](#稼働状況の公開kind-30078)を有効にする） | 無効 |
 | （環境変数のまま） | `SHIRASU_IMAGE_SIGNING_KEY`（秘密。`/run/secrets/shirasu_image_signing_key`か`SHIRASU_IMAGE_SIGNING_KEY_FILE`でも渡せる） | 空（画像なし） |
 
 画像・待ち時間・パス・バックアップの環境変数（`SHIRASU_IMAGE_*`、`SHIRASU_*_WAIT_SECONDS`など）は今までどおりです。
@@ -457,6 +458,49 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
 ```
 
 `secrets/`は使われなくなりますが、残して構いません。
+
+## 稼働状況の公開（kind 30078）
+
+`SHIRASU_STATUS_EVENT=1`にすると、受信機は5分ごとに稼働状況を置き換え可能なイベント
+（kind 30078、[NIP-78](https://github.com/nostr-protocol/nips/blob/master/78.md)、タグ`d`=`shirasu/status`）として、
+通報と同じ鍵で`SHIRASU_RELAY_URLS`のリレーへ送ります。shirasu.yabu.meなどの状況表示はこれを読みます。
+既定は無効です（受信機を動かす人が、通報以外のイベントを自分の鍵・リレーへ出すと決めたときだけ有効にします）。
+
+中身（`content`）は次の4つだけのJSONです。IPアドレス、ホスト名、gpsdやリレーのURL、パス、エラー文は入れません。
+
+```json
+{"last_received":1796358000,"pending":0,"state":"ok","version":"3f9a1c0b7e42"}
+```
+
+| キー | 意味 |
+| --- | --- |
+| `state` | `ok`・`degraded`・`down`（下表） |
+| `last_received` | 最後に電文（空の電文を含む）を受け取った時刻のUNIX秒。分単位に切り捨て。まだなければ`null` |
+| `pending` | 配送待ち（未送信）の通報の件数 |
+| `version` | 受信機のコード（`shirasu`パッケージの`.py`ファイル）のSHA-256の先頭12桁。受信機にはまだリリース番号がないため |
+
+`state`はヘルスチェック（`shirasu.health`）と同じ判定から決めます。
+
+| `state` | 条件 |
+| --- | --- |
+| `ok` | ヘルスチェックが正常 |
+| `down` | gpsdに接続していない、90秒以上何も受信していない、またはどのリレーにも接続していない（通報を受け取れない・出せない） |
+| `degraded` | それ以外の異常（解消していない配送エラー、90秒以上送れていない通報） |
+
+受信機が止まっている（プロセス・コンテナ・ホスト・回線が落ちている）ときはイベントを出せません。
+そのため`down`は「受信機は動いているがgpsdかリレー、または受信が落ちている」場合に限られ、
+リレーが全部落ちているときの`down`はたいてい届きません。読む側は、イベントの`created_at`から
+15分（3回分）届いていなければ「不明」と表示してください。起動直後は接続を待つため、最初の送信は約1分後です。
+
+送る間隔は5分ごとの定期送信だけで、状態が変わっても間を置かずには送りません。
+読む側が「不明」を判断するには変化がなくても定期的に届く必要があり、変化時の送信を足すと
+gpsdやリレーの接続が揺れたときに連続して送ることになるためです。置き換え可能なイベントなので、
+リレーに残るのは最新の1件だけです（1日288件の送信）。表示への反映は最大5分遅れます。
+
+このイベントは通報の配送（保存・FIFO・重複抑制・再送）とは別で、保存も再送もしません。
+送れなかった回は次の5分後まで待ち、ログ（`Status event not sent`）とメトリクス
+（`shirasu_status_event_failures_total`、最後に受理された時刻`shirasu_status_event_published_timestamp_seconds`）に残すだけで、
+通報の配送やヘルスチェックには影響しません。
 
 ## バックアップ
 

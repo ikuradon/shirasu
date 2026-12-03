@@ -11,7 +11,7 @@
 | 投稿本文・DCXの指示 | `shirasu/reports/format.py`、`shirasu/reports/dcx.py` |
 | 台風・南海トラフの集約 | `shirasu/reports/typhoon.py`、`shirasu/reports/nankai.py` |
 | 画像URL・ALT | `shirasu/images/protocol.py`、`publication.py`、`alt.py` |
-| 状態CLI・監視・バックアップ | `shirasu/inspection.py`、`health.py`、`metrics.py`、`backup*.py` |
+| 状態CLI・監視・バックアップ・稼働状況の公開 | `shirasu/inspection.py`、`health.py`、`metrics.py`、`backup*.py`、`status_event.py` |
 | 画像HTTP API | `image_service/app.py` |
 | 既存版の描画 | `image_service/render.py`、`render_v2.py`〜`render_v4.py` |
 | 次の画像デザイン | `image_service/render_preview.py`、`preview_wide_*.py` |
