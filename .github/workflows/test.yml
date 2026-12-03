@@ -141,3 +141,40 @@ jobs:
           persist-credentials: false
       - name: Check receiver
         uses: ./.github/actions/check-receiver
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the site and check its scripts
+        run: |
+          python3 site/build.py
+          cmp licenses/README.md site/data/licenses.md
+          # The page scripts are ES modules; check them as such on any Node version.
+          for f in site/app.js site/theme-init.js site/js/*.js; do
+            cp "$f" "$RUNNER_TEMP/check.mjs" && node --check "$RUNNER_TEMP/check.mjs" || { echo "::error file=$f::syntax"; exit 1; }
+          done
+          # The CSP allows neither inline scripts nor inline style attributes.
+          if grep -n '<script>' site/index.html || grep -rn 'style="' site/index.html site/app.js site/js; then
+            echo '::error::inline script or style attribute (blocked by the CSP)'; exit 1
+          fi
+      - name: Serve the site image read-only and check it
+        run: |
+          docker build -t shirasu-site:check site
+          docker run -d --name site --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -p 127.0.0.1:8080:8080 shirasu-site:check
+          for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
+          curl -fsS -D "$RUNNER_TEMP/headers" -o /dev/null http://127.0.0.1:8080/
+          cat "$RUNNER_TEMP/headers"
+          grep -qi "^content-security-policy: default-src 'none'; script-src 'self'; style-src 'self';" "$RUNNER_TEMP/headers"
+          grep -qi '^cache-control: public, max-age=300' "$RUNNER_TEMP/headers"
+          grep -qi '^x-content-type-options: nosniff' "$RUNNER_TEMP/headers"
+          curl -fsS http://127.0.0.1:8080/data/licenses.md | cmp - licenses/README.md
+          for p in app.js style.css theme-init.js logo.svg js/relay.js js/markdown.js; do
+            curl -fsS -o /dev/null "http://127.0.0.1:8080/$p"
+          done
+          test "$(docker exec site id -u)" = 101
+          docker logs site 2>&1 | tail -5

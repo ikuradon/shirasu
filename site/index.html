@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>しらす — みちびき災危通報をNostrへ</title>
+<meta name="description" content="みちびき（QZSS）の災害・危機管理通報を受信してNostrに投稿する非公式ボット「しらす」の案内・最近の通報・稼働状況・出典と利用条件。">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<script src="theme-init.js"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#reports">本文へ</a>
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="#" aria-label="しらす トップ">
+      <img class="logo" src="logo.svg" alt="" width="38" height="38">
+      <span class="brand-text"><b>しらす</b><small>みちびき災危通報 → Nostr</small></span>
+    </a>
+    <nav class="nav" aria-label="ページ内">
+      <a href="#about">紹介</a>
+      <a href="#reports">通報</a>
+      <a href="#status">稼働状況</a>
+      <a href="#licenses">出典</a>
+    </nav>
+    <button class="theme-btn" id="theme-btn" type="button" aria-label="テーマ切り替え" title="テーマ切り替え">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-sun" d="M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6 4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z"/><path class="i-moon" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>
+      <span id="theme-label">自動</span>
+    </button>
+  </div>
+</header>
+
+<main>
+  <section id="about" class="hero">
+    <div class="wrap hero-inner">
+      <div>
+        <p class="eyebrow">非公式ボット ・ 自前の受信機で受信</p>
+        <h1>空からの災危通報を、<br>Nostr のタイムラインへ。</h1>
+        <p class="lead">
+          しらすは、準天頂衛星みちびき（QZSS）が L1S 信号で配信する<strong>災害・危機管理通報（災危通報）</strong>を
+          手元の受信機で受け取り、読みやすい文章と地図画像にして Nostr（<code>wss://yabu.me</code>）に投稿します。
+        </p>
+        <div class="hero-actions">
+          <a class="btn primary" id="follow-link" href="https://yabu.me/npub1qzqsm64qe0ju82kdlxk6ual5f57rcdfxt9kg9e6x0t8kjzgtlz6s3ufm9a" target="_blank" rel="noopener">Nostr でフォロー</a>
+          <a class="btn" href="https://github.com/ikuradon/shirasu" target="_blank" rel="noopener">ソースコード</a>
+          <button class="btn ghost" type="button" id="copy-npub" title="公開鍵をコピー">npub をコピー</button>
+        </div>
+        <p class="fine">公式の防災情報ではありません。避難などの判断は、気象庁・自治体などの公式の発表に従ってください。</p>
+      </div>
+      <ol class="flow" aria-label="しくみ">
+        <li><span class="flow-ico" aria-hidden="true">🛰️</span><b>みちびき</b><small>L1S で災危通報（QZQSM）を配信</small></li>
+        <li><span class="flow-ico" aria-hidden="true">📡</span><b>受信機</b><small>電文を復号・整形・署名</small></li>
+        <li><span class="flow-ico" aria-hidden="true">🗺️</span><b>画像サービス</b><small>電文から地図を描画</small></li>
+        <li><span class="flow-ico" aria-hidden="true">🟣</span><b>Nostr</b><small>kind 1 として投稿</small></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="reports" class="wrap section">
+    <div class="section-head">
+      <h2>最近の通報</h2>
+      <span class="live" id="live" data-state="connecting"><i></i><span>接続中…</span></span>
+    </div>
+    <div class="activity" id="activity" aria-label="直近72時間の投稿数">
+      <div class="activity-head"><span>直近72時間の投稿</span><span id="activity-total" class="muted"></span></div>
+      <div class="bars" id="bars"></div>
+      <div class="activity-axis"><span>72時間前</span><span>48</span><span>24</span><span>いま</span></div>
+    </div>
+    <div class="filters">
+      <div class="chips" id="chips" role="group" aria-label="種別で絞り込み"></div>
+      <div class="filter-row">
+        <label class="search"><span class="sr">検索</span>
+          <input type="search" id="q" placeholder="地域名・本文で検索" autocomplete="off">
+        </label>
+        <div class="seg" role="radiogroup" aria-label="訓練・試験">
+          <button type="button" data-training="all" aria-pressed="true">すべて</button>
+          <button type="button" data-training="real" aria-pressed="false">訓練を除く</button>
+          <button type="button" data-training="only" aria-pressed="false">訓練のみ</button>
+        </div>
+      </div>
+    </div>
+    <p class="muted result-count" id="result-count"></p>
+    <ul class="cards" id="cards" aria-live="polite"></ul>
+    <div class="more"><button class="btn" type="button" id="more">さらに読み込む</button></div>
+  </section>
+
+  <section id="status" class="wrap section">
+    <div class="section-head">
+      <h2>稼働状況</h2>
+      <span class="badge" id="status-badge" hidden></span>
+    </div>
+    <div class="status-overall" id="status-overall"></div>
+    <div class="status-grid" id="status-grid"></div>
+    <p class="fine">状態は、受信機が5分ごとに Nostr へ出す最小限の情報（正常か・最終受信時刻・未送信件数・版）だけです。
+      内部のエラー内容などは公開していません。「最終投稿」はリレーから直接読んだ値です。</p>
+  </section>
+
+  <section id="licenses" class="wrap section">
+    <div class="section-head"><h2>出典と利用条件</h2></div>
+    <p class="lead small">投稿本文には出典のリンクを付けていません。このページが出典・利用条件の正式な案内です。</p>
+    <div class="toc" id="lic-toc"></div>
+    <article class="md" id="lic-body"><p class="muted">読み込み中…</p></article>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p>しらす — 自作コードは <a href="https://github.com/ikuradon/shirasu/blob/main/LICENSE">MIT ライセンス</a>。
+      地図・フォント・通報本文には各権利者の条件が適用されます。</p>
+    <p class="muted">運用: <a href="https://yabu.me/npub1kurad0nlm8xfuxhws05pcwv5z4k0ea6da4dsjygexr77a666pssqsftsm7">ikuradon</a> ・
+      みちびきの災危通報について: <a href="https://qzss.go.jp/overview/services/sv08_dc-report.html">qzss.go.jp</a></p>
+  </div>
+</footer>
+
+<dialog id="detail" class="detail">
+  <form method="dialog" class="detail-close"><button aria-label="閉じる">✕</button></form>
+  <div id="detail-body"></div>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
+</body>
+</html>
