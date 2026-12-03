@@ -45,6 +45,11 @@ METRICS = {
     'signing_failed': ('gauge', 'Whether collection summaries currently cannot be signed.'),
     'fallback_reports_total': ('counter', 'Reports or collections published as plain text after a processing error.'),
     'discarded_reports_total': ('counter', 'Reports that could not be published even as plain text.'),
+    'status_event_published_timestamp_seconds': (
+        'gauge',
+        'Unix time a relay last accepted the public status event; zero if never.',
+    ),
+    'status_event_failures_total': ('counter', 'Public status events that no relay accepted.'),
     'backup_state_readable': ('gauge', 'Whether the saved backup worker state could be read.'),
     'backup_healthy': ('gauge', 'Whether the saved backup worker state passes its health check.'),
     'backup_process_running': ('gauge', 'Whether the backup worker last recorded itself as running.'),
@@ -114,6 +119,8 @@ class Collector:
                 'signing_failed': int(bool(state.get('last_signing_error'))),
                 'fallback_reports_total': number(state.get('text_fallbacks', 0)),
                 'discarded_reports_total': number(state.get('discarded_reports', 0)),
+                'status_event_published_timestamp_seconds': number(state.get('status_event_published', 0)),
+                'status_event_failures_total': number(state.get('status_event_failures', 0)),
             }
         except Exception as error:
             # Keep the endpoint available so DB failure differs from exporter failure.
