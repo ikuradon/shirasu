@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -257,6 +258,67 @@ class DeploymentTests(unittest.TestCase):
         link.symlink_to(config)
         with self.assertRaises(migration.Stop):
             migration.replace_file(link, b'x', 0o600)
+
+    def test_snapshot_reads_repository_files_from_the_old_commit(self):
+        # The old commit tracks only compose.yaml; git is faked (the test images have none).
+        commit = 'c' * 40
+        tracked = {f'{commit}:compose.yaml': 'services: {}\n'}
+
+        def cat_file(arguments, **_):
+            return subprocess.CompletedProcess(arguments, 0 if arguments[-1] in tracked else 128)
+
+        def show(arguments, label, **_):
+            self.assertEqual([arguments[0], arguments[1], arguments[3]], ['git', '-C', 'show'])
+            return tracked[arguments[-1]]
+
+        (self.deploy / 'compose.yaml').write_text('services: {new: {}}\n')
+        (self.deploy / 'compose.override.yaml').write_text('override\n')
+        outside = self.root / 'outside.yaml'
+        outside.write_text('outside\n')
+        deployment = self.deployment()
+        with patch.object(migration.subprocess, 'run', cat_file), patch.object(migration, 'run', show):
+            for name, expected in (
+                ('compose.yaml', b'services: {}\n'),
+                (str(self.deploy / 'compose.yaml'), b'services: {}\n'),
+                (str(self.deploy / 'sub/../compose.yaml'), b'services: {}\n'),
+                ('compose.override.yaml', b'override\n'),
+                (str(self.deploy / 'compose.override.yaml'), b'override\n'),
+                (str(outside), b'outside\n'),
+            ):
+                with self.subTest(name=name):
+                    self.assertEqual(migration.old_file(deployment, commit, name), expected)
+            with self.assertRaises(migration.Stop):
+                migration.old_file(deployment, commit, str(self.root / 'missing.yaml'))
+            # A directory with the same prefix is outside: copied as it is now.
+            other = self.root / 'deploy-other'
+            other.mkdir()
+            (other / 'compose.yaml').write_text('other\n')
+            self.assertEqual(migration.old_file(deployment, commit, str(other / 'compose.yaml')), b'other\n')
+            # The deployment directory itself may be named through a link.
+            alias = self.root / 'alias'
+            alias.symlink_to(self.deploy)
+            via_alias = migration.Deployment(alias, self.state)
+            for name in ('compose.yaml', str(alias / 'compose.yaml'), str(self.deploy / 'compose.yaml')):
+                with self.subTest(alias=name):
+                    self.assertEqual(migration.old_file(via_alias, commit, name), b'services: {}\n')
+            # Any link that could change which repository file an entry names stops.
+            (self.deploy / 'inward.yaml').symlink_to(self.deploy / 'compose.yaml')
+            (self.deploy / 'outward.yaml').symlink_to(outside)
+            (self.root / 'into.yaml').symlink_to(self.deploy / 'compose.yaml')
+            (self.deploy / 'sub').symlink_to(self.root / 'deploy-other')
+            for name in (
+                'inward.yaml',
+                str(self.deploy / 'inward.yaml'),
+                'outward.yaml',
+                str(self.root / 'into.yaml'),
+                'sub/../compose.yaml',
+                'sub/compose.yaml',
+                str(self.root / 'alias/../deploy/inward.yaml'),
+                'compose.yaml/',
+                str(self.deploy / 'compose.yaml') + '/',
+            ):
+                with self.subTest(stops=name), self.assertRaises(migration.Stop):
+                    migration.old_file(deployment, commit, name)
 
     def test_compose_file_must_end_with_a_release_override(self):
         (self.deploy / '.env').write_text('COMPOSE_FILE=compose.yaml\n')

@@ -63,6 +63,7 @@ python3 -m tools.release.prepare_release_compose \
 
 `.env`の`COMPOSE_FILE`へ **base → 既存host override → 公開用設定** の順で登録します。
 追加のComposeファイルがある場合も保持し、project名・DB volumeを変えないでください。
+リポジトリのファイル（`compose.yaml`など）は相対パスでも絶対パス（`/root/shirasu/compose.yaml`など）でも構いません。
 
 ```dotenv
 COMPOSE_FILE=compose.yaml:compose.override.yaml:/absolute/path/to/compose.release.yaml
@@ -168,8 +169,10 @@ services:
   画像のURLにはその間も答え、読み込み中と読み込み後で同じバイトとETagを返します（リリース検証で確認）。
   読み込みの区切りを待ってから描くので、以前の起動直後と同じくらいかかります。
   読み込みに失敗したときはログに理由を出し、`/healthz`が503のままになります。起動から1分ほどの503は異常ではありません。
-- メモリ（コンテナのcgroup、`--memory=1g`、amd64、v1〜v4の5件とv5の19件のURLを順に3周、続けて8並列で2周）は、
-  読み込み後 約650MiB（ピーク約750MiB）、順の描画で約675MiB（ピーク約755MiB）、8並列で約710MiB（ピーク約800MiB）でした。
+- メモリ（コンテナのcgroup、amd64）は、本番（images-v5-r8、`mem_limit: 1g`）で読み込み直後 約780MiB（778MiB）、
+  いろいろな版の画像が混ざる負荷でピーク 約815MiB（814MiB）、定常 約690〜700MiBで、強制終了（OOM）は0回でした。
+  リリース前の測定（`--memory=1g`、v1〜v4の5件とv5の19件のURLを順に3周、続けて8並列で2周）では、
+  読み込み後 約650MiB、順の描画で約675MiB（ピーク約755MiB）、8並列で約710MiB（ピーク約800MiB）でした。
   描画のたびに図の循環参照を回収してglibcのヒープを返し（`/healthz`や4xxでは行いません）、
   glibcのアリーナを1つにし、v5の区域の形のキャッシュを8MiBにしています。アリーナを分けたままだと、
   8並列の待ちで描画の一時メモリが重なり、1GiBのコンテナが強制終了しました（変更前のコードでも同じ）。
