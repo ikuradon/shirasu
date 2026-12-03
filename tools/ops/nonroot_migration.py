@@ -397,6 +397,45 @@ def check(deployment, release=None, *, quiet=False):
 # -- Steps -------------------------------------------------------------------
 
 
+def old_file(deployment, commit, name):
+    """A COMPOSE_FILE entry, read from the old commit when that commit has it under the deployment directory.
+
+    An entry inside the deployment directory (relative, or absolute such as /opt/shirasu/compose.yaml)
+    is read from the old commit when the commit has that path, and otherwise copied as it is now.
+    Entries outside it (the fixed release files, an override kept elsewhere) are copied as they are now.
+    An entry whose path passes through a symbolic link into or out of the directory stops: the link
+    could change which file in the repository it names.
+    """
+    require(not name.endswith('/'), f'COMPOSE_FILE の項目がディレクトリの形: {name}')
+    resolved = deployment.path(name).resolve()
+    path = Path(os.path.normpath(deployment.path(name)))
+    directory = deployment.directory.resolve()
+    base = next((root for root in (deployment.directory, directory) if path.is_relative_to(root)), None)
+    if base is None:
+        require(not resolved.is_relative_to(directory), f'Compose のファイルのパスにシンボリックリンクがある: {name}')
+        relative = None
+    else:
+        relative = path.relative_to(base).as_posix()
+        require(resolved == directory / relative, f'Compose のファイルのパスにシンボリックリンクがある: {name}')
+    tracked = (
+        relative is not None
+        and subprocess.run(
+            ['git', '-C', str(deployment.directory), 'cat-file', '-e', f'{commit}:{relative}'],
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+    if tracked:
+        # The repository's files as the old commit had them, unexpanded.
+        return run(
+            ['git', '-C', str(deployment.directory), 'show', f'{commit}:{relative}'], '旧版のファイルの読み出し'
+        ).encode('utf-8')
+    # Read the entry as written, as docker compose would.
+    regular_file(deployment.path(name), 'Compose のファイル')
+    return deployment.path(name).read_bytes()
+
+
 def snapshot(deployment, old_commit):
     """Keep the old deployment from its unexpanded files; reuse a complete earlier one."""
     if deployment.snapshot_dir.exists() or deployment.snapshot_dir.is_symlink():
@@ -420,25 +459,7 @@ def snapshot(deployment, old_commit):
         (temporary / 'compose').mkdir(mode=0o700)
         names = []
         for index, name in enumerate(files):
-            relative = None if Path(name).is_absolute() else Path(name).as_posix()
-            tracked = (
-                relative is not None
-                and subprocess.run(
-                    ['git', '-C', str(deployment.directory), 'cat-file', '-e', f'{commit}:{relative}'],
-                    capture_output=True,
-                    check=False,
-                ).returncode
-                == 0
-            )
-            if tracked:
-                # The repository's files as the old commit had them, unexpanded.
-                content = run(
-                    ['git', '-C', str(deployment.directory), 'show', f'{commit}:{relative}'], '旧版のファイルの読み出し'
-                ).encode('utf-8')
-            else:
-                path = deployment.path(name)
-                regular_file(path, 'Compose のファイル')
-                content = path.read_bytes()
+            content = old_file(deployment, commit, name)
             stored = f'{index:02d}-{Path(name).name}'
             write_private(temporary / 'compose' / stored, content)
             names.append(stored)
