@@ -398,15 +398,25 @@ def check(deployment, release=None, *, quiet=False):
 
 
 def old_file(deployment, commit, name):
-    """A COMPOSE_FILE entry as the old commit had it, or as it is now when the repository does not track it.
+    """A COMPOSE_FILE entry, read from the old commit when that commit has it under the deployment directory.
 
-    A path inside the deployment directory, relative or absolute, is read from the old commit;
-    anything else (the fixed release files, an override kept elsewhere) is copied as it is now.
+    An entry inside the deployment directory (relative, or absolute such as /root/shirasu/compose.yaml)
+    is read from the old commit when the commit has that path, and otherwise copied as it is now.
+    Entries outside it (the fixed release files, an override kept elsewhere) are copied as they are now.
+    An entry whose path passes through a symbolic link into or out of the directory stops: the link
+    could change which file in the repository it names.
     """
-    path = deployment.path(name)
+    require(not name.endswith('/'), f'COMPOSE_FILE の項目がディレクトリの形: {name}')
+    resolved = deployment.path(name).resolve()
+    path = Path(os.path.normpath(deployment.path(name)))
     directory = deployment.directory.resolve()
-    resolved = path.resolve()
-    relative = resolved.relative_to(directory).as_posix() if resolved.is_relative_to(directory) else None
+    base = next((root for root in (deployment.directory, directory) if path.is_relative_to(root)), None)
+    if base is None:
+        require(not resolved.is_relative_to(directory), f'Compose のファイルのパスにシンボリックリンクがある: {name}')
+        relative = None
+    else:
+        relative = path.relative_to(base).as_posix()
+        require(resolved == directory / relative, f'Compose のファイルのパスにシンボリックリンクがある: {name}')
     tracked = (
         relative is not None
         and subprocess.run(
@@ -421,8 +431,9 @@ def old_file(deployment, commit, name):
         return run(
             ['git', '-C', str(deployment.directory), 'show', f'{commit}:{relative}'], '旧版のファイルの読み出し'
         ).encode('utf-8')
-    regular_file(path, 'Compose のファイル')
-    return path.read_bytes()
+    # Read the entry as written, as docker compose would.
+    regular_file(deployment.path(name), 'Compose のファイル')
+    return deployment.path(name).read_bytes()
 
 
 def snapshot(deployment, old_commit):
