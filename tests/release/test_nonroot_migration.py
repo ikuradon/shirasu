@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -257,6 +258,37 @@ class DeploymentTests(unittest.TestCase):
         link.symlink_to(config)
         with self.assertRaises(migration.Stop):
             migration.replace_file(link, b'x', 0o600)
+
+    def test_snapshot_reads_repository_files_from_the_old_commit(self):
+        # The old commit tracks only compose.yaml; git is faked (the test images have none).
+        commit = 'c' * 40
+        tracked = {f'{commit}:compose.yaml': 'services: {}\n'}
+
+        def cat_file(arguments, **_):
+            return subprocess.CompletedProcess(arguments, 0 if arguments[-1] in tracked else 128)
+
+        def show(arguments, label, **_):
+            self.assertEqual(arguments[:4], ['git', '-C', str(self.deploy.absolute()), 'show'])
+            return tracked[arguments[-1]]
+
+        (self.deploy / 'compose.yaml').write_text('services: {new: {}}\n')
+        (self.deploy / 'compose.override.yaml').write_text('override\n')
+        outside = self.root / 'outside.yaml'
+        outside.write_text('outside\n')
+        deployment = self.deployment()
+        with patch.object(migration.subprocess, 'run', cat_file), patch.object(migration, 'run', show):
+            for name, expected in (
+                ('compose.yaml', b'services: {}\n'),
+                (str(self.deploy / 'compose.yaml'), b'services: {}\n'),
+                (str(self.deploy / 'sub/../compose.yaml'), b'services: {}\n'),
+                ('compose.override.yaml', b'override\n'),
+                (str(self.deploy / 'compose.override.yaml'), b'override\n'),
+                (str(outside), b'outside\n'),
+            ):
+                with self.subTest(name=name):
+                    self.assertEqual(migration.old_file(deployment, commit, name), expected)
+            with self.assertRaises(migration.Stop):
+                migration.old_file(deployment, commit, str(self.root / 'missing.yaml'))
 
     def test_compose_file_must_end_with_a_release_override(self):
         (self.deploy / '.env').write_text('COMPOSE_FILE=compose.yaml\n')

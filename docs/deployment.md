@@ -63,6 +63,7 @@ python3 -m tools.release.prepare_release_compose \
 
 `.env`の`COMPOSE_FILE`へ **base → 既存host override → 公開用設定** の順で登録します。
 追加のComposeファイルがある場合も保持し、project名・DB volumeを変えないでください。
+リポジトリのファイル（`compose.yaml`など）は相対パスでも絶対パス（`/opt/shirasu/compose.yaml`など）でも構いません。
 
 ```dotenv
 COMPOSE_FILE=compose.yaml:compose.override.yaml:/absolute/path/to/compose.release.yaml

@@ -79,7 +79,9 @@ Dockerの`unhealthy`だけでは再起動されません。通信断はアプリ
 
 控え（`--state`のディレクトリ。700）の中身:
 
-- `snapshot/`: 旧版の`COMPOSE_FILE`のファイル（リポジトリのファイルは旧版のcommitから、展開しないまま）、
+- `snapshot/`: 旧版の`COMPOSE_FILE`のファイル（リポジトリのファイルは旧版のcommitから、展開しないまま。
+  `COMPOSE_FILE`には相対パスでも、`/opt/shirasu/compose.yaml`のようなデプロイのディレクトリの下の絶対パスでも書けます。
+  リポジトリにないファイル（固定イメージの`compose.release.yaml`、外に置いたoverride）はその時点のものを写します）、
   `env.before`（`.env`）・`config.py.before`、`before.json`（project名・状態volumeの実体・bind元・ユーザー・固定イメージだけ。
   設定の値は入れない）。一時ディレクトリに作ってから名前を替えて公開し、使うたびに全部が自分の所有・600（ディレクトリは700）で、
   余分なファイルやシンボリックリンクがないことを確かめます。途中で作られたもの（`.snapshot-tmp-…`）があれば止まります。

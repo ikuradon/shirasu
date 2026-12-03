@@ -397,6 +397,34 @@ def check(deployment, release=None, *, quiet=False):
 # -- Steps -------------------------------------------------------------------
 
 
+def old_file(deployment, commit, name):
+    """A COMPOSE_FILE entry as the old commit had it, or as it is now when the repository does not track it.
+
+    A path inside the deployment directory, relative or absolute, is read from the old commit;
+    anything else (the fixed release files, an override kept elsewhere) is copied as it is now.
+    """
+    path = deployment.path(name)
+    directory = deployment.directory.resolve()
+    resolved = path.resolve()
+    relative = resolved.relative_to(directory).as_posix() if resolved.is_relative_to(directory) else None
+    tracked = (
+        relative is not None
+        and subprocess.run(
+            ['git', '-C', str(deployment.directory), 'cat-file', '-e', f'{commit}:{relative}'],
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+    if tracked:
+        # The repository's files as the old commit had them, unexpanded.
+        return run(
+            ['git', '-C', str(deployment.directory), 'show', f'{commit}:{relative}'], '旧版のファイルの読み出し'
+        ).encode('utf-8')
+    regular_file(path, 'Compose のファイル')
+    return path.read_bytes()
+
+
 def snapshot(deployment, old_commit):
     """Keep the old deployment from its unexpanded files; reuse a complete earlier one."""
     if deployment.snapshot_dir.exists() or deployment.snapshot_dir.is_symlink():
@@ -420,25 +448,7 @@ def snapshot(deployment, old_commit):
         (temporary / 'compose').mkdir(mode=0o700)
         names = []
         for index, name in enumerate(files):
-            relative = None if Path(name).is_absolute() else Path(name).as_posix()
-            tracked = (
-                relative is not None
-                and subprocess.run(
-                    ['git', '-C', str(deployment.directory), 'cat-file', '-e', f'{commit}:{relative}'],
-                    capture_output=True,
-                    check=False,
-                ).returncode
-                == 0
-            )
-            if tracked:
-                # The repository's files as the old commit had them, unexpanded.
-                content = run(
-                    ['git', '-C', str(deployment.directory), 'show', f'{commit}:{relative}'], '旧版のファイルの読み出し'
-                ).encode('utf-8')
-            else:
-                path = deployment.path(name)
-                regular_file(path, 'Compose のファイル')
-                content = path.read_bytes()
+            content = old_file(deployment, commit, name)
             stored = f'{index:02d}-{Path(name).name}'
             write_private(temporary / 'compose' / stored, content)
             names.append(stored)
