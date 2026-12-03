@@ -10,5 +10,6 @@ import shutil
 
 
 ROOT = pathlib.Path(__file__).resolve().parent
+(ROOT / 'data').mkdir(exist_ok=True)  # not in git: a fresh checkout has no data/
 shutil.copyfile(ROOT.parent / 'licenses' / 'README.md', ROOT / 'data' / 'licenses.md')
 print('wrote', ROOT / 'data' / 'licenses.md')
