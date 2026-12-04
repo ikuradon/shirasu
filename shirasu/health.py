@@ -22,25 +22,24 @@ def delivery_error_active(snapshot):
     )
 
 
+def receiving(snapshot, now):
+    """Whether gpsd is connected and reports (null messages included) keep arriving."""
+    state = snapshot['status']
+    return bool(state.get('gpsd_connected') and 0 <= now - state.get('last_received', 0) < HEARTBEAT_STALE_SECONDS)
+
+
 def healthy(snapshot, now):
     state = snapshot['status']
     heartbeat = state.get('heartbeat', 0)
     pending_age = snapshot.get('oldest_pending_age_seconds')
     return bool(
         state.get('running')
-        and state.get('gpsd_connected')
+        and receiving(snapshot, now)
         and state.get('relay_connected')
         and 0 <= now - heartbeat < HEARTBEAT_STALE_SECONDS
-        and 0 <= now - state.get('last_received', 0) < HEARTBEAT_STALE_SECONDS
         and not delivery_error_active(snapshot)
         and (pending_age is None or pending_age < HEARTBEAT_STALE_SECONDS)
     )
-
-
-def receiving(snapshot, now):
-    """Whether gpsd is connected and reports (null messages included) keep arriving."""
-    state = snapshot['status']
-    return bool(state.get('gpsd_connected') and 0 <= now - state.get('last_received', 0) < HEARTBEAT_STALE_SECONDS)
 
 
 def public_state(snapshot, now):

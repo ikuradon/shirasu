@@ -18,6 +18,7 @@ import sqlite3
 import struct
 import sys
 import tempfile
+import time
 import unittest
 
 import azarashi
@@ -26,6 +27,9 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from shirasu.backup import create_backup, verify_backup
+from shirasu.outbox import Outbox
+from shirasu.service import Nostr, Service
+from shirasu.status_event import StatusPublisher
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,6 +95,8 @@ class Gpsd:
 class Relay:
     def __init__(self):
         self.mode = 'ack'
+        # Kinds whose events are received but never acknowledged, in any mode.
+        self.hold_kinds = set()
         self.received = asyncio.Queue()
         self.accepted = asyncio.Queue()
         self.events = []
@@ -124,7 +130,7 @@ class Relay:
                     # The relay received the event, but the sender never gets its ACK.
                     websocket.transport.abort()
                     return
-                if self.mode == 'ack':
+                if self.mode == 'ack' and event['kind'] not in self.hold_kinds:
                     await websocket.send(json.dumps(['OK', event['id'], True, '']))
                 # "hold" deliberately leaves a received event unacknowledged.
         except ConnectionClosed:
@@ -378,6 +384,47 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_duplicate_is_suppressed(writer, DCR_NMEA, 2)
         self.assertEqual(self.relay.events, [sent, pending, pending])
         self.assertTrue(original_path.exists())
+
+
+class StatusEventIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    """The status event and reports share the real SDK client and one relay connection."""
+
+    async def asyncSetUp(self):
+        self.relay = Relay()
+        self.relay.hold_kinds = {30078}
+        await self.relay.start()
+        self.addAsyncCleanup(self.relay.close)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.nostr = Nostr(Keys.generate().secret_key().to_hex(), f'ws://127.0.0.1:{self.relay.port}')
+        await self.nostr.connect()
+        self.addAsyncCleanup(self.nostr.close)
+        self.outbox = Outbox(Path(directory.name) / 'state.sqlite3', self.nostr.identity)
+        self.addCleanup(self.outbox.close)
+        self.service = Service(self.nostr, self.outbox, asyncio.Event())
+        self.service.state.update(gpsd_connected=True, relay_connected=True, last_received=time.time())
+        self.service.save_status()
+
+    async def test_reports_are_delivered_while_the_status_ack_is_held_and_the_send_can_be_cancelled(self):
+        status = asyncio.create_task(StatusPublisher(self.nostr, self.service, 'test').publish_once())
+        held = await asyncio.wait_for(self.relay.received.get(), timeout=10)
+        self.assertEqual((held['kind'], held['tags']), (30078, [['d', 'shirasu/status']]))
+        for nmea in (DCR_NMEA, MARINE_NMEA):
+            self.assertEqual(self.service.accept(azarashi.decode(nmea)), 'queued')
+            # Well inside the held send's 10 s OK timeout: delivery does not wait for it.
+            self.assertTrue(await asyncio.wait_for(self.service.publish_one(), timeout=3))
+            delivered = await asyncio.wait_for(self.relay.received.get(), timeout=3)
+            self.assertEqual(delivered['kind'], 1)
+        self.assertEqual(self.outbox.snapshot(time.time())['counts']['sent'], 2)
+        self.assertFalse(status.done())
+        status.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.wait_for(status, timeout=5)
+        self.assertNotIn('status_event_failures', self.service.state)
+        self.assertIsNone(self.service.state.get('last_delivery_error'))
+        # The client still delivers after the cancelled send.
+        await asyncio.wait_for(self.nostr.send(self.nostr.build_event('after cancel')), timeout=10)
+        self.assertEqual((await self.relay.received.get())['content'], 'after cancel')
 
 
 if __name__ == '__main__':

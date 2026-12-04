@@ -1,9 +1,13 @@
 """Publish the receiver's public status as one replaceable Nostr event (kind 30078).
 
 This is separate from the outbox: the event is never saved, deduplicated or
-retried. A failed send waits for the next interval and is only logged and
-counted (``status_event_failures`` in the saved status, exported as a metric);
-it never changes report delivery or the health check.
+retried, and its outcome never changes a report's delivery state or the health
+check. A failed send waits for the next interval and is only logged and counted
+(``status_event_failures`` in the saved status, exported as a metric).
+
+It does share the receiver's Nostr client and relay connections, and reading
+the saved status and signing run briefly on the event loop; waiting for the
+relay's answer does not hold back report delivery.
 """
 
 import asyncio
@@ -33,10 +37,15 @@ def receiver_version(root=PACKAGE_DIR):
     """The first 12 hex digits of a SHA-256 over the package's .py files (relative names and contents).
 
     The receiver has no release number of its own; this changes exactly when its code does.
+    It is public: anyone can compare it with a hash of published source, and a
+    privately changed build shows a value no published commit has. Linked files
+    are left out, so nothing outside the package directory is read.
     """
     digest = hashlib.sha256()
     try:
         for path in sorted(root.rglob('*.py')):
+            if path.is_symlink():
+                continue
             digest.update(path.relative_to(root).as_posix().encode() + b'\0')
             digest.update(hashlib.sha256(path.read_bytes()).digest())
     except OSError:
@@ -75,11 +84,11 @@ class StatusPublisher:
         self.first_delay = first_delay
 
     def content(self):
-        service = self.service
-        now = service.clock()
-        snapshot = service.outbox.snapshot(now)
-        # The live state: the saved one lags by up to one monitor pass.
-        snapshot['status'] = {**snapshot['status'], **service.state, 'heartbeat': now}
+        now = self.service.clock()
+        # The saved status, as the health check and the metrics read it, so the
+        # public state never disagrees with them (it lags the live state by up
+        # to one monitor pass, about 10 seconds).
+        snapshot = self.service.outbox.snapshot(now)
         return status_content(
             public_state(snapshot, now),
             snapshot['status'].get('last_received'),
@@ -88,7 +97,11 @@ class StatusPublisher:
         )
 
     async def publish_once(self):
-        """Send one status event; True when a relay accepted it. Never raises (except cancellation)."""
+        """Send one status event; True when a relay accepted it.
+
+        Any Exception from reading the status, signing or sending counts as a
+        failure; cancellation is not caught.
+        """
         state = self.service.state
         try:
             event = self.nostr.build_status_event(self.content())
@@ -103,6 +116,11 @@ class StatusPublisher:
         return True
 
     async def run(self, stop):
+        """Send after the first delay, then wait the interval after each send ends.
+
+        The interval counts from the end of a send, so a send that times out
+        (up to STATUS_SEND_TIMEOUT_SECONDS) makes that gap longer.
+        """
         delay = self.first_delay
         while not stop.is_set():
             with contextlib.suppress(TimeoutError):

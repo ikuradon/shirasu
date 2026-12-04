@@ -95,9 +95,12 @@ class ContentTests(unittest.TestCase):
             self.assertEqual(status_event.receiver_version(root), first)
             (root / 'a.py').write_text('x = 2\n')
             self.assertNotEqual(status_event.receiver_version(root), first)
-            (root / 'a.py').unlink()
-            (root / 'a.py').symlink_to(root / 'missing.py')
-            self.assertEqual(status_event.receiver_version(root), 'unknown')
+            changed = status_event.receiver_version(root)
+            # A linked file is not read: neither outside files nor dangling links count.
+            (root / 'outside.py').symlink_to(Path(directory) / 'missing.py')
+            self.assertEqual(status_event.receiver_version(root), changed)
+            with patch.object(Path, 'read_bytes', side_effect=PermissionError):
+                self.assertEqual(status_event.receiver_version(root), 'unknown')
         self.assertRegex(status_event.receiver_version(), r'^[0-9a-f]{12}$')
 
 
@@ -126,6 +129,7 @@ class PublisherTests(unittest.IsolatedAsyncioTestCase):
             last_image_error='[Errno 2] /data/state.sqlite3',
             relay_url='wss://relay-user@relay.private.example/?token=secret',
         )
+        self.service.save_status()
         self.publisher = status_event.StatusPublisher(self.nostr, self.service, 'abcdef012345')
         self.enterContext(patch.object(main, 'logger'))
         self.log = self.enterContext(patch.object(status_event, 'logger'))
@@ -146,11 +150,16 @@ class PublisherTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(private, text)
         self.assertEqual(self.service.state['status_event_published'], NOW)
 
-    async def test_state_and_pending_count_follow_the_live_receiver(self):
+    async def test_state_and_pending_count_follow_the_saved_status(self):
         report = azarashi.decode(DCR_NMEA, timestamp=RECEIVED_AT)
         self.service.state['last_received'] = NOW - 1
         self.assertEqual(self.service.accept(report), 'queued')
         self.service.state['gpsd_connected'] = False
+        # The saved status decides, as for the health check and the metrics.
+        await self.publisher.publish_once()
+        content = json.loads(self.nostr.send.await_args.args[0].content())
+        self.assertEqual((content['state'], content['pending']), ('ok', 1))
+        self.service.save_status()
         await self.publisher.publish_once()
         content = json.loads(self.nostr.send.await_args.args[0].content())
         self.assertEqual((content['state'], content['pending']), ('down', 1))
@@ -218,6 +227,7 @@ class PublisherTests(unittest.IsolatedAsyncioTestCase):
         self.nostr.send.side_effect = None
         self.clock.now = NOW + 300
         self.service.state['last_received'] = NOW + 299
+        self.service.save_status()
         await self.publisher.publish_once()
         self.service.save_status()
         values = Collector(self.path, clock=self.clock).collect()
@@ -259,7 +269,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.path = Path(self.directory.name) / 'state.sqlite3'
         self.nostr = fake_nostr()
         self.enterContext(patch.object(main, 'Nostr', return_value=self.nostr))
-        self.enterContext(patch.object(main, 'logger'))
+        self.log = self.enterContext(patch.object(main, 'logger'))
         self.enterContext(patch.object(asyncio.get_running_loop(), 'add_signal_handler'))
 
     def settings(self, enabled):
@@ -297,11 +307,16 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             await self.run_briefly(self.settings(True))
         factory.assert_called_once()
         publisher.run.assert_awaited_once()
+        # Not silently collected: the end of the publisher is logged with its error.
+        self.log.error.assert_called_once()
+        self.assertIn('Status event publisher stopped', self.log.error.call_args.args[0])
+        self.assertIsInstance(self.log.error.call_args.kwargs['exc_info'], RuntimeError)
         self.assertFalse(read_status(self.path)['status']['running'])
 
     async def test_a_waiting_status_publisher_is_cancelled_at_shutdown(self):
         await self.run_briefly(self.settings(True))
         self.nostr.send.assert_not_awaited()
+        self.log.error.assert_not_called()
         self.nostr.close.assert_awaited_once()
 
     async def test_disabled_means_no_publisher(self):
