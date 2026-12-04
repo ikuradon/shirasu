@@ -16,7 +16,7 @@ from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.outbox import Outbox
 from shirasu.reports.format import report_message
 from shirasu.reports.nankai import validate_storage
-from tests.posting_helpers import hashtag_tags, post_footer
+from tests.posting_helpers import display_tags, hashtag_tags, post_footer
 from tests.receiver import test_main as service_helpers
 from tests.receiver import test_typhoon as encoded_fixtures
 
@@ -165,7 +165,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(await self.service.publish_one())
                     event = self.nostr.send.await_args.args[0]
                     self.assertEqual(event.content(), report_message(report))
-                    self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+                    self.assertEqual(display_tags(event), hashtag_tags(event))
                     self.assertTrue(event.verify())
                     self.assertNotIn('https://images.example.test', event.content())
                     self.assertFalse(await self.service.publish_one())
@@ -196,7 +196,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await self.service.publish_one())
                 event = self.nostr.send.await_args.args[0]
                 self.assertIn('\n\n' + original + f'\n\n{post_footer(report)}\n---\n', event.content())
-                self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+                self.assertEqual(display_tags(event), hashtag_tags(event))
                 self.assertTrue(event.verify())
                 self.assertNotIn('受信中', event.content())
                 self.assertNotIn('\ufffd', event.content())
@@ -393,7 +393,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('受信1/2ページ', partial.content())
         self.assertIn('不足ページ：2', partial.content())
         self.assertNotIn('PARTIAL_TEXT_ONLY', partial.content())
-        self.assertEqual([tag.to_vec() for tag in partial.tags()], hashtag_tags(partial))
+        self.assertEqual(display_tags(partial), hashtag_tags(partial))
         self.assertFalse(await self.service.publish_one())
 
         self.reopen(images=False)
@@ -410,7 +410,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         for report in (first, last):
             self.assertIn('NMEA: ' + report.nmea, completed.content())
             self.assertEqual(self.service.accept(report), 'duplicate')
-        self.assertEqual([tag.to_vec() for tag in completed.tags()], hashtag_tags(completed))
+        self.assertEqual(display_tags(completed), hashtag_tags(completed))
         self.assertFalse(await self.service.publish_one())
         self.assertEqual(self.nostr.send.await_count, 2)
 
@@ -440,7 +440,7 @@ class NankaiPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('この情報は取り消されました。', event.content())
         self.assertNotIn('UNFINISHED_TEXT', event.content())
         self.assertNotIn('CANCEL_FRAGMENT', event.content())
-        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+        self.assertEqual(display_tags(event), hashtag_tags(event))
         self.clock.now += 180
         self.assertFalse(await self.service.publish_one())
         self.nostr.send.assert_awaited_once()
