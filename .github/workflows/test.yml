@@ -210,6 +210,10 @@ jobs:
             grep -q '^HTTP/1.1 206' "$RUNNER_TEMP/icon206"
             grep -qi '^content-range: bytes 0-99/' "$RUNNER_TEMP/icon206"
             grep -qi '^cache-control: public, max-age=86400' "$RUNNER_TEMP/icon206"
+            # A range past the end becomes 416 after the headers are chosen, so it keeps the day too.
+            curl -sS -D "$RUNNER_TEMP/icon416" -o /dev/null -H 'Range: bytes=999999999-' "http://127.0.0.1:8080/icon-$size.png"
+            grep -q '^HTTP/1.1 416' "$RUNNER_TEMP/icon416"
+            grep -qi '^cache-control: public, max-age=86400' "$RUNNER_TEMP/icon416"
             cmp "$RUNNER_TEMP/icon.png" "assets/brand/icon-$size.png"
           done
           # An image shipped without an icon answers 404 with five minutes, not a day.
