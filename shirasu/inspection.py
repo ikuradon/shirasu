@@ -102,6 +102,7 @@ def format_status(snapshot, now):
         ('保存失敗', f'{state.get("dropped_full", 0)}件'),
         ('テキストのみで投稿', f'{state.get("text_fallbacks", 0)}件'),
         ('投稿できず破棄', f'{state.get("discarded_reports", 0)}件'),
+        ('機械タグなしで投稿', f'{state.get("tag_failures", 0)}件'),
         ('受信エラー', state.get('last_receiver_error') or 'なし'),
         ('配送エラー', _delivery_error(snapshot)),
     ]

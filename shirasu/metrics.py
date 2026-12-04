@@ -45,6 +45,7 @@ METRICS = {
     'signing_failed': ('gauge', 'Whether collection summaries currently cannot be signed.'),
     'fallback_reports_total': ('counter', 'Reports or collections published as plain text after a processing error.'),
     'discarded_reports_total': ('counter', 'Reports that could not be published even as plain text.'),
+    'tag_failures_total': ('counter', 'Posts published without machine-readable tags after an error making them.'),
     'status_event_published_timestamp_seconds': (
         'gauge',
         'Unix time a relay last accepted the public status event; zero if never.',
@@ -119,6 +120,7 @@ class Collector:
                 'signing_failed': int(bool(state.get('last_signing_error'))),
                 'fallback_reports_total': number(state.get('text_fallbacks', 0)),
                 'discarded_reports_total': number(state.get('discarded_reports', 0)),
+                'tag_failures_total': number(state.get('tag_failures', 0)),
                 'status_event_published_timestamp_seconds': number(state.get('status_event_published', 0)),
                 'status_event_failures_total': number(state.get('status_event_failures', 0)),
             }

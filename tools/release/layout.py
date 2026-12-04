@@ -356,7 +356,7 @@ SCHEMA4_RECEIVER_FILES = (*SCHEMA3_RECEIVER_FILES, 'shirasu/common.py')
 
 # Schema 5 (images-v5-r8) is frozen as published: the images are schema 4's;
 # the receiver image dropped requirements/test.txt and carries the settings
-# module. Later receiver modules (shirasu/status_event.py) start schema 6.
+# module. Later receiver modules (shirasu/status_event.py, shirasu/reports/tags.py) start schema 6.
 SCHEMA5_IMAGE_FILES = SCHEMA4_IMAGE_FILES
 SCHEMA5_RECEIVER_FILES = (
     *(name for name in SCHEMA4_RECEIVER_FILES if name != 'requirements/test.txt'),

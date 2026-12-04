@@ -86,7 +86,9 @@ class WebPReleaseTests(unittest.TestCase):
 
     def test_attachment_requires_matching_format_body_alt_and_signed_original_inputs(self):
         row = post()
-        path = check.attachment(row, image_protocol, entries=ENTRIES, text=TEXT, version='v5', encoding='w1')
+        path = check.attachment(
+            row, image_protocol, machine=False, entries=ENTRIES, text=TEXT, version='v5', encoding='w1'
+        )
         self.assertTrue(path.endswith('.w1.webp'))
         for kind in ('mime', 'alt', 'body', 'origin', 'encoding'):
             changed = deepcopy(row)
@@ -102,9 +104,9 @@ class WebPReleaseTests(unittest.TestCase):
                 changed['url'] = changed['url'].replace('.w1.webp', '.png')
             signed_id(changed['event'])
             with self.subTest(kind=kind), self.assertRaises(ValueError):
-                check.attachment(changed, image_protocol, entries=ENTRIES, text=TEXT, encoding='w1')
+                check.attachment(changed, image_protocol, machine=False, entries=ENTRIES, text=TEXT, encoding='w1')
         with self.assertRaises(ValueError):
-            check.attachment(row, image_protocol, entries=((NMEA, ENTRIES[0][1] + 1),), text=TEXT)
+            check.attachment(row, image_protocol, machine=False, entries=((NMEA, ENTRIES[0][1] + 1),), text=TEXT)
 
     def test_webp_response_requires_real_format_exact_rgba_and_all_cache_headers(self):
         png, webp = sample()
@@ -135,13 +137,13 @@ class WebPReleaseTests(unittest.TestCase):
             if not image:
                 row.update(url=None, alt=None)
             signed_id(row['event'])
-            check.attachment(row, image_protocol, entries=entries, text=text)
+            check.attachment(row, image_protocol, machine=False, entries=entries, text=text)
             for tags in (metadata, t_tags[:1] + metadata, t_tags + [['t', '津波']] + metadata):
                 changed = deepcopy(row)
                 changed['event']['tags'] = tags
                 signed_id(changed['event'])
                 with self.subTest(image=image, tags=tags), self.assertRaises(ValueError):
-                    check.attachment(changed, image_protocol, entries=entries, text=text)
+                    check.attachment(changed, image_protocol, machine=False, entries=entries, text=text)
 
     def test_saved_webp_layout_is_preserved_and_arbitrary_url_positions_are_rejected(self):
         row = post()
@@ -151,7 +153,7 @@ class WebPReleaseTests(unittest.TestCase):
         for source in (row, current):
             before = deepcopy(source)
             for text in (TEXT, None):
-                check.attachment(source, image_protocol, entries=ENTRIES, text=text, encoding='w1')
+                check.attachment(source, image_protocol, machine=False, entries=ENTRIES, text=text, encoding='w1')
             self.assertEqual(source, before)
         for content in (
             TEXT + '\n\n' + row['url'],
@@ -163,7 +165,7 @@ class WebPReleaseTests(unittest.TestCase):
             signed_id(changed['event'])
             for text in (TEXT, None):
                 with self.subTest(content=content, text=text), self.assertRaises(ValueError):
-                    check.attachment(changed, image_protocol, entries=ENTRIES, text=text, encoding='w1')
+                    check.attachment(changed, image_protocol, machine=False, entries=ENTRIES, text=text, encoding='w1')
 
     def test_case_reference_remains_separate_from_actual_post_inputs(self):
         png, _ = sample()
@@ -209,14 +211,14 @@ class WebPReleaseTests(unittest.TestCase):
             _inputs=(('weather', ('Weather', ENTRIES, ())),),
             manifest={'cases': [{'slug': 'weather', 'posts': [expected]}]},
         )
-        self.assertEqual(len(check.compare_posts({'posts': [row]}, baseline, image_protocol)), 1)
+        self.assertEqual(len(check.compare_posts({'posts': [row]}, baseline, image_protocol, False)), 1)
         for field, value in (
             ('text', TEXT + 'changed'),
             ('records', [[NMEA, ENTRIES[0][1] + 1]]),
             ('alt', 'different'),
         ):
             with self.subTest(field=field), self.assertRaises(ValueError):
-                check.compare_posts({'posts': [{**row, field: value}]}, baseline, image_protocol)
+                check.compare_posts({'posts': [{**row, field: value}]}, baseline, image_protocol, False)
 
     def test_order_only_examples_are_separate_but_actual_posts_cannot_be_skipped(self):
         original = (('later', 2), ('earlier', 1))
