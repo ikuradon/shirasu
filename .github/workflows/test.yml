@@ -197,8 +197,26 @@ jobs:
             grep -qi '^content-type: image/png' "$RUNNER_TEMP/icon"
             grep -qi '^cache-control: public, max-age=86400' "$RUNNER_TEMP/icon"
             grep -qi '^x-content-type-options: nosniff' "$RUNNER_TEMP/icon"
+            grep -i '^content-security-policy:' "$RUNNER_TEMP/icon" | cut -d: -f2- | tr -d ' \r' | grep -qxF "$csp"
+            grep -qi '^referrer-policy: strict-origin-when-cross-origin' "$RUNNER_TEMP/icon"
+            grep -qi '^permissions-policy: camera=(), microphone=(), geolocation=()' "$RUNNER_TEMP/icon"
+            # A revalidated icon keeps the day; a missing one does not.
+            etag=$(grep -i '^etag:' "$RUNNER_TEMP/icon" | cut -d' ' -f2- | tr -d '\r')
+            curl -sS -D "$RUNNER_TEMP/icon304" -o /dev/null -H "If-None-Match: $etag" "http://127.0.0.1:8080/icon-$size.png"
+            grep -q '^HTTP/1.1 304' "$RUNNER_TEMP/icon304"
+            grep -qi '^cache-control: public, max-age=86400' "$RUNNER_TEMP/icon304"
             cmp "$RUNNER_TEMP/icon.png" "assets/brand/icon-$size.png"
           done
+          # An image shipped without an icon answers 404 with five minutes, not a day.
+          printf 'FROM shirasu-site:check\nUSER root\nRUN rm /srv/site/icon-512.png\nUSER 101\n' \
+            | docker build -t shirasu-site:no-icon -
+          docker run -d --name site-no-icon --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -p 127.0.0.1:8081:8080 shirasu-site:no-icon
+          for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8081/ && break; sleep 1; done
+          curl -sS -D "$RUNNER_TEMP/icon404" -o /dev/null http://127.0.0.1:8081/icon-512.png
+          grep -q '^HTTP/1.1 404' "$RUNNER_TEMP/icon404"
+          grep -qi '^cache-control: public, max-age=300' "$RUNNER_TEMP/icon404"
+          docker rm -f site-no-icon
           for p in app.js style.css theme-init.js logo.svg js/relay.js js/markdown.js js/model.js \
             js/verify.js js/verifier.js js/verify-worker.js js/feed.js js/map.js js/map-model.js js/topo.js \
             vendor/noble-secp256k1-3.2.0/index.js map/base.json map/marine.json map/tsunami.json map/land.json \
