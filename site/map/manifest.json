@@ -1,0 +1,267 @@
+{
+  "generator": "tools/assets/prepare_site_map.py",
+  "mapshaper": "mapshaper@0.6.121",
+  "settings": {
+    "area_simplify": "0.5%",
+    "city_simplify": "1%",
+    "quantization": "1e5",
+    "code_widths": {
+      "city": 7,
+      "weather": 6,
+      "flood": 12
+    }
+  },
+  "sources": {
+    "vendor/jma/preview/dcx_wards.geojson.zlib": "0f84cbb014b3a9585c898c86be72505c0d2b29191b6647a19ffefc3c0285388b",
+    "vendor/jma/preview/flood.geojson.zlib": "f7035fe8489e5d0b68baeb2ba3add5562d351413af8c5fdf436ef45c8fb55718",
+    "vendor/jma/preview/municipalities.geojson.zlib": "5cdbc80c6a72a38472458a9b5c9da80583e6fe13512e90bf648f2ef7fe8a0f60",
+    "vendor/jma/v2/groups.json": "c3ac70f722e296f7d0d16f1d252048f444314f3a47e5fdf249d86cc3adb89100",
+    "vendor/jma/v2/marine.geojson": "e1822013968c537f09b368fad2cbee4bf569c03be30e8d5b3a8de441805310e7",
+    "vendor/jma/v2/prefectures.geojson": "9b818cfa7b79118413c3636595354abf8f2a49493a6e32a0cc9e72b29b935890",
+    "vendor/jma/v2/tsunami.geojson": "37dd2016ee738c775ea6a81f2f96aaccc822da632b9e2e0aeefda59330f102e4",
+    "vendor/jma/v3/eew.geojson.zlib": "feb1155e26e58b5f920aefe4ed7a6238b13d20c34b3433fd1a2c6e57a488eca5",
+    "vendor/jma/v3/eew_groups.json": "a37d3f984eb75e7da4217a48e30af5c76d6d61bd5155f0dc1d7a93d8982fcbb7",
+    "vendor/jma/v3/volcano.json": "8fcaf0a5f568d5ab2587600c763f91252cecd9734703568b571edb957f9191b5",
+    "vendor/jma/v3/weather.geojson.zlib": "f68bfc742578d30b037468915711d5ca3285ba720fd263584a34eccebe7dbe5f",
+    "vendor/jma/v3/weather_groups.json": "599575ebe2bdde024327b342c1f3f1d8d5c883bfd0bd93c14a2b88286a76c453",
+    "vendor/natural-earth/v3/land.geojson.zlib": "64ee1f5c8eba1916de4002dc170bdac9496c489dcc97d1626ac3fd0b12ca17e8"
+  },
+  "padded_codes": {
+    "prefectures": 0,
+    "eew": 0,
+    "weather": 22,
+    "marine": 0,
+    "tsunami": 0,
+    "flood": 0,
+    "municipalities": 478,
+    "wards": 15
+  },
+  "area_counts": {
+    "prefectures": 47,
+    "eew": 56,
+    "weather": 67,
+    "marine": 37,
+    "tsunami": 66,
+    "flood": 338,
+    "municipalities": 1745,
+    "wards": 171
+  },
+  "files": {
+    "base.json": {
+      "sha256": "12d6c66fc214439d2862d9cd8abba46b772377c3130449c40b09b9a047743c81",
+      "bytes": 185447
+    },
+    "city/01.json": {
+      "sha256": "f8c498e5e055652559cab95dfeed69162720552f7ced99fe8e1331726dc41ccc",
+      "bytes": 131202
+    },
+    "city/02.json": {
+      "sha256": "b609f3cd6303fdd337789d3fa78f15b5665a072c76733c47669adfef41b9da59",
+      "bytes": 27780
+    },
+    "city/03.json": {
+      "sha256": "1d6f6f95e830c827f02476dd8b5710ef50090bed79ab0aa26a3c43c916146bcd",
+      "bytes": 24717
+    },
+    "city/04.json": {
+      "sha256": "187d17e862c65c3b680330de136e03d9291be04bd955a3b26bdaf2248893582c",
+      "bytes": 26025
+    },
+    "city/05.json": {
+      "sha256": "b7d50a12f2c89c2bca4c9796944aae6bc2c7fd2df66db314de08c2f0d77d7932",
+      "bytes": 22497
+    },
+    "city/06.json": {
+      "sha256": "8d608f154304e8ba414893c6ce521e294cfdd1a711e627e20db64a43d7511f0f",
+      "bytes": 24419
+    },
+    "city/07.json": {
+      "sha256": "314101a6cddfa574c7ef444f76007836ae3a3f830623c3dbebe466db57866c65",
+      "bytes": 37052
+    },
+    "city/08.json": {
+      "sha256": "a3814e726dcd02aaca4cd77e62dbba8bf492eb17001cea7bd3c4883ca4317ede",
+      "bytes": 25490
+    },
+    "city/09.json": {
+      "sha256": "675b6acb0b68d087b8c8811dc6974fd0e87f3b13a8e436e79e5da6ee1e802b7d",
+      "bytes": 17203
+    },
+    "city/10.json": {
+      "sha256": "db78331d01ef774fd93599a068d3725f2e8b169d387e5293620993e85c75151b",
+      "bytes": 21793
+    },
+    "city/11.json": {
+      "sha256": "e5ba8e1f70c21353fafb6dce28d91205cd6be980c2a3954a23fbf772e2afd0c5",
+      "bytes": 42995
+    },
+    "city/12.json": {
+      "sha256": "5197695ef8ab5a8050eebba1fe057bdf3e91411251250fb9c61d0df813d8d14b",
+      "bytes": 42970
+    },
+    "city/13.json": {
+      "sha256": "9b7f09d1367ccd7aa78628c2968b1f29c79ed9e74d610319e5c02ab53362c531",
+      "bytes": 25298
+    },
+    "city/14.json": {
+      "sha256": "ff3bfa68303b600a5bb7a5ccb7d4d2e85fd5c65ea8e9ac9cbfea9e5dea2f64d8",
+      "bytes": 33785
+    },
+    "city/15.json": {
+      "sha256": "8a4b0ab47b09c9607cf6b7e89c24e53d8ce1002901d6d80451fe412669a1b685",
+      "bytes": 27792
+    },
+    "city/16.json": {
+      "sha256": "6623c59d62494b534fdf2eb2f6416d2d30ddc17ced7b8490db572d7e96cda06c",
+      "bytes": 7947
+    },
+    "city/17.json": {
+      "sha256": "c6e853eb4fe39988c16fc03cc7a5a0a81851f6f662a2cd872dfaa8618ccce5e9",
+      "bytes": 12270
+    },
+    "city/18.json": {
+      "sha256": "75ebb788cfe7617304599826ae91ab38a2b1d323779bea9d72fa2263774dc587",
+      "bytes": 10542
+    },
+    "city/19.json": {
+      "sha256": "1552835e113fec1f681c88006211da796fb3935d1fba4cb5900bc807b9942fdd",
+      "bytes": 16435
+    },
+    "city/20.json": {
+      "sha256": "f87405ba07e59e66f7458b0d2d8f46390216125f66ce8205385073c968dfa214",
+      "bytes": 44256
+    },
+    "city/21.json": {
+      "sha256": "b2f62ba2b2dd4378cda12c16cb59b890acfc5934bd58ce04118789661215b52c",
+      "bytes": 30880
+    },
+    "city/22.json": {
+      "sha256": "59a1821b4984f94acfb54700577ce73bb432227232a5208d02d59ef3c8ca44dc",
+      "bytes": 23723
+    },
+    "city/23.json": {
+      "sha256": "03faec42d4810e89c17eed8b146f040e9cb2bf22420db96ddd4ca32c4e0c45a0",
+      "bytes": 34287
+    },
+    "city/24.json": {
+      "sha256": "f48c15ac8231e27bc776682de731941a96a8ef8aa8332497f11871c4dcfdc921",
+      "bytes": 17504
+    },
+    "city/25.json": {
+      "sha256": "b06d7a68b0390307ec0a55304b14d48ad2f6020b124ad2bfc1f49fc2a2752577",
+      "bytes": 11892
+    },
+    "city/26.json": {
+      "sha256": "22e2f07d4be14f3fb17a45764cbd841c38adaf0db7d66ebb4632dc2db3ddb496",
+      "bytes": 22135
+    },
+    "city/27.json": {
+      "sha256": "cffa5ddf16731bd8661b717860f1e09074c4dfdc773666fd2e9f407f2f2f652c",
+      "bytes": 37484
+    },
+    "city/28.json": {
+      "sha256": "bdee4a04ec5b5bb328f5a8d7a30f66c3c2361953df15f6d652bc0e8f20ae3913",
+      "bytes": 30699
+    },
+    "city/29.json": {
+      "sha256": "6ffd6521418af1e2c69d9daa0bcf7a7c13c4042300ebd288c1209ed93c9280e1",
+      "bytes": 21047
+    },
+    "city/30.json": {
+      "sha256": "85c914f426c255446efe17c62ef9ad09ad72ca9f5a005100b59885a341fae53b",
+      "bytes": 16861
+    },
+    "city/31.json": {
+      "sha256": "f1cbabd7fbd828fb50b09c72fc670ce366355af9bc80e79d17589f7610b33a69",
+      "bytes": 10458
+    },
+    "city/32.json": {
+      "sha256": "c43118803ac8ac3b88e46269981a830ebbf9aafb2afd7d23a71b56d4efc9b82c",
+      "bytes": 11590
+    },
+    "city/33.json": {
+      "sha256": "05122ad45aa2facf1ab128cafdbdd2e86deedcd3213c3c455f9097c649bb4e88",
+      "bytes": 21602
+    },
+    "city/34.json": {
+      "sha256": "f64de2616046bb4cd002e2d8fafc25eb88279b5aba19dffc90e9f60d9134b1a0",
+      "bytes": 23113
+    },
+    "city/35.json": {
+      "sha256": "6112808bf1c79c20ddb7394b29d15e3797b3c1249fe0e3cac02cc93c4cf86ded",
+      "bytes": 12086
+    },
+    "city/36.json": {
+      "sha256": "2828c03750ba04a2423652bb2d5b056b408e72b04e30789112b79c53a64d74c7",
+      "bytes": 11782
+    },
+    "city/37.json": {
+      "sha256": "b8398af9689fb14fa2082aead6d96b685847715b121c0e23b2bd1cc880722818",
+      "bytes": 6764
+    },
+    "city/38.json": {
+      "sha256": "aa3cea47e3f468cb3970fe551d41ff437a6a54d7d812ce95044fe6e19081a84e",
+      "bytes": 11155
+    },
+    "city/39.json": {
+      "sha256": "5bd0fd16ffcacdd23bc155063a1710539f7961c739e6f0c61110bc1b2517c2bf",
+      "bytes": 17505
+    },
+    "city/40.json": {
+      "sha256": "4ef8b0b92f646a0a251d0f633255e6db41da3a189117ecbb513e57d20b9d8647",
+      "bytes": 39628
+    },
+    "city/41.json": {
+      "sha256": "481c4770089aeb441336c986e509d4d0db82ac55ac0b41e0faf9e0db84f7572f",
+      "bytes": 10552
+    },
+    "city/42.json": {
+      "sha256": "a20c03036b1ac6ef749499bff0b1156cde11edc5e40e86dd1b4a9d9056742c65",
+      "bytes": 9316
+    },
+    "city/43.json": {
+      "sha256": "fb2b0b79466737e40df8e13c4324ea56781925502a6f7c9b106818d7babb7aba",
+      "bytes": 28392
+    },
+    "city/44.json": {
+      "sha256": "3afa88a15b3fdd596a99ef1564a6da95eb69bb0709dc6b370f412b1ac6ca4a95",
+      "bytes": 11529
+    },
+    "city/45.json": {
+      "sha256": "562e44c0b49cc837e258b5da0dda29e845d18ffcfe9615c342ed83663787140a",
+      "bytes": 15371
+    },
+    "city/46.json": {
+      "sha256": "f8e84c97bc81930812cc84de90b17b2730511ef42520c0cdaa8a91bed190bfd4",
+      "bytes": 20477
+    },
+    "city/47.json": {
+      "sha256": "61e827388020120b6b1c82fde448cc81ddbf5d33ac8a526ac0d460f5fe137cdc",
+      "bytes": 11350
+    },
+    "flood.json": {
+      "sha256": "b6d4705b720e64a328a5811acc2c523aeed3178349aa9307bb463161ed594c0a",
+      "bytes": 98452
+    },
+    "groups.json": {
+      "sha256": "208cc0ded4e347809d91a7c62e534ead61e94fe0393ea457c415b6560f88cc53",
+      "bytes": 1916
+    },
+    "land.json": {
+      "sha256": "51c9c5a10541a61f3001f103deb6de213d5d277d0098fd89e6beadb94c72ff84",
+      "bytes": 1703
+    },
+    "marine.json": {
+      "sha256": "6680456d0bb306e996d71b1bd5a0156b84b53a542f9d0daf168b4b174ed6d6fa",
+      "bytes": 23383
+    },
+    "tsunami.json": {
+      "sha256": "83478851899f43eef96ba124fccaaf5e72330eb02bf670974c35ab329a2e1269",
+      "bytes": 65029
+    },
+    "volcano.json": {
+      "sha256": "5e976d24301d46207b7a8afb694af8e15159240275ee571bbf754cef950ca5ad",
+      "bytes": 4391
+    }
+  }
+}
