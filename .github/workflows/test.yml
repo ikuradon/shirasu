@@ -154,6 +154,8 @@ jobs:
           node --version
           python3 site/build.py
           cmp licenses/README.md site/data/licenses.md
+          cmp assets/brand/icon-512.png site/data/icon-512.png
+          cmp assets/brand/icon-1024.png site/data/icon-1024.png
           # The page scripts are ES modules; check them as such on any Node version.
           for f in site/app.js site/theme-init.js site/js/*.js; do
             cp "$f" "$RUNNER_TEMP/check.mjs" && node --check "$RUNNER_TEMP/check.mjs" || { echo "::error file=$f::syntax"; exit 1; }
@@ -188,6 +190,15 @@ jobs:
           grep -qi '^cache-control: public, max-age=300' "$RUNNER_TEMP/headers"
           grep -qi '^x-content-type-options: nosniff' "$RUNNER_TEMP/headers"
           curl -fsS http://127.0.0.1:8080/data/licenses.md | cmp - licenses/README.md
+          # The bot's Nostr profile picture: the brand icons at stable names, cached for a day.
+          for size in 512 1024; do
+            curl -fsS -D "$RUNNER_TEMP/icon" -o "$RUNNER_TEMP/icon.png" "http://127.0.0.1:8080/icon-$size.png"
+            grep -q '^HTTP/1.1 200' "$RUNNER_TEMP/icon"
+            grep -qi '^content-type: image/png' "$RUNNER_TEMP/icon"
+            grep -qi '^cache-control: public, max-age=86400' "$RUNNER_TEMP/icon"
+            grep -qi '^x-content-type-options: nosniff' "$RUNNER_TEMP/icon"
+            cmp "$RUNNER_TEMP/icon.png" "assets/brand/icon-$size.png"
+          done
           for p in app.js style.css theme-init.js logo.svg js/relay.js js/markdown.js js/model.js \
             js/verify.js js/verifier.js js/verify-worker.js js/feed.js js/map.js js/map-model.js js/topo.js \
             vendor/noble-secp256k1-3.2.0/index.js map/base.json map/marine.json map/tsunami.json map/land.json \

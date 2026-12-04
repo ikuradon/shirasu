@@ -1,2 +1,5 @@
 # Copied from licenses/README.md by build.py
 data/licenses.md
+# Copied from assets/brand by build.py (the bot's Nostr profile picture)
+data/icon-512.png
+data/icon-1024.png

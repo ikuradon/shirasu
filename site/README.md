@@ -7,7 +7,7 @@
 ## 手元で見る
 
 ```sh
-python3 site/build.py                        # licenses/README.md を site/data/licenses.md へ写す（唯一のビルド）
+python3 site/build.py                        # licenses/README.md と assets/brand のアイコンを site/data/ へ写す（唯一のビルド）
 python3 -m http.server 8787 --bind 127.0.0.1 -d site
 # http://127.0.0.1:8787/   ?theme=light / ?theme=dark でテーマ固定、?status=sample で稼働状況の見本、
 #                          ?map=sample で通報マップの見本（tests/fixtures/map-sample.json。手元専用でイメージには入らない）
@@ -20,6 +20,8 @@ SHA-256 に WebCrypto を使うので、https か `localhost` / `127.0.0.1` で�
 
 テスト（固定データ、ネットワーク不要）: `node --test site/tests/`
 `data/licenses.md` は生成物です（git には入れません）。原本は `licenses/README.md` だけです。
+`data/icon-512.png`・`data/icon-1024.png` も生成物で、原本は `assets/brand/` です。イメージでは `/icon-512.png`・`/icon-1024.png` で配信し、
+ボットの Nostr プロフィール画像（kind 0 の `picture`）が使います。名前を変えないので、キャッシュは1日（ほかは5分）です。
 
 | ファイル | 役割 |
 | --- | --- |
