@@ -20,11 +20,12 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = {'commit': 'a' * 40, 'working_tree': True}
 # SHA-256 of the sorted, newline-joined file paths in published candidate
 # manifests: flat schema 1 from images-v5-r1/r2, schema 3 from images-v5-r3 to r6,
-# schema 4 from images-v5-r7.
+# schema 4 from images-v5-r7, schema 5 from images-v5-r8.
 PUBLISHED_PATHS_SHA256 = {
     'flat': 'c14966a72d52e8008c2d425a55f4df011fca796184d2cdcb389a2d1da800dad2',
     3: '875c45e146ab1d2602ec2c0baa9e4136623dd548114fa1414b745ec35d7cc7a8',
     4: '8ae4987a31bf31b9a9828885d5bf8967f85f58c27705da2e8af0b78c63dc3948',
+    5: 'e0f57b4c42009feaa3eee1b4b54221c95a2bcf59331d7c07f8fef9214b8b66e2',
 }
 
 
@@ -93,7 +94,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         result = candidate.verify_bundle(self.output)
         self.assertEqual(result['source'], SOURCE)
         self.assertEqual(
-            (result['schema_version'], result['candidate_version'], result['rollback_version']), (5, 'v5', 'v4')
+            (result['schema_version'], result['candidate_version'], result['rollback_version']), (6, 'v5', 'v4')
         )
         actual = {str(path.relative_to(self.output)) for path in self.output.rglob('*') if path.is_file()}
         self.assertEqual(actual, set(result['files']) | {candidate.MANIFEST_NAME})
@@ -132,6 +133,7 @@ class ReleaseCandidateTests(unittest.TestCase):
             (False, 2, 136),
             (False, 3, 138),
             (False, 4, 135),
+            (False, 5, 135),
         ):
             with self.subTest(flat=legacy, schema=schema):
                 output = self.root / (('flat' if legacy else 'packaged') + str(schema))
@@ -391,8 +393,8 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
         original = self.manifest()
         for changed in (
             {'schema_version': True},
-            {'schema_version': 6},
-            {'schema_version': 4},
+            {'schema_version': 7},
+            {'schema_version': 5},
             {'candidate_version': 'v6'},
             {'rollback_version': 'v5'},
             {'files': []},

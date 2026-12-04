@@ -63,7 +63,7 @@ ROOT_USERS = (None, '', 'root', '0')
 
 
 def runtime_users(manifest):
-    """Schema 5 receivers run as the fixed non-root user; older ones as root."""
+    """Receivers from schema 5 on run as the fixed non-root user; older ones as root."""
     return (RUNTIME_USER,) if manifest['schema_version'] >= 5 else ROOT_USERS
 
 

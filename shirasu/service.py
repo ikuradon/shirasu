@@ -730,6 +730,12 @@ def _verified_event(record):
     return event if valid else None
 
 
+def _status_task_ended(task):
+    """Log a status publisher that ended with an error; the receiver keeps running without it."""
+    if not task.cancelled() and task.exception() is not None:
+        logger.error('Status event publisher stopped; no more status events until restart', exc_info=task.exception())
+
+
 def _receive_on_loop(service, loop, thread_stop):
     """The receiver thread's callback: run accept on the loop that owns the service state and database."""
 
@@ -802,6 +808,7 @@ async def run(settings, stop=None):
                 if settings.status_event:
                     publisher = StatusPublisher(nostr, service, receiver_version())
                     status_task = asyncio.create_task(publisher.run(stop), name='status-event')
+                    status_task.add_done_callback(_status_task_ended)
                     logger.info('Status event enabled kind=%s d=%s', STATUS_KIND, STATUS_IDENTIFIER)
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:

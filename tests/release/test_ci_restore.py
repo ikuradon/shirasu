@@ -138,7 +138,8 @@ class RestoreReleaseTests(unittest.TestCase):
                 release.validate_receipt(changed, self.raw)
 
     def test_retained_candidate_schemas_restore_without_adding_current_modules(self):
-        for schema in (1, 2, 3):
+        # Schema 5 first: the older schemas leave files it does not retain.
+        for schema in (5, 1, 2, 3):
             with self.subTest(schema=schema):
                 retained = candidate._names(schema_version=schema)
                 for name in set(self.manifest['files']) - retained:
@@ -166,6 +167,12 @@ class RestoreReleaseTests(unittest.TestCase):
                     release.restore(self.release_path, self.manifest_path, output)
                 self.assertEqual((output / candidate.MANIFEST_NAME).read_bytes(), raw)
                 self.assertEqual(candidate.verify_bundle(output)['files'], manifest['files'])
+                if schema == 5:
+                    # images-v5-r8, as published: no module added after it.
+                    self.assertEqual(paths_sha256(manifest['files']), PUBLISHED_PATHS_SHA256[5])
+                    self.assertFalse((output / 'receiver/shirasu/status_event.py').exists())
+                    self.assertTrue((output / 'receiver/shirasu/configuration.py').exists())
+                    continue
                 if schema == 3:
                     self.assertEqual(paths_sha256(manifest['files']), PUBLISHED_PATHS_SHA256[3])
                     self.assertTrue((output / 'images/vercel.json').exists())
