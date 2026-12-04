@@ -78,13 +78,13 @@ class ContentTests(unittest.TestCase):
     def test_only_four_fields_with_the_receipt_rounded_down_to_the_minute(self):
         content = json.loads(status_event.status_content('ok', NOW, 3, 'abcdef012345'))
         self.assertEqual(
-            content, {'state': 'ok', 'last_received': 1_796_358_000, 'pending': 3, 'version': 'abcdef012345'}
+            content, {'state': 'ok', 'last_received_at': 1_796_358_000, 'pending': 3, 'version': 'abcdef012345'}
         )
 
     def test_no_receipt_yet_is_null(self):
         for value in (None, 0, 'x'):
             with self.subTest(value=value):
-                self.assertIsNone(json.loads(status_event.status_content('down', value, 0, 'v'))['last_received'])
+                self.assertIsNone(json.loads(status_event.status_content('down', value, 0, 'v'))['last_received_at'])
 
     def test_version_is_a_short_hash_of_the_package_code(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -139,7 +139,7 @@ class PublisherTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(event.verify())
         self.assertEqual(
             json.loads(event.content()),
-            {'state': 'ok', 'last_received': 1_796_358_000, 'pending': 0, 'version': 'abcdef012345'},
+            {'state': 'ok', 'last_received_at': 1_796_358_000, 'pending': 0, 'version': 'abcdef012345'},
         )
         text = event.as_json()
         for private in PRIVATE:
