@@ -278,10 +278,11 @@ def posting_tags(content, *, url=None, mime='image/png', alt=None):
 
 
 def machine_tags_v1(tags):
-    """Whether ``tags`` are well-formed v1 machine-readable tags (docs/specification.md「書式 v1」).
+    """A basic structural check of v1 machine-readable tags (docs/specification.md「書式 v1」).
 
-    They start with ["shirasu", "1"], keep within 200 tags and 16 KB, group each
-    label namespace once after its "L", and name the type, state and report keys.
+    It does not compare them with the report: they start with ["shirasu", "1"],
+    keep within 200 tags and 16 KB, group each label namespace once after its
+    "L", and name the type, state and report keys.
     """
     if not isinstance(tags, list) or not tags or tags[0] != ['shirasu', MACHINE_TAGS_FORMAT] or len(tags) > 200:
         return False
