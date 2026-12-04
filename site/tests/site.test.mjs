@@ -424,6 +424,28 @@ test('a worker error, a missing Worker or a throwing constructor fall back', asy
   assert.equal(await verify({}), false);
 });
 
+test('each worker is watched on its own: a silent one is retired while the others go on', async () => {
+  let made = 0;
+  class Mixed extends FakeWorker {
+    constructor() { super(); this.index = made++; }
+    postMessage({ n, event }) {
+      // The second worker never answers; the first keeps answering.
+      if (this.index === 0) setTimeout(() => this.onmessage({ data: { n, ok: event.ok } }), 1);
+    }
+  }
+  const fellBack = [];
+  const verify = createVerifier({ size: 2, WorkerImpl: Mixed, timeoutMs: 30, fallback: async (e) => { fellBack.push(e.i); return e.ok; } });
+  // Requests alternate between the workers; the answering worker's progress must not hide the silent one.
+  const first = [0, 1, 2, 3].map((i) => verify({ i, ok: i !== 2 }));
+  assert.deepEqual(await Promise.all(first), [true, true, false, true]);
+  assert.deepEqual(fellBack.sort(), [1, 3], 'only the silent worker\'s requests were verified on the main thread');
+  assert.equal(verify.workerCount(), 1);
+  assert.equal(verify.usingWorkers(), true);
+  // Later requests go to the worker that is left.
+  assert.deepEqual(await Promise.all([verify({ i: 4, ok: true }), verify({ i: 5, ok: false })]), [true, false]);
+  assert.deepEqual(fellBack.sort(), [1, 3]);
+});
+
 test('a slow but moving queue is not cut off by the deadline', async () => {
   class SlowWorker extends FakeWorker {
     postMessage({ n }) { setTimeout(() => this.onmessage({ data: { n, ok: true } }), 8 * n); }
@@ -440,14 +462,34 @@ test('a slow but moving queue is not cut off by the deadline', async () => {
 
 test('older pages: only a short EOSE page is the end', () => {
   const until = 1000;
-  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [990, 980] }), { until: 980, done: true, error: false });
-  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [] }), { until, done: true, error: false });
-  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [1000, 995, 990] }), { until: 990, done: false, error: false });
-  // A full page of posts already shown, all in the same second: step back, do not stop.
-  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [1000, 1000, 1000] }), { until: 999, done: false, error: false });
+  const page = (fields) => ({ until, done: false, error: false, skipped: null, ...fields });
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [990, 980] }), page({ until: 980, done: true }));
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [] }), page({ done: true }));
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [1000, 995, 990] }), page({ until: 990 }));
   for (const end of ['timeout', 'closed', 'disconnected']) {
-    assert.deepEqual(nextPage({ until, limit: 3, end, times: [] }), { until, done: false, error: true });
+    assert.deepEqual(nextPage({ until, limit: 3, end, times: [] }), page({ error: true }));
   }
+});
+
+test('a full page of one second steps back and reports that second as not fully loaded', () => {
+  const until = 1000;
+  // More posts than the relay's limit in the second 1000: the rest of that second cannot be read.
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [1000, 1000, 1000] }),
+    { until: 999, done: false, error: false, skipped: 1000 });
+  const bars = buckets([], 3 * 3600, { hours: 3, skipped: [3600 + 5] });
+  assert.deepEqual(bars.map((b) => b.partial), [false, true, false]);
+});
+
+test('unverified times never move the paging cursor', () => {
+  const until = 1000;
+  // The relay sent a full page, but only one post verified: continue from it, not from the others.
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', count: 3, times: [995] }),
+    { until: 995, done: false, error: false, skipped: null });
+  // A full page of which nothing verified cannot move on: an error to try again, not the end.
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', count: 3, times: [] }),
+    { until, done: false, error: true, skipped: null });
+  // A short page is the end even when some of it failed verification.
+  assert.equal(nextPage({ until, limit: 3, end: 'eose', count: 2, times: [990] }).done, true);
 });
 
 test('paging back through a relay that caps limit at 500 (strfry) reads every post', () => {
