@@ -223,6 +223,7 @@ const FLAG_LABEL = { cancel: '取消', correction: '訂正', 'all-clear': '解�
 let mapShown = [];           // posts in the map's window (with tags or without)
 let mapDrawn = null;         // the last drawing: {choices, drawn, failed}
 let mapState = 'idle';
+let mapLastChoice = null;    // the list item chosen last, to return focus to when the list comes back
 
 const reportMap = new ReportMap({
   svg: $('#map'),
@@ -266,7 +267,10 @@ function renderMapNote() {
   const st = $('#map-state');
   st.hidden = mapState === 'ready' && !mapDrawn?.failed.length;
   if (mapState === 'error' || mapDrawn?.failed.length) {
-    st.innerHTML = `${mapState === 'error' ? '地図のデータを読み込めませんでした。' : '一部の市町村の形を読み込めませんでした。'}` +
+    const failed = mapDrawn?.failed || [];
+    const what = [failed.some((f) => f.startsWith('city/')) && '市町村', failed.includes('flood.json') && '洪水予報河川']
+      .filter(Boolean).join('と') || '一部の区域';
+    st.innerHTML = `${mapState === 'error' ? '地図のデータを読み込めませんでした。' : `${esc(what)}の形を読み込めませんでした（その区域は描いていません）。`}` +
       '<button type="button" class="btn map-retry">再試行</button>';
   } else {
     st.textContent = '地図を読み込み中…';
@@ -297,7 +301,8 @@ function renderMapSide(selection) {
           : '<p class="muted">この期間に地図に描ける通報はありません。</p>');
       return;
     }
-    const { title, items } = selection;
+    const { key, title, items } = selection;
+    mapLastChoice = key;   // chosen on the map or from the list
     side.innerHTML = `<div class="map-side-head"><b>${esc(title || label(items[0].record.map.family))}</b><span class="muted">${items.length}件</span>
         <button type="button" class="map-close" data-key="close" aria-label="選択を解除して一覧に戻る">✕</button></div>
       <ul class="map-items">${items.map(({ record: r, area }) => {
@@ -314,9 +319,16 @@ function renderMapSide(selection) {
 $('#map-side').addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
   if (!b) return;
-  if (b.classList.contains('map-close')) { reportMap.select(null); $('#map-side button')?.focus(); return; }
+  if (b.classList.contains('map-close')) {
+    // Back to the list: focus the item chosen before, or the first one if it is gone.
+    const last = mapLastChoice;
+    reportMap.select(null);
+    const again = [...$('#map-side').querySelectorAll('.map-choices [data-key]')].find((x) => x.dataset.key === last);
+    (again || $('#map-side .map-choices button') || $('#map-side button'))?.focus();
+    return;
+  }
   if (b.dataset.id) { openDetail(b.dataset.id); return; }
-  if (b.dataset.key) { reportMap.select(b.dataset.key); $('#map-side .map-close')?.focus(); }
+  if (b.dataset.key) { mapLastChoice = b.dataset.key; reportMap.select(b.dataset.key); $('#map-side .map-close')?.focus(); }
 });
 $('#map-state').addEventListener('click', (ev) => {
   if (ev.target.closest('.map-retry')) reportMap.retry();

@@ -226,27 +226,56 @@ def _files(directory):
     return {path.relative_to(directory).as_posix() for path in directory.rglob('*') if path.is_file()}
 
 
+def _inside(output, name):
+    """The path of ``name`` in ``output``, refusing names or parent folders that lead outside it."""
+    relative = Path(name)
+    if relative.is_absolute() or not relative.parts or '..' in relative.parts:
+        raise SystemExit(f'Unexpected map data path: {name}')
+    path = output / relative
+    # No part of the path below the output may be a link (a linked city/ would write elsewhere).
+    for part in [*reversed(path.relative_to(output).parents[:-1]), relative]:
+        if (output / part).is_symlink():
+            raise SystemExit(f'Map data path passes through a link: {name}')
+    if not path.resolve().is_relative_to(output.resolve()):
+        raise SystemExit(f'Map data path leaves the output: {name}')
+    return path
+
+
+def _previous(output):
+    """The files of the map data now in ``output`` (its manifest's list), refusing anything else."""
+    if output.is_symlink():
+        raise SystemExit(f'{output} is a link: not replacing it')
+    if not output.exists():
+        return set()
+    manifest = output / 'manifest.json'
+    if manifest.is_file():
+        return {*json.loads(manifest.read_text(encoding='utf-8'))['files'], 'manifest.json'}
+    if any(output.iterdir()):
+        raise SystemExit(f'{output} is not map data (no manifest.json): not replacing it')
+    return set()
+
+
 def _install(staged, output):
-    """Replace the previous map data in ``output`` with the staged files; nothing else is removed."""
-    previous = set()
-    if output.exists():
-        manifest = output / 'manifest.json'
-        if not manifest.is_file():
-            if any(output.iterdir()):
-                raise SystemExit(f'{output} is not map data (no manifest.json): not replacing it')
-        else:
-            previous = {*json.loads(manifest.read_text(encoding='utf-8'))['files'], 'manifest.json'}
-    # Check every name before removing any.
-    for name in sorted(previous):
-        if Path(name).is_absolute() or '..' in Path(name).parts or (output / name).is_symlink():
-            raise SystemExit(f'Unexpected file in the previous manifest: {name}')
-    for name in sorted(previous):
-        (output / name).unlink(missing_ok=True)
-    for name in sorted(_files(staged)):
-        target = output / name
+    """Replace the previous map data in ``output`` with the staged files; nothing else is removed.
+
+    Every old and new path is checked before anything is removed: each must stay inside
+    ``output`` (parent folders included), and a new file may not overwrite a file the
+    previous manifest does not list.
+    """
+    previous = _previous(output)
+    new = _files(staged)
+    old_paths = {name: _inside(output, name) for name in previous}
+    new_paths = {name: _inside(output, name) for name in new}
+    for name, path in new_paths.items():
+        if name not in previous and (path.exists() or path.is_symlink()):
+            raise SystemExit(f'{name} exists but is not map data from the previous manifest: not overwriting it')
+    for path in old_paths.values():
+        path.unlink(missing_ok=True)
+    for name in sorted(new):
+        target = new_paths[name]
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(staged / name, target)
-    for directory in sorted({(output / name).parent for name in previous}, reverse=True):
+    for directory in sorted({path.parent for path in old_paths.values()}, reverse=True):
         if directory != output and directory.is_dir() and not any(directory.iterdir()):
             directory.rmdir()
 

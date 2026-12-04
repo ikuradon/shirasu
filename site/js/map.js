@@ -118,7 +118,14 @@ export class ReportMap {
     if (!wanted.length) return;
     const results = await Promise.allSettled(wanted.map((f) => this.fetchJson(f)));
     results.forEach((r, i) => {
-      if (r.status === 'fulfilled') this.addLayer(wanted[i] === 'flood.json' ? 'flood' : 'city', r.value);
+      if (r.status !== 'fulfilled') return;
+      try {
+        this.addLayer(wanted[i] === 'flood.json' ? 'flood' : 'city', r.value);
+      } catch {
+        // Read but not a usable topology: report it and allow a retry, like a failed read.
+        this.loading.delete(wanted[i]);
+        this.failed.add(wanted[i]);
+      }
     });
     this.draw();
   }

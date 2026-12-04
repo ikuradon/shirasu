@@ -92,7 +92,41 @@ class SiteMapCodeTests(unittest.TestCase):
                 builder._install(staged, output)
             self.assertTrue((output / 'keep.txt').exists())
 
-    def test_the_flood_rivers_are_written_by_default_and_can_be_left_out(self):
+    def test_new_files_never_overwrite_unlisted_files_or_leave_the_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            staged, output, elsewhere = root / 'staged', root / 'out', root / 'elsewhere'
+            (staged / 'city').mkdir(parents=True)
+            for name in ('base.json', 'city/01.json', 'manifest.json'):
+                (staged / name).write_text('new ' + name, encoding='utf-8')
+            output.mkdir()
+            (output / 'manifest.json').write_text(json.dumps({'files': {'old.json': {}}}), encoding='utf-8')
+            (output / 'old.json').write_text('old', encoding='utf-8')
+            # base.json is not in the previous manifest: someone else's file of the same name stays.
+            (output / 'base.json').write_text('mine', encoding='utf-8')
+            with self.assertRaises(SystemExit):
+                builder._install(staged, output)
+            self.assertEqual((output / 'base.json').read_text(encoding='utf-8'), 'mine')
+            self.assertTrue((output / 'old.json').exists(), 'nothing is removed before every path is checked')
+            (output / 'base.json').unlink()
+            # A linked parent folder would write outside the output.
+            elsewhere.mkdir()
+            (output / 'city').symlink_to(elsewhere, target_is_directory=True)
+            with self.assertRaises(SystemExit):
+                builder._install(staged, output)
+            self.assertEqual(list(elsewhere.iterdir()), [])
+            self.assertTrue((output / 'old.json').exists())
+            (output / 'city').unlink()
+            # A linked output is refused too.
+            link = root / 'link'
+            link.symlink_to(output, target_is_directory=True)
+            with self.assertRaises(SystemExit):
+                builder._install(staged, link)
+            builder._install(staged, output)
+            files = sorted(p.relative_to(output).as_posix() for p in output.rglob('*') if p.is_file())
+            self.assertEqual(files, ['base.json', 'city/01.json', 'manifest.json'])
+
+    def test_the_committed_data_distributes_the_flood_rivers(self):
         manifest = json.loads((ROOT / 'site/map/manifest.json').read_text(encoding='utf-8'))
         self.assertIs(manifest['settings']['flood'], True)
         self.assertIn('flood.json', manifest['files'])
