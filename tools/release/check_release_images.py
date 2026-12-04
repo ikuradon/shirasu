@@ -273,12 +273,29 @@ def posting_tags(content, *, url=None, mime='image/png', alt=None):
     return tags
 
 
+def shown_tags(tags):
+    """The hashtag and imeta tags of a signed post, which posting_tags() describes.
+
+    Receivers with shirasu/reports/tags.py follow them with machine-readable
+    tags starting with ["shirasu", "1"]; anything else after them is kept, so
+    a comparison with posting_tags() still fails.
+    """
+    tags = [list(tag) for tag in tags or ()]
+    for index, tag in enumerate(tags):
+        if tag and tag[0] not in ('t', 'imeta'):
+            rest = tags[index:]
+            if tag == ['shirasu', '1'] and all(other[:1] not in (['t'], ['imeta']) for other in rest):
+                return tags[:index]
+            return tags
+    return tags
+
+
 def _attachment(row, protocol, *, entries, text=None, version=None):
     event = _event(row.get('event'))
     url, alt = row.get('url'), row.get('alt')
     if url is None:
         _require(
-            not entries and alt is None and event['tags'] == posting_tags(event['content']),
+            not entries and alt is None and shown_tags(event['tags']) == posting_tags(event['content']),
             'Text-only event has unexpected metadata',
         )
         if text is not None:
@@ -310,7 +327,7 @@ def _attachment(row, protocol, *, entries, text=None, version=None):
         'Exported image URL is not canonical',
     )
     _require(
-        event['tags'] == posting_tags(event['content'], url=url, alt=alt),
+        shown_tags(event['tags']) == posting_tags(event['content'], url=url, alt=alt),
         'Image URL, ALT or hashtags differ from the signed tags',
     )
     _require(

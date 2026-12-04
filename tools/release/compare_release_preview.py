@@ -14,7 +14,7 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.preview.gallery_compare import _parse, _png, _Reader, load_baseline
-from tools.release.check_release_images import posting_content_matches, posting_tags
+from tools.release.check_release_images import posting_content_matches, posting_tags, shown_tags
 
 
 def require(value, message):
@@ -131,7 +131,7 @@ def compare(events, images, gallery, output):
                 and row.get('alt') is None
                 and http.get('image') is None
                 and event.get('content') == reference['text']
-                and event.get('tags') == posting_tags(reference['text']),
+                and shown_tags(event.get('tags')) == posting_tags(reference['text']),
                 'text-only post changed',
             )
             continue
@@ -149,7 +149,7 @@ def compare(events, images, gallery, output):
         )
         require(
             posting_content_matches(event.get('content'), url, reference['text'])
-            and event.get('tags') == posting_tags(event['content'], url=url, alt=alt),
+            and shown_tags(event.get('tags')) == posting_tags(event['content'], url=url, alt=alt),
             'signed post differs',
         )
         metadata = http.get('image')

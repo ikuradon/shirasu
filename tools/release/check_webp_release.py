@@ -41,7 +41,7 @@ def event_details(modules, event, text, entries, publisher):
         url = publisher.url(entries)
         alt = modules['image_alt'].image_alt_text(entries)
         require(
-            tags == images.posting_tags(event.content(), url=url, mime=publisher.mime, alt=alt),
+            images.shown_tags(tags) == images.posting_tags(event.content(), url=url, mime=publisher.mime, alt=alt),
             'real Nostr MIME, URL, ALT or hashtags differ',
         )
         path = urlsplit(url).path
@@ -52,7 +52,9 @@ def event_details(modules, event, text, entries, publisher):
         )
         expected = modules['image_publication'].with_image(text, url)
     else:
-        require(tags == images.posting_tags(event.content()), 'text-only event has unexpected metadata')
+        require(
+            images.shown_tags(tags) == images.posting_tags(event.content()), 'text-only event has unexpected metadata'
+        )
         expected = text
     require(event.content() == expected, 'actual signed content changed')
     return {'event': json.loads(event.as_json()), 'url': url, 'alt': alt}
@@ -108,7 +110,7 @@ def attachment(row, protocol, *, entries, text=None, version=None, encoding=None
     url, alt = row.get('url'), row.get('alt')
     if url is None:
         require(
-            not entries and alt is None and event['tags'] == images.posting_tags(event['content']),
+            not entries and alt is None and images.shown_tags(event['tags']) == images.posting_tags(event['content']),
             'text-only attachment or hashtags changed',
         )
         if text is not None:
@@ -140,7 +142,7 @@ def attachment(row, protocol, *, entries, text=None, version=None, encoding=None
     )
     mime = 'image/webp' if actual_encoding == 'w1' else 'image/png'
     require(
-        event['tags'] == images.posting_tags(event['content'], url=url, mime=mime, alt=alt),
+        images.shown_tags(event['tags']) == images.posting_tags(event['content'], url=url, mime=mime, alt=alt),
         'imeta URL, MIME, ALT or hashtags differ',
     )
     require(images.posting_content_matches(event['content'], url, text), 'URL position or original text differs')

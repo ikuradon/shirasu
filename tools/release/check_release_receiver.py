@@ -18,7 +18,7 @@ import tempfile
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from tools.release.check_release_images import posting_tags
+from tools.release.check_release_images import posting_tags, shown_tags
 from tools.release.layout import MODULES
 
 
@@ -160,7 +160,7 @@ def event_details(modules, event, text, entries, images):
         url = images.url(entries)
         alt = modules['image_alt'].image_alt_text(entries)
         require(
-            tags == posting_tags(event.content(), url=url, alt=alt),
+            shown_tags(tags) == posting_tags(event.content(), url=url, alt=alt),
             'image or hashtag metadata differs from the signed post',
         )
         parsed = urlsplit(url)
@@ -178,7 +178,7 @@ def event_details(modules, event, text, entries, images):
         )
         expected_text = modules['image_publication'].with_image(text, url)
     else:
-        require(tags == posting_tags(event.content()), 'a text-only event has unexpected metadata')
+        require(shown_tags(tags) == posting_tags(event.content()), 'a text-only event has unexpected metadata')
         expected_text = text
     require(event.content() == expected_text, 'signed content differs from the complete planned post')
     return {'event': json.loads(event.as_json()), 'url': url, 'alt': alt}

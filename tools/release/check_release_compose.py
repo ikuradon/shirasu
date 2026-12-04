@@ -72,7 +72,11 @@ def events():
   raw = json.loads(row['event_json'])
   tags = [tag for tag in raw['tags'] if tag[0] == 'imeta']
   assert len(tags) == 1
-  assert raw['tags'] == [['t', value] for value in message_hashtags(raw['content'])] + tags
+  shown = [['t', value] for value in message_hashtags(raw['content'])] + tags
+  assert raw['tags'][:len(shown)] == shown
+  # Receivers with shirasu/reports/tags.py follow them with machine-readable tags.
+  rest = raw['tags'][len(shown):]
+  assert not rest or (Path('/app/shirasu/reports/tags.py').is_file() and rest[0][0] == 'shirasu')
   fields = {field.split(' ', 1)[0]: field.split(' ', 1)[1] for field in tags[0][1:]}
   assert fields['url'] in raw['content'] and fields['alt']
   result[row['event_id']] = {
