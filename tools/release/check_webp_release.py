@@ -72,9 +72,10 @@ def check_receiver(bundle, output):
     base_transport = receiver.LocalTransport
 
     class Transport(base_transport):
-        def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png'):
+        def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png', machine_tags=()):
+            options = {'machine_tags': machine_tags} if machine_tags else {}
             return self.main.Nostr.build_event(
-                self, message, image_url=image_url, image_alt=image_alt, image_mime=image_mime
+                self, message, image_url=image_url, image_alt=image_alt, image_mime=image_mime, **options
             )
 
     def publisher(runtime, version):
