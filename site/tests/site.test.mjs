@@ -311,3 +311,141 @@ test('markdown escapes HTML and keeps links on the repository', () => {
   assert.ok(!html.includes('href="javascript:'));
   assert.ok(html.includes('&lt;b&gt;'));
 });
+
+// ---- feed: only verified posts claim an id --------------------------------------------
+
+import { Feed, nextPage } from '../js/feed.js';
+import { createVerifier } from '../js/verifier.js';
+
+/** A verifier whose answers the test releases one by one, in any order. */
+function controlledVerifier() {
+  const calls = [];
+  const verify = (e) => new Promise((resolve) => calls.push({ e, resolve }));
+  return { verify, calls };
+}
+const feedWith = (verify) => new Feed({ verify, accept: (e) => wellFormed(e) && e.pubkey === BOT && e.kind === 1, parse });
+
+test('an invalid copy with other tags, checked first, does not hide the real post', async () => {
+  const real = events[1];
+  const forged = { ...real, tags: [...real.tags, ['t', '地震']] };    // same id, sig and content; other tags
+  for (const order of [['forged', 'real'], ['real', 'forged']]) {
+    const { verify, calls } = controlledVerifier();
+    const feed = feedWith(verify);
+    const pForged = feed.add(forged);
+    const pReal = feed.add(real);
+    assert.equal(calls.length, 2, 'both candidates are checked, nothing is dropped before verification');
+    const answers = { forged: () => calls[0].resolve(false), real: () => calls[1].resolve(true) };
+    for (const who of order) { answers[who](); await tick(0); }
+    assert.equal(await pForged, null);
+    assert.equal((await pReal).id, real.id);
+    await feed.settled();
+    assert.equal(feed.events.size, 1);
+    assert.deepEqual(feed.events.get(real.id).type, parse(real).type);
+    assert.equal(feed.rejected, 1);
+  }
+});
+
+test('real verification: a forged copy first, then the real post, shows the real one once', async () => {
+  const real = events[1];
+  const feed = feedWith(verifyEvent);
+  const results = await Promise.all([
+    feed.add({ ...real, tags: [['t', 'qzss']] }),
+    feed.add({ ...real, content: real.content.replace('発表', '偽の発表') }),
+    feed.add(real),
+    feed.add(structuredClone(real)),                                  // identical copy: checked once
+  ]);
+  assert.deepEqual(results.map((r) => r && r.id), [null, null, real.id, null]);
+  assert.equal(feed.events.size, 1);
+  assert.equal(feed.rejected, 2);
+  assert.equal(await feed.add(real), null, 'already shown');
+});
+
+test('identical copies are verified once; a verifier error counts as a rejection', async () => {
+  const { verify, calls } = controlledVerifier();
+  const feed = feedWith(verify);
+  const a = feed.add(events[0]);
+  const b = feed.add(structuredClone(events[0]));
+  assert.equal(calls.length, 1);
+  calls[0].resolve(true);
+  assert.deepEqual([(await a).id, await b], [events[0].id, null]);
+  const failing = feedWith(() => Promise.reject(new Error('backend')));
+  assert.equal(await failing.add(events[2]), null);
+  assert.equal(failing.rejected, 1);
+  assert.equal(await feedWith(verify).add({ junk: true }), null);
+});
+
+// ---- verifier: workers, deadline and fallback --------------------------------------------
+
+class FakeWorker {
+  static mode = 'answer';
+  static made = 0;
+  constructor() { FakeWorker.made += 1; this.terminated = false; }
+  postMessage({ n, event }) {
+    if (FakeWorker.mode === 'answer') setTimeout(() => this.onmessage({ data: { n, ok: event.ok } }), 1);
+    if (FakeWorker.mode === 'error') setTimeout(() => this.onerror(new Event('error')), 1);
+    // 'silent': never answers
+  }
+  terminate() { this.terminated = true; }
+}
+
+test('the verifier uses workers when they answer', async () => {
+  FakeWorker.mode = 'answer';
+  let fellBack = 0;
+  const verify = createVerifier({ size: 2, WorkerImpl: FakeWorker, timeoutMs: 1000, fallback: async () => { fellBack += 1; return false; } });
+  assert.deepEqual(await Promise.all([verify({ ok: true }), verify({ ok: false }), verify({ ok: true })]), [true, false, true]);
+  assert.equal(fellBack, 0);
+  assert.equal(verify.usingWorkers(), true);
+});
+
+test('a silent worker hands every waiting request to the fallback after the deadline', async () => {
+  FakeWorker.mode = 'silent';
+  const seen = [];
+  const verify = createVerifier({ size: 2, WorkerImpl: FakeWorker, timeoutMs: 20, fallback: async (e) => { seen.push(e.n); return e.n % 2 === 0; } });
+  const started = Date.now();
+  const results = await Promise.all([1, 2, 3].map((n) => verify({ n })));
+  assert.deepEqual(results, [false, true, false]);
+  assert.deepEqual(seen.sort(), [1, 2, 3]);
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(verify.usingWorkers(), false);
+  assert.equal(await verify({ n: 4 }), true, 'later requests go straight to the fallback');
+});
+
+test('a worker error, a missing Worker or a throwing constructor fall back', async () => {
+  FakeWorker.mode = 'error';
+  const fallback = async () => true;
+  let verify = createVerifier({ size: 1, WorkerImpl: FakeWorker, timeoutMs: 1000, fallback });
+  assert.equal(await verify({}), true);
+  assert.equal(verify.usingWorkers(), false);
+  verify = createVerifier({ WorkerImpl: undefined, fallback });
+  assert.equal(await verify({}), true);
+  verify = createVerifier({ WorkerImpl: function Broken() { throw new Error('blocked'); }, fallback });
+  assert.equal(await verify({}), true);
+  verify = createVerifier({ WorkerImpl: undefined, fallback: () => Promise.reject(new Error('x')) });
+  assert.equal(await verify({}), false);
+});
+
+test('a slow but moving queue is not cut off by the deadline', async () => {
+  class SlowWorker extends FakeWorker {
+    postMessage({ n }) { setTimeout(() => this.onmessage({ data: { n, ok: true } }), 8 * n); }
+  }
+  let fellBack = 0;
+  const verify = createVerifier({ size: 1, WorkerImpl: SlowWorker, timeoutMs: 40, fallback: async () => { fellBack += 1; return false; } });
+  // 8 requests answered every ~8 ms: 64 ms in all, longer than the 40 ms deadline, but always moving.
+  const results = await Promise.all(Array.from({ length: 8 }, () => verify({})));
+  assert.ok(results.every(Boolean));
+  assert.equal(fellBack, 0);
+});
+
+// ---- paging back -------------------------------------------------------------------------
+
+test('older pages: only a short EOSE page is the end', () => {
+  const until = 1000;
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [990, 980] }), { until: 980, done: true, error: false });
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [] }), { until, done: true, error: false });
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [1000, 995, 990] }), { until: 990, done: false, error: false });
+  // A full page of posts already shown, all in the same second: step back, do not stop.
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times: [1000, 1000, 1000] }), { until: 999, done: false, error: false });
+  for (const end of ['timeout', 'closed', 'disconnected']) {
+    assert.deepEqual(nextPage({ until, limit: 3, end, times: [] }), { until, done: false, error: true });
+  }
+});

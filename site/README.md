@@ -27,7 +27,8 @@ SHA-256 に WebCrypto を使うので、https か `localhost` / `127.0.0.1` で�
 | `logo.svg` | 仮のロゴ。ヘッダーとファビコンが使う。正式ロゴはこのファイルだけを差し替える |
 | `app.js` | 画面: 取得・表示、絞り込み、詳細、稼働状況、出典の描画 |
 | `js/model.js` | 画面に依存しない処理: 投稿の解析、画像 URL の制限、稼働状況の判定、72時間の集計 |
-| `js/verify.js` / `js/verifier.js` / `js/verify-worker.js` | イベントの形・ID・署名の検証（Web Worker で並列、使えなければ本体で） |
+| `js/verify.js` / `js/verifier.js` / `js/verify-worker.js` | イベントの形・ID・署名の検証（Web Worker で並列。Worker が5秒進まない・使えないときは本体で） |
+| `js/feed.js` | 検証に通った投稿だけを ID ごとに集める処理と、過去のページの続き方 |
 | `js/relay.js` | 読み取り専用の Nostr クライアント（NIP-01、再接続・ジッター・CLOSED の扱い）と NIP-19 |
 | `js/markdown.js` | licenses/README.md 専用の小さな Markdown 描画（表・リンク・リスト）。範囲はテストで固定 |
 | `vendor/noble-secp256k1-3.2.0/` | BIP-340 署名検証（同梱、下記） |
@@ -43,7 +44,8 @@ SHA-256 に WebCrypto を使うので、https か `localhost` / `127.0.0.1` で�
 - 上限に達して72時間の一部しか読めなかったときは、グラフのその部分を斜線（未取得）にします。
   リレーが応答しない・購読を断った（CLOSED）ときは、「通報なし」と区別して画面に出します。
   「さらに読み込む」は `until` を最古の投稿と同じ秒から取り直し（同じ秒の投稿を落とさない）、
-  失敗したら再試行できます。
+  失敗したら再試行できます。上限より少ない EOSE だけを終わりとみなし、表示済みの同じ秒の投稿だけで
+  上限が埋まったときは1秒さかのぼって続けます。
 - 種別は投稿の `t` タグ（`shirasu/reports/publication.py` の固定の語彙）から取り、色分けします。訓練は `#訓練`。
   サムネイルは `imeta` の URL ですが、`https://shirasu-images.yabu.me` と旧 `https://shirasu-images.vercel.app` の
   URL だけを使い、それ以外（`javascript:`・`data:`・ほかのホスト）は描画前に捨てます。
@@ -88,6 +90,8 @@ SHA-256 に WebCrypto を使うので、https か `localhost` / `127.0.0.1` で�
 4. BIP-340 の Schnorr 署名
 
 どれかに通らないイベントは捨て、件数を画面に出します（「署名を確認できず除外」）。形の悪いイベントで描画や購読は止まりません。
+ID を占めるのは検証に通ったイベントだけです。同じ ID の候補は、署名対象（tags を含む）と署名がすべて同じものを除いて
+それぞれ検証するので、先に届いた偽のコピーが本物を隠すことはありません。
 
 検証には [@noble/secp256k1](https://github.com/paulmillr/noble-secp256k1) 3.2.0 を同梱しています（依存なしの1ファイル、MIT）。
 npm の `@noble/secp256k1@3.2.0` の tarball（integrity `sha512-Z3ZAWOTxJ0EuTuZTi7Y69iK7GgrLHh8sgm45lVDhg/b3Nk1TpAiKhick2KkZisHuupeepSkyIydN/J459SdX1w==`）から、
