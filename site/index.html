@@ -82,6 +82,36 @@
         </div>
       </div>
     </div>
+    <div class="map-panel" id="map-panel">
+      <div class="map-head">
+        <h3>通報マップ <span class="badge sample" id="map-sample" hidden>見本データ</span></h3>
+        <div class="seg" role="group" aria-label="地図に出す期間">
+          <button type="button" data-hours="6" aria-pressed="false">6時間</button>
+          <button type="button" data-hours="24" aria-pressed="false">24時間</button>
+          <button type="button" data-hours="72" aria-pressed="true">72時間</button>
+        </div>
+      </div>
+      <div class="map-body">
+        <div class="map-frame">
+          <svg id="map" class="map" role="group" aria-label="通報の地図。区域や印を選ぶと、その通報の一覧が出ます"></svg>
+          <div class="map-zoom">
+            <button type="button" data-zoom="in" aria-label="拡大">＋</button>
+            <button type="button" data-zoom="out" aria-label="縮小">－</button>
+            <button type="button" data-zoom="reset" aria-label="全体を表示">⟲</button>
+          </div>
+          <p class="map-state muted" id="map-state">地図を読み込み中…</p>
+        </div>
+        <aside class="map-side" id="map-side" aria-live="polite"></aside>
+      </div>
+      <div class="map-time">
+        <label for="map-time">表示する時刻</label>
+        <input type="range" id="map-time" min="-72" max="0" step="1" value="0">
+        <output id="map-time-label" for="map-time">いま</output>
+      </div>
+      <div class="map-legend" id="map-legend"></div>
+      <p class="fine map-note" id="map-note"></p>
+      <p class="fine map-credit">地図: 気象庁「地理情報システム（GIS）データ」を加工して作成（区域の形は簡略化しており正確ではありません）・Natural Earth。詳しくは<a href="#licenses">出典と利用条件</a>。</p>
+    </div>
     <p class="muted result-count" id="result-count"></p>
     <ul class="cards" id="cards" aria-live="polite"></ul>
     <div class="more"><button class="btn" type="button" id="more">さらに読み込む</button></div>
