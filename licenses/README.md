@@ -14,6 +14,7 @@ Nostrへの署名・投稿によって、通報本文や画像に使う第三者
 | Noto Sans CJK JP 2.004 | [OFL-1.1・著作権表示](https://github.com/ikuradon/shirasu/tree/main/vendor/noto-cjk/2.004)。未加工フォントと一緒に原文を保持 |
 | QZQSM受信サンプル | [fixtureの出典・MIT本文](https://github.com/ikuradon/shirasu/tree/main/tests/fixtures/qzqsm)。upstreamのMIT表示と原通報の権利は別 |
 | QZSS公式試験資料 | [fixture README](https://github.com/ikuradon/shirasu/blob/main/tests/fixtures/qzqsm/README.md)に転記元と内容を記録。[QZSSサイト規約](https://qzss.go.jp/policy/rule.html)を参照。衛星受信電文全体への包括許諾とは扱わない |
+| ロゴ（`assets/brand/`） | shirasuのためのオリジナルの図案。リポジトリと同じMITで配布する。気象庁・内閣府・みちびきの公式ロゴではない |
 
 画像配布では地図・フォントのNOTICEとライセンスを`image_service/assets/`内に保持します。
 上記の公開URLから、受信側イメージに含まれないデータの出典も確認できます。
