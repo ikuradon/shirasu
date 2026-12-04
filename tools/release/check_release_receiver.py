@@ -114,9 +114,12 @@ class LocalTransport:
         self.attempts, self.sent = [], []
         self.fail = False
 
-    def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png'):
-        # Retained receivers before WebP have no image_mime and sign PNG only.
+    def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png', machine_tags=()):
+        # Retained receivers before WebP have no image_mime and sign PNG only;
+        # those before shirasu/reports/tags.py have no machine_tags.
         options = {} if image_mime == 'image/png' else {'image_mime': image_mime}
+        if machine_tags:
+            options['machine_tags'] = machine_tags
         return self.main.Nostr.build_event(self, message, image_url=image_url, image_alt=image_alt, **options)
 
     async def send(self, event):
