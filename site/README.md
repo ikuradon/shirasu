@@ -22,7 +22,7 @@ SHA-256 に WebCrypto を使うので、https か `localhost` / `127.0.0.1` で�
 `data/licenses.md` は生成物です（git には入れません）。原本は `licenses/README.md` だけです。
 `data/icon-512.png`・`data/icon-1024.png` も生成物で、原本は `assets/brand/` です。イメージでは `/icon-512.png`・`/icon-1024.png` で配信し、
 ボットの Nostr プロフィール画像（kind 0 の `picture`）が使います。名前を変えないので、キャッシュは1日（ほかは5分）です
-（200 と 304 の応答だけ。404 などは5分）。
+（200・304 と Range 付きの 206 の応答だけ。206 は同じ画像の一部なので1日で害はありません。404 などは5分）。
 
 - 同じ URL のまま絵を差し替えても、ブラウザ・CDN の HTTP キャッシュで最大1日、さらに Nostr クライアントが独自に持つ
   画像のキャッシュでそれ以上、古い絵が見え得ます。すぐ替えたいときは Cloudflare でその URL を purge します

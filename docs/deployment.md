@@ -268,7 +268,7 @@ networks:
 - `Path(/healthz/images)`のルーターはルールが長いので、Traefikの既定の優先度でサイト本体より先に当たります。
   ほかのパスは画像サービスへ届きません。
 - ヘッダーはイメージ（`site/nginx.conf`）が付けます。Traefik側で重ねる必要はありません。
-  - `Cache-Control: public, max-age=300`（`/icon-512.png`・`/icon-1024.png`の200・304だけ`max-age=86400`）。画像サービスの`/healthz`は自分で`no-store`を返します。
+  - `Cache-Control: public, max-age=300`（`/icon-512.png`・`/icon-1024.png`の200・304とRange付きの206だけ`max-age=86400`）。画像サービスの`/healthz`は自分で`no-store`を返します。
   - `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://shirasu-images.yabu.me https://shirasu-images.vercel.app; connect-src 'self' wss://yabu.me; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
     （インラインのscript・style属性は使わない。`worker-src`は署名検証のWorker。旧画像URLの`shirasu-images.vercel.app`も許可。
     CIは配信されたヘッダーとこの記載が一致することを確かめます）
