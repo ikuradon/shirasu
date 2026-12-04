@@ -117,7 +117,8 @@ async def seed(name):
 
 mode = sys.argv[1]
 if mode == 'seed':
- before = set(events())
+ # The first seed creates the database.
+ before = set(events()) if Path(settings.state_path).exists() else set()
  report = asyncio.run(seed(sys.argv[2]))
  new = set(events()) - before
  assert len(new) == 1
