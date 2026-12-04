@@ -18,7 +18,7 @@ import tempfile
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from tools.release.check_release_images import posting_tags, shown_tags
+from tools.release.check_release_images import MACHINE_TAGS_FORMAT, posting_tags, shown_tags
 from tools.release.layout import MODULES
 
 
@@ -66,6 +66,12 @@ def runtime_modules(bundle):
         module = importlib.import_module('shirasu.reports.publication')
         require(Path(module.__file__).resolve() == publication, 'module is outside the candidate: report_publication')
         modules['report_publication'] = module
+    # Receivers with this module sign v1 machine-readable tags, which every post must then carry.
+    tags = directory / 'shirasu/reports/tags.py'
+    if tags.is_file():
+        module = importlib.import_module('shirasu.reports.tags')
+        require(Path(module.__file__).resolve() == tags, 'module is outside the candidate: report_tags')
+        modules['report_tags'] = module
     return modules
 
 
@@ -163,8 +169,8 @@ def event_details(modules, event, text, entries, images):
         url = images.url(entries)
         alt = modules['image_alt'].image_alt_text(entries)
         require(
-            shown_tags(tags) == posting_tags(event.content(), url=url, alt=alt),
-            'image or hashtag metadata differs from the signed post',
+            shown_tags(tags, machine='report_tags' in modules) == posting_tags(event.content(), url=url, alt=alt),
+            'image, hashtag or machine tag metadata differs from the signed post',
         )
         parsed = urlsplit(url)
         require(
@@ -181,7 +187,10 @@ def event_details(modules, event, text, entries, images):
         )
         expected_text = modules['image_publication'].with_image(text, url)
     else:
-        require(shown_tags(tags) == posting_tags(event.content()), 'a text-only event has unexpected metadata')
+        require(
+            shown_tags(tags, machine='report_tags' in modules) == posting_tags(event.content()),
+            'a text-only event has unexpected metadata',
+        )
         expected_text = text
     require(event.content() == expected_text, 'signed content differs from the complete planned post')
     return {'event': json.loads(event.as_json()), 'url': url, 'alt': alt}
@@ -387,6 +396,7 @@ async def run_checks(modules, manifest):
         'post_count': len(posts),
         'posts': posts,
         'transition_posts': transitions,
+        **({'machine_tags_format': MACHINE_TAGS_FORMAT} if 'report_tags' in modules else {}),
         'checks': {
             'runtime_from_bundle': True,
             'signed_events_verified': True,

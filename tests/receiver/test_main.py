@@ -92,7 +92,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             ('typhoon', typhoon),
             ('Nankai', nankai_b),
         ):
-            self.service._summarize(collector, batch, lambda: '要約', (), None, label, self.clock(), lambda: ())
+            self.service._summarize(collector, batch, lambda: '要約', (), None, label, self.clock(), lambda: (), Mock())
         # Every pass retries the saved collection; each waiting summary is logged once.
         self.assertEqual(collector.complete.call_count, 6)
         waiting = [
@@ -103,9 +103,13 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('dropped_full', self.service.state)
         self.assertIsNone(self.service.state.get('last_delivery_error'))
         collector.complete.return_value = 'queued'
-        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock(), lambda: ())
+        self.service._summarize(
+            collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock(), lambda: (), Mock()
+        )
         collector.complete.return_value = 'full'
-        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock(), lambda: ())
+        self.service._summarize(
+            collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock(), lambda: (), Mock()
+        )
         self.assertEqual(
             len([call for call in main.logger.warning.call_args_list if call.args[0].startswith('Outbox full')]), 4
         )

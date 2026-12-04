@@ -49,6 +49,13 @@ DCX_TYPES = {dcx.JAlert: 'j-alert', dcx.LAlert: 'l-alert', dcx.MTInfo: 'mt-info'
 DCR_STATES = {0: 'issued', 1: 'correction', 2: 'cancel'}
 DCX_STATES = {0: 'test', 1: 'alert', 2: 'update', 3: 'all-clear'}
 _GEOHASH = '0123456789bcdefghjkmnpqrstuvwxyz'
+# Format v1 (docs/specification.md「機械が読めるタグ」): these systems keep their
+# standard width with leading zeros; every other code is plain decimal.
+CODE_WIDTHS = {'city': 7, 'weather': 6, 'flood': 12}
+# Decimal places of the drawn values.
+COORDINATE_PLACES = 4
+AXIS_PLACES = 3
+AZIMUTH_PLACES = 4
 _EX9_PREFECTURE_SHIFT = 17
 
 
@@ -106,6 +113,22 @@ def _degrees(raw):
     return (-lat if _int(raw['lat_ns']) else lat), (-lon if _int(raw['lon_ew']) else lon)
 
 
+def code_text(system, code):
+    """An area code as v1 writes it: zero-padded to its system's width, else plain decimal."""
+    code = _int(code)
+    text = str(code)
+    width = CODE_WIDTHS.get(system)
+    if code < 0 or (width is not None and len(text) > width):
+        raise ValueError('Area code out of range')
+    return text if width is None else text.zfill(width)
+
+
+def decimal_text(value, places):
+    """A number rounded to ``places`` decimals (the nearest of the binary value); never ``-0``."""
+    text = f'{value:.{places}f}'
+    return f'{0:.{places}f}' if float(text) == 0 else text
+
+
 def _prefecture(code):
     return code if 1 <= code <= 47 else None
 
@@ -134,22 +157,25 @@ class _Tags:
 
     def area(self, system, code, level=None, prefecture=None):
         """A transmitted area: a label to filter on and, with a level, a value to draw."""
+        text = code_text(system, code)
         if system != 'pref':
-            self.label(AREA, f'{system}:{code}')
+            self.label(AREA, f'{system}:{text}')
         if prefecture is not None:
             self.label(PREFECTURE, f'JP-{prefecture:02d}')
         if level is not None:
             codes = self.levels.setdefault((system, str(level)), [])
-            if str(code) not in codes:
-                codes.append(str(code))
+            if text not in codes:
+                codes.append(text)
 
     def point(self, kind, lat, lon, precision, *values):
-        code = geohash(lat, lon, precision)
+        """A point: its rounded coordinates, and the geohash of exactly those (so both name one cell)."""
+        lat_text, lon_text = decimal_text(lat, COORDINATE_PLACES), decimal_text(lon, COORDINATE_PLACES)
+        code = geohash(float(lat_text), float(lon_text), precision)
         # Every prefix, so a relay can filter at any precision with #g.
         for length in range(2, precision + 1):
             if code[:length] not in self.geohashes:
                 self.geohashes.append(code[:length])
-        self.add('point', kind, f'{lat:.4f}', f'{lon:.4f}', *values)
+        self.add('point', kind, lat_text, lon_text, *values)
 
     def result(self, stage=0):
         """All tags, or fewer at a later stage (see bounded())."""
@@ -233,7 +259,7 @@ def _volcano(tags, report):
     tags.time('onset', report.activity_time)
     volcano, warning = _int(report.volcano_name_raw), _int(report.volcanic_warning_code_raw)
     tags.add('volcano', volcano, warning)
-    tags.label(AREA, f'volcano:{volcano}')
+    tags.area('volcano', volcano)
     for code in _codes(report.local_governments_raw):
         tags.area('city', code, warning, _prefecture(code // 100000))
 
@@ -242,7 +268,7 @@ def _ash_fall(tags, report):
     tags.time('onset', report.activity_time)
     volcano = _int(report.volcano_name_raw)
     tags.add('volcano', volcano, _int(report.ash_fall_warning_type_raw))
-    tags.label(AREA, f'volcano:{volcano}')
+    tags.area('volcano', volcano)
     hours = _codes(report.expected_ash_fall_times_raw)
     pairs = list(_pairs(report.local_governments_raw, report.ash_fall_warning_codes_raw))
     if len(hours) != len(pairs):
@@ -259,7 +285,7 @@ def _weather(tags, report):
 
 def _flood(tags, report):
     for code, level in _pairs(report.flood_forecast_regions_raw, report.flood_warning_levels_raw):
-        tags.area('flood', f'{code:012d}', _int(level))
+        tags.area('flood', code, _int(level))
 
 
 def _marine(tags, report):
@@ -331,7 +357,7 @@ def _dcx(tags, report, key):
     state, hazard = _int(camf.a1), _int(camf.a4)
     tags.label(TYPE, DCX_TYPES[type(report)])
     tags.label(FLAG, DCX_STATES.get(state, 'unknown'))
-    tags.add('qzqsm', 'dcx', type(report).__name__, state, hazard, key)
+    tags.add('qzqsm', 'dcx', DCX_TYPES[type(report)], state, hazard, key)
     tags.time('onset', getattr(report, 'a6a7_hazard_onset_datetime', None))
     if getattr(report, 'ignore_a12_to_a16', None) is False:
         values = [
@@ -347,7 +373,15 @@ def _dcx(tags, report, key):
         numbers = [float(value) for value in values if isinstance(value, (int, float))]
         if len(numbers) == len(values) and all(math.isfinite(value) for value in numbers):
             lat, lon, major, minor, azimuth = numbers
-            tags.point('ellipse', lat, lon, 5, f'{major:g}', f'{minor:g}', f'{azimuth:g}')
+            tags.point(
+                'ellipse',
+                lat,
+                lon,
+                5,
+                decimal_text(major, AXIS_PLACES),
+                decimal_text(minor, AXIS_PLACES),
+                decimal_text(azimuth, AZIMUTH_PLACES),
+            )
     if type(report) in (dcx.LAlert, dcx.MTInfo) and getattr(report, 'ignore_ex1', None) is False:
         _jis_area(tags, _int(camf.ex1), prefectures=True)
     if type(report) is dcx.JAlert and getattr(report, 'ignore_ex8_to_ex9', None) is False:

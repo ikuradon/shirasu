@@ -54,6 +54,11 @@ if Path('/app/shirasu/reports/publication.py').is_file():
 else:
  def message_hashtags(message):
   return ()
+# Receivers with this module sign v1 machine-readable tags after the shown ones.
+if Path('/app/shirasu/reports/tags.py').is_file():
+ from shirasu.reports.tags import report_tags
+else:
+ report_tags = None
 
 NMEA = {
  'webp': '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05',
@@ -64,7 +69,9 @@ assert settings.state_path == '/data/shirasu.sqlite3'
 assert settings.gpsd_host == '127.0.0.1' and settings.gpsd_port == 9
 assert settings.relay_urls == 'ws://127.0.0.1:9'
 
-def events():
+def events(fresh=None):
+ # fresh: {event_id: report} this image has just signed; their machine tags must be exactly v1's.
+ fresh = fresh or {}
  result = {}
  for row in read_history(settings.state_path, limit=20)['events']:
   event = Event.from_json(row['event_json'])
@@ -74,9 +81,13 @@ def events():
   assert len(tags) == 1
   shown = [['t', value] for value in message_hashtags(raw['content'])] + tags
   assert raw['tags'][:len(shown)] == shown
-  # Receivers with shirasu/reports/tags.py follow them with machine-readable tags.
   rest = raw['tags'][len(shown):]
-  assert not rest or (Path('/app/shirasu/reports/tags.py').is_file() and rest[0][0] == 'shirasu')
+  if row['event_id'] in fresh:
+   expected = [] if report_tags is None else report_tags((fresh[row['event_id']],))
+   assert rest == expected and (report_tags is None or rest[0] == ['shirasu', '1'])
+  else:
+   # Saved earlier, perhaps by an older receiver: without machine tags, or with them.
+   assert not rest or (report_tags is not None and rest[0] == ['shirasu', '1'])
   fields = {field.split(' ', 1)[0]: field.split(' ', 1)[1] for field in tags[0][1:]}
   assert fields['url'] in raw['content'] and fields['alt']
   result[row['event_id']] = {
@@ -102,11 +113,15 @@ async def seed(name):
    assert result == 'queued'
  finally:
   await client.close()
+ return report
 
 mode = sys.argv[1]
 if mode == 'seed':
- asyncio.run(seed(sys.argv[2]))
- result = events()
+ before = set(events())
+ report = asyncio.run(seed(sys.argv[2]))
+ new = set(events()) - before
+ assert len(new) == 1
+ result = events({new.pop(): report})
 elif mode == 'events':
  result = events()
 elif mode == 'status':
