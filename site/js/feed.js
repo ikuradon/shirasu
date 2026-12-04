@@ -52,15 +52,17 @@ export class Feed {
  * events than the limit is the real end. A full page continues from its oldest verified
  * post; a full page without one cannot move on and is an error (try again). When every
  * post of a full page is in the second `until`, more of that second may lie beyond the
- * relay's limit: the page steps one second back and reports that second as `skipped`
- * (shown as not fully loaded) instead of passing over it silently.
+ * page. A smaller page than `maxLimit` (the relay's cap) asks again for the same `until`
+ * with `retry: maxLimit`. Only a page of `maxLimit` steps one second back and reports that
+ * second as `skipped` (possibly not fully loaded) instead of passing over it silently.
  */
-export function nextPage({ until, limit, end, times, count = times.length }) {
-  const result = (fields) => ({ until, done: false, error: false, skipped: null, ...fields });
+export function nextPage({ until, limit, end, times, count = times.length, maxLimit = limit }) {
+  const result = (fields) => ({ until, done: false, error: false, skipped: null, retry: null, ...fields });
   if (end !== 'eose') return result({ error: true });
   if (count < limit) return result({ until: times.length ? Math.min(until, ...times) : until, done: true });
   if (!times.length) return result({ error: true });
   const oldest = Math.min(...times);
   if (oldest < until) return result({ until: oldest });
+  if (limit < maxLimit) return result({ retry: maxLimit });
   return result({ until: until - 1, skipped: until });
 }
