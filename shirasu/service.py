@@ -237,6 +237,11 @@ def settings_fingerprint(settings):
     return [f'{name}={value}' for name, value in lines.items()]
 
 
+def machine_event_tags(values):
+    """SDK tags for the machine-readable tags of shirasu/reports/tags.py."""
+    return [Tag.parse(list(value)) for value in values]
+
+
 class Nostr:
     def __init__(self, secret_key, relay_urls):
         self.keys = nostr_keys(secret_key)
@@ -257,8 +262,8 @@ class Nostr:
                 raise ValueError('Unsupported image MIME type')
             alt = image_alt if isinstance(image_alt, str) and image_alt.strip() else DEFAULT_IMAGE_ALT
             tags.append(Tag.parse(['imeta', f'url {image_url}', 'm ' + image_mime, 'alt ' + alt]))
-        # Machine-readable tags (shirasu/reports/tags.py) follow the hashtags and image.
-        tags.extend(Tag.parse(list(tag)) for tag in machine_tags)
+        # Machine-readable tags follow the hashtags and image: SDK tags from machine_event_tags().
+        tags.extend(machine_tags)
         return builder.tags(tags).finalize(self.keys)
 
     def build_status_event(self, content):
@@ -340,9 +345,12 @@ class Service:
         self.state['last_signing_error'] = None
 
     def _machine_tags(self, make):
-        """Machine-readable tags, or none: a failure must never stop or change the readable post."""
+        """SDK machine-readable tags, or none if making or converting them fails.
+
+        The post is then signed as before them, with its text, hashtags and image unchanged.
+        """
         try:
-            return make()
+            return machine_event_tags(make())
         except Exception as error:
             self._count('tag_failures')
             logger.warning('Machine tags unavailable: %s; publishing without them', type(error).__name__)
@@ -415,16 +423,16 @@ class Service:
         self.state['last_queued'] = now
         self.wake.set()
 
-    def _summarize(self, collector, batch, summary, entries, single, label, now, tags):
+    def _summarize(self, collector, batch, summary, entries, single, label, now, tags, row_tags):
         """Queue a collection summary, as text if only its image fails.
 
-        ``tags`` makes the summary's machine tags; called with a saved row, those of that report alone.
+        ``tags()`` makes the summary's machine tags and ``row_tags(row)`` those of one saved report.
         """
         try:
             message = summary()
         except Exception:
             logger.exception('%s summary failed; publishing reports one by one', label)
-            self._fail_batch(collector, batch, single, label, now, tags)
+            self._fail_batch(collector, batch, single, label, now, row_tags)
             return
         machine_tags = self._machine_tags(tags)
         try:
@@ -613,7 +621,8 @@ class Service:
                 lambda row: nankai_page_message(batch, row['page'], row['text'], row['nmea']),
                 'Nankai',
                 now,
-                lambda row=None: nankai_tags(batch, batch.report_keys if row is None else (row['report_key'],)),
+                lambda: nankai_tags(batch, batch.report_keys),
+                lambda row: nankai_tags(batch, (row['report_key'],)),
             )
 
     def _summarize_typhoons(self, typhoons):
@@ -632,7 +641,8 @@ class Service:
                 lambda row: self._text(_saved_report(row)),
                 'typhoon',
                 self.clock(),
-                lambda row=None: report_tags(batch.reports if row is None else (_saved_report(row),)),
+                lambda: report_tags(batch.reports),
+                lambda row: report_tags((_saved_report(row),)),
             )
 
     async def _send(self, record, event):
