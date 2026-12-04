@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import tempfile
 import unittest
 
 from shirasu.reports import tags
@@ -60,6 +61,42 @@ class SiteMapCodeTests(unittest.TestCase):
         for groups in ({'12000': [12030]}, {'12000': []}):
             with self.subTest(groups=groups), self.assertRaises(ValueError):
                 builder.normalize_groups(groups, 'weather', codes)
+
+    def test_installing_replaces_only_the_previous_generated_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            staged, output = root / 'staged', root / 'out'
+            (staged / 'city').mkdir(parents=True)
+            for name in ('base.json', 'city/01.json', 'manifest.json'):
+                (staged / name).write_text('new ' + name, encoding='utf-8')
+            # A directory that is not map data is never touched.
+            output.mkdir()
+            (output / 'keep.txt').write_text('mine', encoding='utf-8')
+            with self.assertRaises(SystemExit):
+                builder._install(staged, output)
+            self.assertEqual(sorted(p.name for p in output.iterdir()), ['keep.txt'])
+            # Previous map data: the files its manifest lists go, anything else stays.
+            (output / 'city').mkdir()
+            for name in ('flood.json', 'city/02.json'):
+                (output / name).write_text('old', encoding='utf-8')
+            (output / 'manifest.json').write_text(
+                json.dumps({'files': {'flood.json': {}, 'city/02.json': {}}}), encoding='utf-8'
+            )
+            builder._install(staged, output)
+            files = sorted(p.relative_to(output).as_posix() for p in output.rglob('*') if p.is_file())
+            self.assertEqual(files, ['base.json', 'city/01.json', 'keep.txt', 'manifest.json'])
+            self.assertEqual((output / 'base.json').read_text(encoding='utf-8'), 'new base.json')
+            # A manifest naming a file outside the output is refused.
+            (output / 'manifest.json').write_text(json.dumps({'files': {'../x.json': {}}}), encoding='utf-8')
+            with self.assertRaises(SystemExit):
+                builder._install(staged, output)
+            self.assertTrue((output / 'keep.txt').exists())
+
+    def test_the_flood_rivers_are_optional_and_off_by_default(self):
+        manifest = json.loads((ROOT / 'site/map/manifest.json').read_text(encoding='utf-8'))
+        self.assertIs(manifest['settings']['flood'], False)
+        self.assertNotIn('flood.json', manifest['files'])
+        self.assertFalse((ROOT / 'site/map/flood.json').exists())
 
     def test_the_committed_data_was_made_from_the_vendored_sources(self):
         manifest = json.loads((ROOT / 'site/map/manifest.json').read_text(encoding='utf-8'))

@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Build the site's map data (site/map/) from the vendored JMA and Natural Earth areas.
 
-The areas are simplified with mapshaper (a development tool only; node and npx
-fetch the pinned version once). Every area code is first written as the
+The areas are simplified with mapshaper, a development tool pinned with its
+dependencies in tools/assets/site-map (npm ci --prefix tools/assets/site-map). Every area code is first written as the
 receiver's v1 tags write it (docs/specification.md「書式 v1」): municipalities and
 DCX wards with seven digits, weather areas with six, flood rivers with twelve,
 every other code as plain decimal. A code that two areas would share after this
-is an error. The output is committed; tests check it without mapshaper.
+is an error, and so is an area lost by simplification. Everything is made and
+checked in a temporary directory first; only then are the previous generated
+files (those its manifest lists) replaced. --check builds afresh and compares.
 
-usage (from anywhere): python3 tools/assets/prepare_site_map.py
+The flood rivers are an optional layer (--with-flood), off by default: their
+redistribution is not confirmed yet (vendor/jma/preview/FLOOD_NOTICE.txt).
+
+usage (from anywhere): python3 tools/assets/prepare_site_map.py [--check] [--with-flood]
 """
 
 import argparse
@@ -25,6 +30,9 @@ import zlib
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / 'site' / 'map'
 MAPSHAPER = 'mapshaper@0.6.121'
+# The development tools, pinned with their dependencies (package-lock.json).
+TOOLS = ROOT / 'tools' / 'assets' / 'site-map'
+MAPSHAPER_BIN = TOOLS / 'node_modules' / '.bin' / 'mapshaper'
 # The same widths as shirasu/reports/tags.py (CODE_WIDTHS); other systems are plain decimal.
 CODE_WIDTHS = {'city': 7, 'weather': 6, 'flood': 12}
 QUANTIZATION = '1e5'
@@ -105,11 +113,13 @@ def _sha256(path):
 
 
 def _mapshaper(*arguments):
-    subprocess.run(['npx', '--yes', MAPSHAPER, *map(str, arguments)], check=True)
+    if not MAPSHAPER_BIN.is_file():
+        raise SystemExit(f'mapshaper is not installed: run npm ci --prefix {TOOLS.relative_to(ROOT)}')
+    subprocess.run([str(MAPSHAPER_BIN), '-quiet', *map(str, arguments)], check=True)
 
 
-def build(output=OUTPUT):
-    output = Path(output)
+def _stage(output, *, flood=False):
+    """Write every file of the map data into the empty directory ``output``; returns the manifest."""
     with tempfile.TemporaryDirectory(prefix='shirasu-site-map-') as directory:
         source = Path(directory)
         layers, padded, city_codes = {}, {}, {}
@@ -125,103 +135,39 @@ def build(output=OUTPUT):
         land = {'type': 'FeatureCollection', 'features': _load(LAND)['features']}
         (source / 'land.geojson').write_text(json.dumps(land), encoding='utf-8')
 
-        if output.exists():
-            shutil.rmtree(output)
         (output / 'city').mkdir(parents=True)
         simplify = ['-simplify', AREA_SIMPLIFY, 'weighted', 'keep-shapes', 'planar']
         islands = ['-filter-islands', 'min-area=4km2', 'remove-empty']
+        fields = ['-filter-fields', 'code,name']
         topo = ['format=topojson', f'quantization={QUANTIZATION}']
         # Prefectures, EEW and weather areas in one topology share their borders.
+        names = ('prefectures', 'eew', 'weather')
         _mapshaper(
-            '-i',
-            *(source / f'{name}.geojson' for name in ('prefectures', 'eew', 'weather')),
-            'combine-files',
-            *simplify,
-            *islands,
-            '-filter-fields',
-            'code,name',
-            '-o',
-            output / 'base.json',
-            *topo,
-        )
-        _mapshaper(
-            '-i',
-            source / 'marine.geojson',
-            *simplify,
-            *islands,
-            '-filter-fields',
-            'code,name',
-            '-o',
-            output / 'marine.json',
-            *topo,
-        )
+            '-i', *(source / f'{name}.geojson' for name in names), 'combine-files',
+            *simplify, *islands, *fields, '-o', output / 'base.json', *topo,
+        )  # fmt: skip
+        _mapshaper('-i', source / 'marine.geojson', *simplify, *islands, *fields, '-o', output / 'marine.json', *topo)
         # Tsunami coasts are small (120 KB) and include short island coasts that simplification would drop.
+        _mapshaper('-i', source / 'tsunami.geojson', *fields, '-o', output / 'tsunami.json', *topo)
+        if flood:
+            # Optional: the river data's redistribution is not yet confirmed (vendor/jma/preview/FLOOD_NOTICE.txt).
+            _mapshaper(
+                '-i', source / 'flood.geojson', '-simplify', '10%', 'weighted', 'planar',
+                *fields, '-o', output / 'flood.json', *topo,
+            )  # fmt: skip
         _mapshaper(
-            '-i',
-            source / 'tsunami.geojson',
-            '-filter-fields',
-            'code,name',
-            '-o',
-            output / 'tsunami.json',
-            *topo,
-        )
-        _mapshaper(
-            '-i',
-            source / 'flood.geojson',
-            '-simplify',
-            '10%',
-            'weighted',
-            'planar',
-            '-filter-fields',
-            'code,name',
-            '-o',
-            output / 'flood.json',
-            *topo,
-        )
-        _mapshaper(
-            '-i',
-            source / 'land.geojson',
-            'name=land',
-            '-clip',
-            'bbox=118,18,156,50',
-            '-simplify',
-            '0.5%',
-            'weighted',
-            'planar',
-            '-filter-islands',
-            'min-area=20km2',
-            'remove-empty',
-            '-o',
-            output / 'land.json',
-            'format=topojson',
-            'quantization=1e4',
-        )
+            '-i', source / 'land.geojson', 'name=land', '-clip', 'bbox=118,18,156,50',
+            '-simplify', '0.5%', 'weighted', 'planar', '-filter-islands', 'min-area=20km2', 'remove-empty',
+            '-o', output / 'land.json', 'format=topojson', 'quantization=1e4',
+        )  # fmt: skip
         # Municipalities and DCX wards of one prefecture per file, read only when a post names them.
         _mapshaper(
-            '-i',
-            source / 'municipalities.geojson',
-            source / 'wards.geojson',
-            'combine-files',
-            '-merge-layers',
-            'force',
-            'name=city',
-            '-simplify',
-            CITY_SIMPLIFY,
-            'weighted',
-            'keep-shapes',
-            'planar',
-            '-filter-islands',
-            'min-area=1km2',
-            'remove-empty',
-            '-filter-fields',
-            'code,name,pref',
-            '-split',
-            'pref',
-            '-o',
-            output / 'city/',
-            *topo,
-            'singles',
-        )
+            '-i', source / 'municipalities.geojson', source / 'wards.geojson', 'combine-files',
+            '-merge-layers', 'force', 'name=city',
+            '-simplify', CITY_SIMPLIFY, 'weighted', 'keep-shapes', 'planar',
+            '-filter-islands', 'min-area=1km2', 'remove-empty', '-filter-fields', 'code,name,pref',
+            '-split', 'pref', '-o', output / 'city/', *topo, 'singles',
+        )  # fmt: skip
         for path in sorted((output / 'city').glob('*.json')):
             topology = json.loads(path.read_text(encoding='utf-8'))
             ((name, layer),) = topology['objects'].items()
@@ -231,6 +177,8 @@ def build(output=OUTPUT):
             path.unlink()
             _write(output / 'city' / f'{int(name):02d}.json', topology)
 
+    if not flood:
+        layers.pop('flood')
     _check(output, layers)
     groups = {}
     for system, (path, key) in GROUPS.items():
@@ -247,7 +195,8 @@ def build(output=OUTPUT):
     }
     _write(output / 'volcano.json', dict(sorted(volcanoes.items(), key=lambda item: int(item[0]))))
 
-    sources = sorted({path for path, _ in SOURCES.values()} | {LAND, VOLCANOES} | {path for path, _ in GROUPS.values()})
+    used = [path for layer, (path, _) in SOURCES.items() if layer != 'flood' or flood]
+    sources = sorted({*used, LAND, VOLCANOES} | {path for path, _ in GROUPS.values()})
     files = {
         path.relative_to(output).as_posix(): {'sha256': _sha256(path), 'bytes': path.stat().st_size}
         for path in sorted(output.rglob('*.json'))
@@ -260,6 +209,7 @@ def build(output=OUTPUT):
             'city_simplify': CITY_SIMPLIFY,
             'quantization': QUANTIZATION,
             'code_widths': CODE_WIDTHS,
+            'flood': flood,
         },
         'sources': {path: _sha256(ROOT / path) for path in sources},
         'padded_codes': padded,
@@ -270,6 +220,56 @@ def build(output=OUTPUT):
     return manifest
 
 
+def _files(directory):
+    return {path.relative_to(directory).as_posix() for path in directory.rglob('*') if path.is_file()}
+
+
+def _install(staged, output):
+    """Replace the previous map data in ``output`` with the staged files; nothing else is removed."""
+    previous = set()
+    if output.exists():
+        manifest = output / 'manifest.json'
+        if not manifest.is_file():
+            if any(output.iterdir()):
+                raise SystemExit(f'{output} is not map data (no manifest.json): not replacing it')
+        else:
+            previous = {*json.loads(manifest.read_text(encoding='utf-8'))['files'], 'manifest.json'}
+    # Check every name before removing any.
+    for name in sorted(previous):
+        if Path(name).is_absolute() or '..' in Path(name).parts or (output / name).is_symlink():
+            raise SystemExit(f'Unexpected file in the previous manifest: {name}')
+    for name in sorted(previous):
+        (output / name).unlink(missing_ok=True)
+    for name in sorted(_files(staged)):
+        target = output / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(staged / name, target)
+    for directory in sorted({(output / name).parent for name in previous}, reverse=True):
+        if directory != output and directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+
+
+def build(output=OUTPUT, *, flood=False, check=False):
+    """Make the map data in a temporary directory, verify it, then install it (or compare with ``output``)."""
+    output = Path(output)
+    with tempfile.TemporaryDirectory(prefix='shirasu-site-map-out-') as directory:
+        staged = Path(directory) / 'map'
+        manifest = _stage(staged, flood=flood)
+        if check:
+            differ = sorted(
+                name
+                for name in _files(staged) | _files(output)
+                if not (output / name).is_file()
+                or not (staged / name).is_file()
+                or (output / name).read_bytes() != (staged / name).read_bytes()
+            )
+            if differ:
+                raise SystemExit('The committed map data differs from a fresh build: ' + ', '.join(differ[:10]))
+        else:
+            _install(staged, output)
+    return manifest
+
+
 def _check(output, layers):
     """Every source area is in the output with a shape: simplification must not drop one."""
     found = {}
@@ -277,7 +277,7 @@ def _check(output, layers):
         (output / 'base.json', None),
         (output / 'marine.json', 'marine'),
         (output / 'tsunami.json', 'tsunami'),
-        (output / 'flood.json', 'flood'),
+        *([(output / 'flood.json', 'flood')] if 'flood' in layers else []),
         *((path, 'city') for path in sorted((output / 'city').glob('*.json'))),
     ]
     for path, layer in files:
@@ -303,8 +303,10 @@ def _write(path, value, indent=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--with-flood', action='store_true', help='also write the flood rivers (not distributed yet)')
+    parser.add_argument('--check', action='store_true', help='build afresh and compare with --output; change nothing')
     args = parser.parse_args(argv)
-    manifest = build(args.output)
+    manifest = build(args.output, flood=args.with_flood, check=args.check)
     total = sum(item['bytes'] for item in manifest['files'].values())
     print(
         f'wrote {len(manifest["files"])} files, {total} bytes, padded codes {manifest["padded_codes"]}', file=sys.stderr
