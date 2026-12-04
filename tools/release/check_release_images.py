@@ -193,14 +193,11 @@ def _png_response(response, dimensions):
 
 
 def logo_only(v5_png, v6_data, expected_format):
-    """Require that a v6 image is the v5 image, with the logo over it or without it.
+    """Require that a v6 image is the v5 image with the logo over it, and nothing else.
 
-    Returns whether the logo is there. v6 leaves it out where something visible
-    reaches the corner (a cancellation card over a map): the image then has
-    v5's pixels exactly. Otherwise pixels outside the logo's square must be
-    identical, and inside it the image is the logo composited over v5,
-    allowing 1 per channel for the rounding of matplotlib's blending
-    (Pillow's alpha_composite rounds differently).
+    Pixels outside the logo's square must be identical. Inside it, the image
+    is the logo composited over v5, allowing 1 per channel for the rounding
+    of matplotlib's blending (Pillow's alpha_composite rounds differently).
     Uses the artifact's own render_v6 for the position and the logo file.
     """
     import numpy as np
@@ -218,8 +215,6 @@ def logo_only(v5_png, v6_data, expected_format):
     outside = np.ones(before.shape[:2], dtype=bool)
     outside[box] = False
     _require((after[outside] == before[outside]).all(), 'v6 changed pixels outside the logo')
-    if (after[box] == before[box]).all():
-        return False
     difference = np.abs(after[box].astype(int) - np.asarray(expected)[box].astype(int))
     _require(difference.max() <= 1, 'v6 logo differs from the logo over v5')
     return True
@@ -557,17 +552,12 @@ def _check_v6(app, protocol, attachments, bodies, images):
             print(f'v6 {row["case"]} / {row["number"]}', flush=True)
             response = _request(app, v6_path)
             image = _png_response(response, (1920, 1080))
-            logo = logo_only(bodies[path], response['body'], 'PNG')
+            logo_only(bodies[path], response['body'], 'PNG')
             name = f'v6-{row["case"]}-{row["number"]:02d}.png'
             (images / name).write_bytes(response['body'])
-            checked[v6_path] = {'path': images.name + '/' + name, 'logo': logo, **image}
+            checked[v6_path] = {'path': images.name + '/' + name, **image}
         posts.append({'case': row['case'], 'number': row['number'], 'url': ORIGIN + v6_path, 'image': checked[v6_path]})
-    _require(any(image['logo'] for image in checked.values()), 'No v6 image has the logo')
-    return {
-        'posts': posts,
-        'distinct_images': len(checked),
-        'without_logo': sorted(row['case'] for row in posts if not row['image']['logo']),
-    }
+    return {'posts': posts, 'distinct_images': len(checked)}
 
 
 def check_candidate(bundle, events, legacy_result, output):
