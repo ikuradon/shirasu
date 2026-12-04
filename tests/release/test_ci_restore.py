@@ -137,25 +137,30 @@ class RestoreReleaseTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 release.validate_receipt(changed, self.raw)
 
+    def retain(self, schema):
+        """Make the fixture hold exactly the files (and profile) of a retained schema."""
+        retained = candidate._names(schema_version=schema)
+        for name in set(self.manifest['files']) - retained:
+            (self.fixture / name).unlink(missing_ok=True)
+        # A current-only folder (such as images/assets) is not in the old release.
+        for path in sorted(self.fixture.rglob('*'), reverse=True):
+            if path.is_dir() and not any(path.iterdir()):
+                path.rmdir()
+        # Earlier runs may have removed files that this schema retains.
+        for name in retained:
+            path = self.fixture / name
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(('fixture ' + name).encode())
+            if name.endswith(('/image_versions.py', '/shirasu/images/versions.py')):
+                path.write_text(candidate.candidate_profile(schema))
+        return retained
+
     def test_retained_candidate_schemas_restore_without_adding_current_modules(self):
         # Schema 5 first: the older schemas leave files it does not retain.
         for schema in (5, 1, 2, 3):
             with self.subTest(schema=schema):
-                retained = candidate._names(schema_version=schema)
-                for name in set(self.manifest['files']) - retained:
-                    (self.fixture / name).unlink(missing_ok=True)
-                # A current-only folder (such as images/assets) is not in the old release.
-                for path in sorted(self.fixture.rglob('*'), reverse=True):
-                    if path.is_dir() and not any(path.iterdir()):
-                        path.rmdir()
-                # Earlier runs may have removed files that this schema retains.
-                for name in retained:
-                    path = self.fixture / name
-                    if not path.exists():
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        path.write_bytes(('fixture ' + name).encode())
-                    if name.endswith(('/image_versions.py', '/shirasu/images/versions.py')):
-                        path.write_text(candidate.candidate_profile(schema))
+                retained = self.retain(schema)
                 manifest = {
                     **self.manifest,
                     'schema_version': schema,
