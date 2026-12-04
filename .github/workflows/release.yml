@@ -60,6 +60,9 @@ jobs:
           fetch-depth: 0
       - name: Build and check images on amd64
         uses: ./.github/actions/check-images
+        with:
+          # Releases check every v6 image; pull requests a sample.
+          full-v6: 'true'
       - name: Save the checked renderer image
         id: save
         shell: bash
@@ -101,6 +104,7 @@ jobs:
         with:
           # The image bytes baseline is amd64; renderer-amd64 compares it.
           compare-image-bytes: 'false'
+          full-v6: 'true'
       - name: Download the checked amd64 renderer image
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

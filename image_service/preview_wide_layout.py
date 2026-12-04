@@ -4,15 +4,18 @@ The right panel holds received values. The locator belongs to the map, with a
 reserved box that cannot cover the geometry used to fit the main viewport.
 """
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import math
 
+from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import PathPatch, Rectangle
 from matplotlib.path import Path
 from matplotlib.text import Text
+from matplotlib.transforms import Bbox
 import numpy as np
 
 from image_service import map_base_v3 as terrain
@@ -32,6 +35,12 @@ BODY = (0.04, 0.11, 0.71, 0.76)
 LOCATOR_BODY = (0.04, 0.11, 0.55, 0.76)
 OBSTACLES = ((0, 0.78, PANEL_X, 1), (0, 0, PANEL_X, 0.055), (0.745, 0, 1, 1))
 CREDIT = '情報・区域：気象庁（加工） / 受信：みちびき / 地形：Natural Earth'
+# A corner kept clear while a v6 image is drawn (render_v6 sets it to its logo
+# and margin, as figure fractions left, bottom, right, top). Unset for v5,
+# whose layout it never changes. The sidebar ends above it, a cancellation
+# map's locator moves up past it, place names avoid it, and validate()
+# refuses a layout that still reaches it.
+RESERVED_CORNER = ContextVar('reserved_corner', default=None)
 
 
 @dataclass(frozen=True)
@@ -201,7 +210,8 @@ def sidebar(fig, heading, rows=(), *, intro=(), metrics=(), footnote=None):
     top = 0.929 * HEIGHT
     heading_height = len(heading_lines) * 40
     available = top - heading_height - 0.055 * HEIGHT
-    blocks = None
+    corner = RESERVED_CORNER.get()
+    blocks, fitting = None, []
     for size in (18, 17, 16, 15, 14):
         candidate = []
         step = size * DPI / 72 * 1.24
@@ -250,31 +260,60 @@ def sidebar(fig, heading, rows=(), *, intro=(), metrics=(), footnote=None):
             for line in _wrap(fig, footnote, 13, width):
                 candidate.append(('line', line, 13, MUTED, False, None, 27, None))
         if sum(block[6] for block in candidate) <= available:
-            blocks = candidate
-            break
+            if corner is None:
+                blocks = candidate
+                break
+            fitting.append(candidate)
+    if corner is not None:
+        # v6: the largest text that also ends above the reserved corner.
+        square = Bbox.from_extents(*corner).transformed(fig.transFigure)
+        for candidate in fitting:
+            drawn = _draw_sidebar(fig, heading_lines, candidate, top)
+            renderer = fig.canvas.get_renderer()
+            if not any(_extent(artist, renderer).overlaps(square) for artist in drawn):
+                return
+            for artist in drawn:
+                artist.remove()
     if blocks is None:
         raise ValueError('Complete sidebar does not fit')
+    _draw_sidebar(fig, heading_lines, blocks, top)
+
+
+def _extent(artist, renderer):
+    extent = artist.get_window_extent(renderer)
+    if isinstance(artist, Text) and artist.get_bbox_patch() is not None:
+        # The box (pad .13 em) is placed only when drawn.
+        extent = extent.padded(0.2 * artist.get_fontsize() * DPI / 72)
+    return extent
+
+
+def _draw_sidebar(fig, heading_lines, blocks, top):
+    drawn = []
     y = top
     for line in heading_lines:
-        text(fig, PANEL_LEFT, y / HEIGHT, line, 21, bold=True, va='top', gid='wide-sidebar-heading')
+        drawn.append(text(fig, PANEL_LEFT, y / HEIGHT, line, 21, bold=True, va='top', gid='wide-sidebar-heading'))
         y -= 40
     for kind, value, size, color, bold, style, height, identity in blocks:
         if kind == 'gap':
             y -= height
             continue
         if kind == 'title':
-            _rect(
-                fig,
-                PANEL_LEFT - 0.004,
-                (y - height + 5) / HEIGHT,
-                PANEL_RIGHT - PANEL_LEFT + 0.004,
-                height / HEIGHT,
-                '#9ba4ac',
-                alpha=0.10,
-                zorder=22,
+            drawn.append(
+                _rect(
+                    fig,
+                    PANEL_LEFT - 0.004,
+                    (y - height + 5) / HEIGHT,
+                    PANEL_RIGHT - PANEL_LEFT + 0.004,
+                    height / HEIGHT,
+                    '#9ba4ac',
+                    alpha=0.10,
+                    zorder=22,
+                )
             )
         if kind == 'metric':
-            _rect(fig, PANEL_LEFT, (y - height + 8) / HEIGHT, 0.0035, (height - 10) / HEIGHT, '#ff913e', zorder=22)
+            drawn.append(
+                _rect(fig, PANEL_LEFT, (y - height + 8) / HEIGHT, 0.0035, (height - 10) / HEIGHT, '#ff913e', zorder=22)
+            )
         label = text(
             fig,
             PANEL_RIGHT if kind == 'metric' else PANEL_LEFT + 0.005,
@@ -288,11 +327,13 @@ def sidebar(fig, heading, rows=(), *, intro=(), metrics=(), footnote=None):
             gid=identity or ('wide-hazard' if style else 'wide-sidebar'),
         )
         label._wide_sidebar = True
+        drawn.append(label)
         if style:
             label.set_bbox(
                 dict(facecolor=style.background, edgecolor=style.edge, linewidth=1.1, boxstyle='square,pad=.13')
             )
         y -= height
+    return drawn
 
 
 def _limits(sequences, rectangle, *, minimum=4.0, position=(0, 0, 1, 1)):
@@ -469,3 +510,57 @@ def validate(fig):
             )
             if box.overlaps(other_box):
                 raise ValueError('Presentation text overlaps')
+    check_corner(fig)
+
+
+def check_corner(fig):
+    """Refuse a v6 layout that leaves something visible in the reserved corner.
+
+    Background may show there: the figure, the right panel, a cancellation
+    card's veil and the main map's land and sea. Text, the locator, legends,
+    and anything the panel does not cover may not.
+    """
+    corner = RESERVED_CORNER.get()
+    if corner is None:
+        return
+    renderer = fig.canvas.get_renderer()
+    square = Bbox.from_extents(*corner).transformed(fig.transFigure)
+    if corner_artists(fig, renderer, square):
+        raise ValueError('Presentation reaches the logo corner')
+
+
+def corner_artists(fig, renderer, square):
+    """The visible artists in ``square`` (display pixels) that are not background."""
+
+    def contains(artist):
+        extent = artist.get_window_extent(renderer)
+        return extent.contains(square.x0, square.y0) and extent.contains(square.x1, square.y1)
+
+    covers = [
+        patch
+        for patch in fig.patches + fig.artists
+        if isinstance(patch, Rectangle) and patch.get_visible() and contains(patch)
+    ]
+    # The panel is 90 % opaque: what lies below it shows only faintly.
+    panels = [patch for patch in covers if patch.get_zorder() == 20 and (patch.get_alpha() or 1) >= 0.9]
+    found = []
+    for artist in (*fig.axes, *fig.artists, *fig.lines, *fig.patches, *fig.texts, *fig.images, *fig.legends):
+        if not artist.get_visible() or artist in covers:
+            continue
+        if panels and artist.get_zorder() < 20:
+            continue
+        if getattr(artist, '_wide_map_view', None) is not None:
+            # The main map is background; its own labels are not.
+            found.extend(
+                label
+                for label in (*artist.texts, *artist.artists)
+                if label.get_visible() and label.get_window_extent(renderer).overlaps(square)
+            )
+            continue
+        extent = artist.get_window_extent(renderer)
+        if isinstance(artist, Axes) and not extent.overlaps(square):
+            # Axes can draw labels outside their frame.
+            extent = artist.get_tightbbox(renderer) or extent
+        if extent.overlaps(square):
+            found.append(artist)
+    return found

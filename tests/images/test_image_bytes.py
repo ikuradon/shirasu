@@ -1,5 +1,11 @@
 """Published URLs must keep returning the same bytes: v1-v6 PNG and v5-v6 w1.
 
+v6 is v5 with the logo, so pull requests compare it on a sample (v6_sample):
+one case per category, a long legend, the cancellations over a map (their
+locator moves up for the logo) and the synthetic edges. Releases set
+SHIRASU_ALL_V6_IMAGE_BYTES=1 and compare every v6 image; the baseline always
+holds all of them.
+
 The SHA-256 baseline is recorded on amd64, the architecture of the image
 service in production; arm64 renders some of these images differently.
 CI sets SHIRASU_REQUIRE_IMAGE_BYTES=1 on its amd64 jobs, so a missing
@@ -34,6 +40,7 @@ if HAS_RENDERER:
 
 AMD64 = platform.machine() == 'x86_64'
 REQUIRED = os.environ.get('SHIRASU_REQUIRE_IMAGE_BYTES') == '1'
+ALL_V6 = os.environ.get('SHIRASU_ALL_V6_IMAGE_BYTES') == '1'
 BASELINE = Path(__file__).with_name('image_bytes_amd64.json')
 # One gallery case per report category, plus releases and cancellations.
 CASES = (
@@ -120,7 +127,19 @@ def _hash(draw, records):
         return 'error:' + type(error).__name__
 
 
-def image_hashes():
+def v6_sample():
+    return (
+        *CASES,
+        'gallery-weather-many',
+        'gallery-weather-cancel-area',
+        'gallery-weather-cancel-reference',
+        'gallery-dcx-wards',
+        'edge-dateline-typhoon',
+        'edge-unknown-weather-region',
+    )
+
+
+def image_hashes(*, all_v6=True):
     renderers = {
         'v1/png': lambda r: render.render(r).png,
         'v2/png': lambda r: render_v2.render(r).png,
@@ -131,10 +150,11 @@ def image_hashes():
         'v6/png': lambda r: render_v6.render(r).png,
         'v6/w1': lambda r: render_v6.render_webp(r).data,
     }
-    result = {}
+    result, sample = {}, set(v6_sample())
     for slug, records in cases().items():
         for name, draw in renderers.items():
-            result[f'{name}/{slug}'] = _hash(draw, records)
+            if all_v6 or not name.startswith('v6/') or slug in sample:
+                result[f'{name}/{slug}'] = _hash(draw, records)
     return result
 
 
@@ -144,7 +164,15 @@ class ImageBytesTests(unittest.TestCase):
 
     def test_published_versions_render_the_recorded_bytes(self):
         self.assertTrue(HAS_RENDERER and AMD64, 'Image bytes are compared with the renderer on amd64 only')
-        expected, actual = json.loads(BASELINE.read_text()), image_hashes()
+        expected, actual = json.loads(BASELINE.read_text()), image_hashes(all_v6=ALL_V6)
+        if not ALL_V6:
+            # The baseline keeps every v6 image; a pull request compares the sample.
+            sample = set(v6_sample())
+            expected = {
+                key: value
+                for key, value in expected.items()
+                if not key.startswith('v6/') or key.split('/', 2)[2] in sample
+            }
         changed = {
             key: {'expected': expected.get(key), 'actual': actual.get(key)}
             for key in expected.keys() | actual.keys()

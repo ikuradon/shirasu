@@ -58,6 +58,15 @@ def event_details(modules, event, text, entries, publisher):
     return {'event': json.loads(event.as_json()), 'url': url, 'alt': alt}
 
 
+V6_RECEIVER_CASE = 'nankai-advisory'
+
+
+def _case(slug):
+    from tools.preview.gallery_catalog import load_cases
+
+    return next(case for case in load_cases() if case.slug == slug)
+
+
 def check_receiver(bundle, output):
     from tools.release.prepare_release_candidate import verify_bundle
 
@@ -84,7 +93,7 @@ def check_receiver(bundle, output):
                 'SHIRASU_IMAGE_KEY_ID': KEY_ID,
                 'SHIRASU_IMAGE_SIGNING_KEY': KEY.hex(),
                 'SHIRASU_IMAGE_VERSION': version,
-                'SHIRASU_IMAGE_ENCODING': 'w1' if version == 'v5' else 'png',
+                'SHIRASU_IMAGE_ENCODING': 'w1' if version in ('v5', 'v6') else 'png',
             }
         )
 
@@ -95,8 +104,16 @@ def check_receiver(bundle, output):
         patch.object(receiver, 'event_details', event_details),
     ):
         result = asyncio.run(receiver.run_checks(modules, manifest))
+        # The switch to v6: the receiver itself, configured with v6 and w1, posts
+        # the Nankai advisory; the images phase fetches its signed URL over HTTP.
+        v6_posts = asyncio.run(receiver.replay_case(modules, _case(V6_RECEIVER_CASE), 'v6'))
+    require(
+        any(row['url'] for row in v6_posts)
+        and all(row['url'] is None or ('/v6/' in row['url'] and row['url'].endswith('.w1.webp')) for row in v6_posts),
+        'receiver configured with v6 and w1 did not post v6 WebP URLs',
+    )
     require(verify_bundle(bundle) == manifest, 'candidate changed during receiver verification')
-    result.update(mode='webp-receiver', encoding='w1')
+    result.update(mode='webp-receiver', encoding='w1', v6_posts=v6_posts)
     result['checks']['real_nostr_mime'] = True
     output.parent.mkdir(parents=True, exist_ok=True)
     images._write_output(output, result)
@@ -204,15 +221,17 @@ def rgba(data, expected_format):
             return pixels.size, pixels.tobytes()
 
 
-def webp_response(response, reference_png, *, logo=False):
-    """Check a WebP response: the approved PNG's pixels, or with logo=True v6's logo over them."""
+def webp_response(response, reference_png, *, v6_entries=None):
+    """Check a WebP response: the approved PNG's pixels, or with v6_entries v6's logo over them."""
     require(response['status'] == '200 OK', 'signed WebP did not return HTTP 200')
     data, headers = response['body'], response['headers']
     require(data[:4] == b'RIFF' and data[8:12] == b'WEBP', 'response is not WebP')
-    size, pixels = rgba(data, 'WEBP')
-    if logo:
-        require(images.logo_only(reference_png, data, 'WEBP'), 'v6 WebP is not the approved PNG with the logo')
+    v6 = v6_entries is not None
+    if v6:
+        # v6_image decodes the WebP itself and requires 1920x1080.
+        moved, size = images.v6_image(v6_entries, reference_png, data, 'WEBP'), (1920, 1080)
     else:
+        size, pixels = rgba(data, 'WEBP')
         expected_size, expected_pixels = rgba(reference_png, 'PNG')
         require((size, pixels) == (expected_size, expected_pixels), 'WebP changed the approved RGBA pixels')
     digest = hashlib.sha256(data).hexdigest()
@@ -232,6 +251,7 @@ def webp_response(response, reference_png, *, logo=False):
         'etag': expected['etag'],
         'mime': 'image/webp',
         'pixel_exact': True,
+        **({'moved': moved} if v6 else {}),
     }
 
 
@@ -369,7 +389,38 @@ def request_contract(request, path, original):
     return {'head': True, 'conditional_get': True, 'accept_does_not_negotiate': True, 'rejected': checks}
 
 
-def check_images(bundle, events, gallery, output):
+def _v6_receiver_posts(exported, baseline, protocol, request, approved_png, folder):
+    """Fetch the receiver's own v6 posts: approved text and ALT, and the v6 image with the logo."""
+    approved = {
+        (case['slug'], number): post
+        for case in baseline.manifest['cases']
+        for number, post in enumerate(case['posts'], 1)
+    }
+    rows = exported.get('v6_posts')
+    require(isinstance(rows, list) and rows, 'receiver export has no v6 posts')
+    result = []
+    for row in rows:
+        require(row.get('case') == V6_RECEIVER_CASE, 'unexpected v6 receiver post')
+        expected = approved[(row['case'], row['number'])]
+        records = images._entries(row.get('records'))
+        entries = tuple(records[index] for index in row['image_record_indexes'])
+        require(row['text'] == expected['text'], 'v6 post text differs from the approved post')
+        path = attachment(row, protocol, entries=entries, text=expected['text'], version='v6', encoding='w1')
+        details = None
+        if path:
+            require(row['alt'] == expected['images']['preview']['alt'], 'v6 post ALT differs')
+            v5_path = protocol.make_path(entries, KEY_ID, KEY, version='v5', encoding='w1')
+            print(f'HTTP WebP v6 post {row["case"]} / {row["number"]}', flush=True)
+            response = request(path, accept='image/png')
+            details = webp_response(response, approved_png[v5_path], v6_entries=entries)
+            filename = f'v6-post-{row["case"]}-{row["number"]:02d}.webp'
+            (folder / filename).write_bytes(response['body'])
+            details.update(path=folder.name + '/' + filename, url=ORIGIN + path)
+        result.append({'case': row['case'], 'number': row['number'], 'event_id': row['event']['id'], 'image': details})
+    return result
+
+
+def check_images(bundle, events, gallery, output, *, all_v6=False):
     from tools.preview.gallery_compare import load_baseline
     from tools.release.prepare_release_candidate import verify_bundle
 
@@ -397,7 +448,7 @@ def check_images(bundle, events, gallery, output):
     require(len(inputs) == 49, 'expected 49 approved distinct image inputs')
     output.parent.mkdir(parents=True, exist_ok=True)
     folder.mkdir()
-    rendered, corpus, omitted, transition_results, v6_corpus = {}, [], [], [], []
+    rendered, corpus, omitted, transition_results, v6_corpus, approved_png = {}, [], [], [], [], {}
     with images._test_keys(), local_http(app) as request:
         health = request('/healthz')
         require(health['status'] == '200 OK' and health['body'] == b'ok\n', 'candidate health failed')
@@ -413,16 +464,19 @@ def check_images(bundle, events, gallery, output):
             filename = row['id'] + '.webp'
             (folder / filename).write_bytes(response['body'])
             details.update(path=folder.name + '/' + filename, url=ORIGIN + path, png_sha256=row['png_sha256'])
-            rendered[path] = details
+            rendered[path], approved_png[path] = details, row['png']
             corpus.append({'id': row['id'], 'usages': row['usages'], **details})
+            cases = {usage['case'] for usage in row['usages']}
+            if not (all_v6 or cases & images.V6_SAMPLE_CASES):
+                continue
             v6_path = protocol.make_path(row['records'], KEY_ID, KEY, version='v6', encoding='w1')
             print('HTTP WebP v6 ' + row['id'], flush=True)
             v6_response = request(v6_path, accept='image/png')
-            v6_details = webp_response(v6_response, row['png'], logo=True)
+            v6_details = webp_response(v6_response, row['png'], v6_entries=row['records'])
             filename = 'v6-' + row['id'] + '.webp'
             (folder / filename).write_bytes(v6_response['body'])
             v6_details.update(path=folder.name + '/' + filename, url=ORIGIN + v6_path, png_sha256=row['png_sha256'])
-            v6_corpus.append({'id': row['id'], **v6_details})
+            v6_corpus.append({'id': row['id'], 'cases': sorted(cases), **v6_details})
         post_results = []
         for row, path in posts:
             require(path is None or path in rendered, 'real post URL has no verified HTTP image')
@@ -448,8 +502,13 @@ def check_images(bundle, events, gallery, output):
             transition_results.append(
                 {'label': row['label'], 'event_id': row['event']['id'], 'url': row['url'], 'image': rendered.get(path)}
             )
+        v6_posts = _v6_receiver_posts(exported, baseline, protocol, request, approved_png, folder)
         representative = next(path for row, path in posts if row['case'] == 'nankai-advisory')
         contract = request_contract(request, representative, rendered[representative])
+    require(
+        any(row['moved'] and images.V6_MOVED_CASES.intersection(row['cases']) for row in v6_corpus),
+        'v6 WebP check lacks a cancellation over a map',
+    )
     images._runtime_origins(bundle / 'images')
     require(verify_bundle(bundle) == manifest, 'candidate changed during HTTP verification')
     result = {
@@ -469,7 +528,9 @@ def check_images(bundle, events, gallery, output):
         'verified_gallery_usages': sum(len(row['usages']) for row in corpus),
         'corpus': corpus,
         'offline_only_inputs': omitted,
+        'v6_scope': 'all' if all_v6 else 'sample',
         'v6_corpus': v6_corpus,
+        'v6_receiver_posts': v6_posts,
         'checks': {
             'real_loopback_http': True,
             'fixed_candidate': True,
@@ -478,6 +539,7 @@ def check_images(bundle, events, gallery, output):
             'health': True,
             'rgba_pixels_exact': True,
             'v6_logo_only': True,
+            'v6_receiver_w1': True,
             **contract,
         },
         'scope': 'Real Service/Nostr export and loopback HTTP; no deployment/CDN/TLS or external relay traffic.',
@@ -493,6 +555,7 @@ def main(argv=None):
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--events', type=Path)
     parser.add_argument('--gallery', type=Path)
+    parser.add_argument('--all-v6', action='store_true', help='check every input as v6, not only the sample (releases)')
     args = parser.parse_args(argv)
     if args.phase == 'images' and (args.events is None or args.gallery is None):
         parser.error('images requires --events and --gallery')
@@ -500,7 +563,7 @@ def main(argv=None):
         result = (
             check_receiver(args.bundle, args.output)
             if args.phase == 'receiver'
-            else check_images(args.bundle, args.events, args.gallery, args.output)
+            else check_images(args.bundle, args.events, args.gallery, args.output, all_v6=args.all_v6)
         )
     except (OSError, ValueError, RuntimeError, ImportError, KeyError) as error:
         parser.exit(1, str(error) + '\n')
