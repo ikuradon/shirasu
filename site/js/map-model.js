@@ -14,15 +14,26 @@ export const FAMILY = {
   'j-alert': 'jアラート', 'l-alert': 'lアラート', 'mt-info': '自治体情報', 'outside-japan': '海外災害情報',
 };
 
-/** Area systems drawn from the map data, by the file (layer) that holds them. nwpt has no shape. */
+/**
+ * Area systems drawn from the map data, by the file (layer) that holds them. nwpt has no shape,
+ * and flood rivers are not distributed yet (their posts are listed, not drawn).
+ */
 export const LAYER = {
-  pref: 'prefectures', eew: 'eew', weather: 'weather', marine: 'marine', tsunami: 'tsunami', flood: 'flood', city: 'city',
+  pref: 'prefectures', eew: 'eew', weather: 'weather', marine: 'marine', tsunami: 'tsunami', city: 'city',
 };
 
 // v1 code shapes: seven-digit municipalities, six-digit weather areas, twelve-digit rivers, plain decimal otherwise.
 const CODE = { city: /^\d{7}$/, weather: /^\d{6}$/, flood: /^\d{12}$/ };
 const DECIMAL = /^[1-9]\d{0,5}$/;
-const SYSTEMS = new Set([...Object.keys(LAYER), 'nwpt', 'volcano']);
+const SYSTEMS = new Set([...Object.keys(LAYER), 'flood', 'nwpt', 'volcano']);
+// Numbers as format v1 writes them (docs/specification.md「書式 v1」).
+const COORD = /^-?\d{1,3}\.\d{4}$/;
+const AXIS = /^\d{1,4}\.\d{3}$/;
+const AZIMUTH = /^-?\d{1,2}\.\d{4}$/;
+const INTEGER = /^\d{1,11}$/;
+const LEVEL = /^\d{1,4}(\/\d{1,4})?$/;
+/** Ellipses larger than this (semi-major axis, km) are listed but not drawn: they would cover the map. */
+export const MAX_ELLIPSE_KM = 1000;
 const PREFECTURE = /^JP-(0[1-9]|[1-3]\d|4[0-7])$/;
 
 /** Whether a code is written as format v1 writes codes of its system. */
@@ -39,10 +50,32 @@ export function prefectureOf(label) {
 /** The prefecture ('01'–'47') whose municipality file holds a seven-digit city code. */
 export const cityFile = (code) => code.slice(0, 2);
 
-const finite = (s, min, max) => {
+/** The value of a v1 number written as `pattern` and within [min, max], or null. */
+const number = (s, pattern, min, max) => {
+  if (typeof s !== 'string' || !pattern.test(s)) return null;
   const v = Number(s);
-  return typeof s === 'string' && s !== '' && Number.isFinite(v) && v >= min && v <= max ? v : null;
+  return v >= min && v <= max ? v : null;
 };
+
+/** A point tag's own values checked by kind, or null (not drawn). */
+function pointValues(kind, values) {
+  if (kind === 'hypocenter') {
+    return values.length >= 2 && values.slice(0, 2).every((v) => INTEGER.test(v)) ? values : null;
+  }
+  if (kind === 'typhoon') {
+    // number, reference kind, target time, hPa, m/s
+    const [n, k, at, hpa, wind] = values;
+    return [n, k, hpa, wind].every((v) => typeof v === 'string' && /^\d{1,4}$/.test(v)) && number(at, INTEGER, 0, 1e11) !== null
+      ? values : null;
+  }
+  if (kind === 'ellipse') {
+    const major = number(values[0], AXIS, 0, MAX_ELLIPSE_KM);
+    const minor = number(values[1], AXIS, 0, MAX_ELLIPSE_KM);
+    const azimuth = number(values[2], AZIMUTH, -90, 90);
+    return major !== null && minor !== null && azimuth !== null ? values : null;
+  }
+  return null;
+}
 
 /**
  * What the map needs from a post's tags, or null for a post without v1 machine tags
@@ -50,7 +83,8 @@ const finite = (s, min, max) => {
  */
 export function machineTags(tags) {
   if (!Array.isArray(tags) || !tags.some((t) => t[0] === 'shirasu' && t[1] === TAG_FORMAT)) return null;
-  const labels = {};
+  const labels = new Map();   // namespace -> values (a Map: no inherited keys)
+  const label = (ns) => labels.get(ns) || [];
   const areas = [];
   const seen = new Set();
   const points = [];
@@ -68,48 +102,50 @@ export function machineTags(tags) {
   for (const t of tags) {
     switch (t[0]) {
       case 'l':
-        if (typeof t[1] === 'string' && typeof t[2] === 'string') (labels[t[2]] ||= []).push(t[1]);
+        if (typeof t[1] === 'string' && typeof t[2] === 'string') {
+          if (!labels.has(t[2])) labels.set(t[2], []);
+          labels.get(t[2]).push(t[1]);
+        }
         break;
       case 'area':
-        for (const code of t.slice(3)) addArea(t[1], code, typeof t[2] === 'string' ? t[2] : null);
+        if (typeof t[2] === 'string' && LEVEL.test(t[2])) for (const code of t.slice(3)) addArea(t[1], code, t[2]);
         break;
       case 'point': {
-        const lat = finite(t[2], -90, 90);
-        const lon = finite(t[3], -180, 180);
-        if (['hypocenter', 'typhoon', 'ellipse'].includes(t[1]) && lat !== null && lon !== null) {
-          points.push({ kind: t[1], lat, lon, values: t.slice(4) });
-        }
+        const lat = number(t[2], COORD, -90, 90);
+        const lon = number(t[3], COORD, -180, 180);
+        const values = pointValues(t[1], t.slice(4));
+        if (lat !== null && lon !== null && values) points.push({ kind: t[1], lat, lon, values });
         break;
       }
       case 'volcano':
-        if (validCode('volcano', t[1])) volcanoes.push({ code: t[1], level: t[2] ?? null });
+        if (validCode('volcano', t[1])) volcanoes.push({ code: t[1], level: typeof t[2] === 'string' && LEVEL.test(t[2]) ? t[2] : null });
         break;
       case 'truncated': truncated = t[1] === '1'; break;
-      case 'issued': issued = finite(t[1], 0, 1e11); break;
-      case 'onset': onset = finite(t[1], 0, 1e11); break;
+      case 'issued': issued = number(t[1], INTEGER, 0, 1e11); break;
+      case 'onset': onset = number(t[1], INTEGER, 0, 1e11); break;
       default: break;
     }
   }
   // Area labels add what the drawn values do not name (an area without a level).
-  for (const value of labels[AREA_NS] || []) {
+  for (const value of label(AREA_NS)) {
     const i = value.indexOf(':');
     if (i > 0) addArea(value.slice(0, i), value.slice(i + 1), null);
   }
-  for (const value of labels[AREA_NS] || []) {
+  for (const value of label(AREA_NS)) {
     if (value.startsWith('volcano:') && validCode('volcano', value.slice(8)) && !volcanoes.some((v) => v.code === value.slice(8))) {
       volcanoes.push({ code: value.slice(8), level: null });
     }
   }
-  const prefectures = [...new Set((labels[PREF_NS] || []).map(prefectureOf).filter(Boolean))];
+  const prefectures = [...new Set(label(PREF_NS).map(prefectureOf).filter(Boolean))];
   // A post that names only prefectures (J-Alert, an L-Alert for a whole prefecture, or one whose
   // other areas were left out) is drawn by them. Otherwise they only contain its areas.
   const byPrefecture = !areas.length && !volcanoes.length && !points.length;
   if (byPrefecture) for (const code of prefectures) addArea('pref', code, null);
-  const flags = labels[FLAG_NS] || [];
-  const type = (labels[TYPE_NS] || [])[0] || '';
+  const flags = label(FLAG_NS);
+  const type = label(TYPE_NS)[0] || '';
   return {
     type,
-    family: FAMILY[type] || '',
+    family: Object.hasOwn(FAMILY, type) ? FAMILY[type] : '',
     flags,
     cleared: flags.includes('cancel') || flags.includes('all-clear'),
     training: flags.includes('training'),
@@ -124,18 +160,24 @@ export function machineTags(tags) {
   };
 }
 
+const membersOf = (groups, system, code) =>
+  (Object.hasOwn(groups, system) && Object.hasOwn(groups[system], code) ? groups[system][code] : null);
+
 /**
  * The areas to draw: wide areas (groups.json) become their members, keeping the
  * wide code they came from, so a wide area and its members share the same borders.
+ * An area the post names itself keeps its own level over one widened from a wide area,
+ * whichever comes first.
  */
 export function drawnAreas(areas, groups = {}) {
+  const named = new Set(areas.filter((a) => !membersOf(groups, a.system, a.code)).map((a) => `${a.system}:${a.code}`));
   const out = [];
   const seen = new Set();
   for (const a of areas) {
-    const members = groups[a.system]?.[a.code];
+    const members = membersOf(groups, a.system, a.code);
     for (const code of members || [a.code]) {
       const key = `${a.system}:${code}`;
-      if (seen.has(key)) continue;
+      if (seen.has(key) || (members && named.has(key))) continue;
       seen.add(key);
       out.push({ ...a, code, key, via: members ? a.code : null });
     }

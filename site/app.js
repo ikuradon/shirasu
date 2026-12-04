@@ -7,7 +7,7 @@ import {
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
-import { LAYER, inWindow, levelText } from './js/map-model.js';
+import { inWindow, levelText } from './js/map-model.js';
 
 // ---- settings -------------------------------------------------------------
 const RELAY = 'wss://yabu.me';
@@ -189,7 +189,7 @@ function renderActivity() {
   keepFocus(el, 'b', () => {
     el.innerHTML = bs.map((b, i) => {
       const when = `${jst.format(b.from * 1000)}〜${jstTime.format(b.to * 1000)}`;
-      const text = b.gap ? `${when}: 未取得` : `${when}: ${b.count}件${b.partial ? '（一部未取得）' : ''}`;
+      const text = b.gap ? `${when}: 未取得` : `${when}: ${b.count}件${b.partial ? '（一部未取得の可能性）' : ''}`;
       return `<button type="button" class="${b.count ? 'has' : ''}${b.gap ? ' gap' : ''}${b.partial ? ' partial' : ''}" data-b="${i}" aria-pressed="${state.bucket === i}"${b.gap ? ' disabled' : ''} title="${text}" aria-label="${text}"><span></span></button>`;
     }).join('');
     // Bar heights through CSSOM (CSP). The button is the full height, so the tap target is too.
@@ -205,7 +205,7 @@ function renderActivity() {
   if (state.truncated) notes.push(`件数が多いため、${jst.format(state.oldest * 1000)}より前は読み込んでいません（斜線の棒）。`);
   if (state.skipped.size) {
     const seconds = [...state.skipped].sort((a, b) => a - b).map((t) => jstFull.format(t * 1000)).join('、');
-    notes.push(`${seconds} の1秒に${RELAY_MAX_LIMIT}件を超える投稿があり、その秒の一部は読み込めていません（点線の棒）。`);
+    notes.push(`${seconds} の1秒だけでリレーの上限（${RELAY_MAX_LIMIT}件）が埋まりました。その秒は一部未取得の可能性があります（点線の棒）。`);
   }
   note.hidden = !notes.length;
   note.textContent = notes.join(' ');
@@ -219,18 +219,18 @@ function render() {
 }
 
 // ---- map --------------------------------------------------------------------
+const FLAG_LABEL = { cancel: '取消', correction: '訂正', 'all-clear': '解除', update: '更新', test: '試験', training: '訓練' };
+let mapShown = [];           // posts in the map's window (with tags or without)
+let mapDrawn = null;         // the last drawing: {choices, drawn, failed}
+let mapState = 'idle';
+
 const reportMap = new ReportMap({
   svg: $('#map'),
   color: (family) => typeColor(family),
   onSelect: renderMapSide,
-  onState(s) {
-    const el = $('#map-state');
-    el.hidden = s === 'ready';
-    el.textContent = s === 'error' ? '地図のデータを読み込めませんでした。' : '地図を読み込み中…';
-  },
+  onState(s) { mapState = s; renderMapNote(); },
+  onDrawn(result) { mapDrawn = result; renderMapNote(); if (!reportMap.selected) renderMapSide(null); },
 });
-const FLAG_LABEL = { cancel: '取消', correction: '訂正', 'all-clear': '解除', update: '更新', test: '試験', training: '訓練' };
-let mapShown = [];
 
 function mapWindow() {
   const t = now();
@@ -239,71 +239,94 @@ function mapWindow() {
   return inWindow(all, { end, hours: state.mapHours, now: t });
 }
 
+/** Redraw the map only (its own controls change nothing else on the page). */
 function renderMap() {
-  const shown = mapWindow();
-  mapShown = shown;
-  const tagged = shown.filter((r) => r.map);
-  reportMap.show(tagged);
+  mapShown = mapWindow();
+  const tagged = mapShown.filter((r) => r.map);
   const end = state.mapEnd ? (now() + state.mapEnd * 3600) * 1000 : null;
-  $('#map-time-label').textContent = end ? jst.format(end) : 'いま';
-  // Legend: the families on the map, then the marks.
-  const families = [...new Set(tagged.map((r) => r.map.family).filter(Boolean))];
+  const when = end ? jst.format(end) : 'いま';
+  $('#map-time-label').textContent = when;
+  $('#map-time').setAttribute('aria-valuetext', end ? `${jstFull.format(end)}まで` : 'いままで');
+  reportMap.show(tagged);
+  renderMapNote();
+}
+
+/** The legend: the families actually drawn, then the marks. */
+function renderLegend(tagged) {
+  const families = [...new Set(tagged.filter((r) => mapDrawn?.drawn.has(r.id)).map((r) => r.map.family).filter(Boolean))];
   const legend = $('#map-legend');
   legend.innerHTML = families.map((f) => `<span class="lg" data-f="${esc(f)}"><i></i>${esc(label(f))}</span>`).join('') +
     '<span class="lg mark">× 震源</span><span class="lg mark">● 台風（実況）○ 予報</span><span class="lg mark">▲ 火山</span>' +
     '<span class="lg mark">⬭ 対象範囲</span><span class="lg cleared"><i></i>取消・解除</span><span class="lg approx"><i></i>区域の一部を省略</span>';
-  for (const s of legend.querySelectorAll('[data-f]')) s.style.setProperty('--c', typeColor(s.dataset.f));
-  const old = shown.length - tagged.length;
-  const shapeless = tagged.filter((r) => !r.map.points.length && !r.map.volcanoes.length &&
-    !r.map.areas.some((a) => LAYER[a.system])).length;
+  for (const sp of legend.querySelectorAll('[data-f]')) sp.style.setProperty('--c', typeColor(sp.dataset.f));
+}
+
+/** The notes under the map, from what was actually drawn. */
+function renderMapNote() {
+  const st = $('#map-state');
+  st.hidden = mapState === 'ready' && !mapDrawn?.failed.length;
+  if (mapState === 'error' || mapDrawn?.failed.length) {
+    st.innerHTML = `${mapState === 'error' ? '地図のデータを読み込めませんでした。' : '一部の市町村の形を読み込めませんでした。'}` +
+      '<button type="button" class="btn map-retry">再試行</button>';
+  } else {
+    st.textContent = '地図を読み込み中…';
+  }
+  const tagged = mapShown.filter((r) => r.map);
+  renderLegend(tagged);
+  const old = mapShown.length - tagged.length;
+  const drawn = mapDrawn ? tagged.filter((r) => mapDrawn.drawn.has(r.id)).length : 0;
+  const notes = [`${state.mapHours}時間の対象 ${mapShown.length}件のうち、地図に描いたもの ${drawn}件（上の絞り込みを反映）`];
+  if (old) notes.push(`地図用のタグがない以前の投稿 ${old}件は下の一覧にだけ出ます`);
+  if (mapDrawn && tagged.length > drawn) {
+    notes.push(`形や位置を描けない通報 ${tagged.length - drawn}件（南海トラフ・洪水の河川・北西太平洋の津波・地図の範囲外など）は一覧で`);
+  }
   const truncated = tagged.filter((r) => r.map.truncated).length;
-  const notes = [`地図の対象 ${tagged.length}件（${state.mapHours}時間・上の絞り込みを反映）`];
-  if (old) notes.push(`地図用のタグがない以前の投稿 ${old}件は、下の一覧にだけ出ます（地図には出しません）`);
-  if (shapeless) notes.push(`地図に形のない通報 ${shapeless}件（南海トラフ・北西太平洋の津波など）は一覧で`);
-  if (truncated) notes.push(`区域の一部を省略した投稿 ${truncated}件は、残った区域だけを描きます（府県だけのときは破線）。全体は本文で`);
+  if (truncated) notes.push(`区域の一部を省略した投稿 ${truncated}件は残った区域だけを描きます（府県だけなら破線）`);
   $('#map-note').textContent = notes.join('。') + '。';
-  if (!reportMap.selected) renderMapSide(null);
 }
 
 function renderMapSide(selection) {
   const side = $('#map-side');
-  if (!selection) {
-    const counts = {};
-    for (const r of mapShown) if (r.map) counts[r.map.family] = (counts[r.map.family] || 0) + 1;
-    const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    side.innerHTML = `<p class="map-hint">区域や印を押すと、その通報の一覧が出ます。</p>` +
-      (rows.length ? `<ul class="map-sum">${rows.map(([f, n]) => `<li data-f="${esc(f)}"><i></i>${esc(label(f))}<b>${n}</b></li>`).join('')}</ul>`
-        : '<p class="muted">この期間に地図に出せる通報はありません。</p>');
-    for (const li of side.querySelectorAll('[data-f]')) li.style.setProperty('--c', typeColor(li.dataset.f));
-    return;
-  }
-  const { title, items } = selection;
-  side.innerHTML = `<div class="map-side-head"><b>${esc(title || label(items[0].record.map.family))}</b><span class="muted">${items.length}件</span>
-      <button type="button" class="map-close" aria-label="選択を解除">✕</button></div>
-    <ul class="map-items">${items.map(({ record: r, area }) => {
-      const flags = r.map.flags.map((f) => FLAG_LABEL[f]).filter(Boolean);
-      const level = area ? levelText(r.map.type, area.system, area.level) : '';
-      const via = area?.via ? `広域 ${area.via} として` : '';
-      return `<li><button type="button" data-id="${esc(r.id)}"><i></i><span class="when">${jst.format(r.created_at * 1000)}</span>
-        <span class="t">${esc(r.title)}</span><span class="sub">${esc([label(r.map.family || r.type), level, via, ...flags, r.map.truncated ? '区域の一部を省略' : ''].filter(Boolean).join('・'))}</span></button></li>`;
-    }).join('')}</ul>`;
-  side.querySelectorAll('[data-id]').forEach((b) => {
-    const r = state.events.get(b.dataset.id);
-    if (r) b.style.setProperty('--c', typeColor(r.map?.family || r.type));
+  keepFocus(side, 'key', () => {
+    if (!selection) {
+      // Every area and mark drawn, as buttons: the keyboard's way to choose one.
+      const choices = mapDrawn?.choices || [];
+      side.innerHTML = `<p class="map-hint">地図の区域・印、または下の一覧から選ぶと、その通報が出ます。</p>` +
+        (choices.length ? `<ul class="map-choices" aria-label="地図に描いた区域と印">${choices.map((c) =>
+          `<li><button type="button" data-key="${esc(c.key)}" data-f="${esc(c.family)}"><i></i><span>${esc(c.name)}</span><b>${c.count}件</b></button></li>`).join('')}</ul>`
+          : '<p class="muted">この期間に地図に描ける通報はありません。</p>');
+      return;
+    }
+    const { title, items } = selection;
+    side.innerHTML = `<div class="map-side-head"><b>${esc(title || label(items[0].record.map.family))}</b><span class="muted">${items.length}件</span>
+        <button type="button" class="map-close" data-key="close" aria-label="選択を解除して一覧に戻る">✕</button></div>
+      <ul class="map-items">${items.map(({ record: r, area }) => {
+        const flags = r.map.flags.map((f) => FLAG_LABEL[f]).filter(Boolean);
+        const level = area ? levelText(r.map.type, area.system, area.level) : '';
+        const via = area?.via ? `広域 ${area.via} として` : '';
+        return `<li><button type="button" data-key="id:${esc(r.id)}" data-id="${esc(r.id)}" data-f="${esc(r.map.family || r.type)}"><i></i><span class="when">${jst.format(r.created_at * 1000)}</span>
+          <span class="t">${esc(r.title)}</span><span class="sub">${esc([label(r.map.family || r.type), level, via, ...flags, r.map.truncated ? '区域の一部を省略' : ''].filter(Boolean).join('・'))}</span></button></li>`;
+      }).join('')}</ul>`;
   });
+  for (const b of side.querySelectorAll('[data-f]')) b.style.setProperty('--c', typeColor(b.dataset.f));
 }
 
 $('#map-side').addEventListener('click', (ev) => {
-  if (ev.target.closest('.map-close')) { reportMap.select(null); return; }
-  const b = ev.target.closest('[data-id]');
-  if (b) openDetail(b.dataset.id);
+  const b = ev.target.closest('button');
+  if (!b) return;
+  if (b.classList.contains('map-close')) { reportMap.select(null); $('#map-side button')?.focus(); return; }
+  if (b.dataset.id) { openDetail(b.dataset.id); return; }
+  if (b.dataset.key) { reportMap.select(b.dataset.key); $('#map-side .map-close')?.focus(); }
+});
+$('#map-state').addEventListener('click', (ev) => {
+  if (ev.target.closest('.map-retry')) reportMap.retry();
 });
 document.querySelectorAll('[data-hours]').forEach((b) => b.addEventListener('click', () => {
   state.mapHours = Number(b.dataset.hours);
   document.querySelectorAll('[data-hours]').forEach((x) => x.setAttribute('aria-pressed', x === b));
-  render();
+  renderMap();
 }));
-$('#map-time').addEventListener('input', (ev) => { state.mapEnd = Number(ev.target.value); render(); });
+$('#map-time').addEventListener('input', (ev) => { state.mapEnd = Number(ev.target.value); renderMap(); });
 document.querySelectorAll('[data-zoom]').forEach((b) => b.addEventListener('click', () => {
   const z = b.dataset.zoom;
   if (z === 'reset') reportMap.reset(); else reportMap.zoom(z === 'in' ? 0.6 : 1 / 0.6);
@@ -462,12 +485,18 @@ async function loadOlder(limit = 100) {
   render();
   // until is inclusive: posts sharing the oldest second are fetched again and dropped by id.
   const until = state.olderUntil ?? (Number.isFinite(state.oldest) ? state.oldest : now());
-  const { events, end } = await relay.fetch([{ kinds: [1], authors: [BOT], limit, until }]);
-  await Promise.all(events.map((e) => ingest(e)));
-  await feed.settled();
-  // Only verified posts move the cursor: a relay's unverified created_at could skip real posts.
-  const times = events.filter((e) => e && state.events.get(e.id)?.created_at === e.created_at).map((e) => e.created_at);
-  const page = nextPage({ until, limit, end, times, count: events.length });
+  let page;
+  for (;;) {
+    const { events, end } = await relay.fetch([{ kinds: [1], authors: [BOT], limit, until }]);
+    await Promise.all(events.map((e) => ingest(e)));
+    await feed.settled();
+    // Only verified posts move the cursor: a relay's unverified created_at could skip real posts.
+    const times = events.filter((e) => e && state.events.get(e.id)?.created_at === e.created_at).map((e) => e.created_at);
+    page = nextPage({ until, limit, end, times, count: events.length, maxLimit: RELAY_MAX_LIMIT });
+    // A small page filled by one second: ask again from the same second with the relay's full page.
+    if (page.retry === null) break;
+    limit = page.retry;
+  }
   if (page.skipped !== null) state.skipped.add(page.skipped);
   if (page.error) state.olderError = '読み込めませんでした。';
   else { state.olderUntil = Math.min(page.until, Number.isFinite(state.oldest) ? state.oldest : page.until); state.exhausted = page.done; }

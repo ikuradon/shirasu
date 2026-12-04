@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 
 import {
-  FAMILY, LAYER, areaIndex, cityFile, cityFiles, drawnAreas, inWindow, levelText, machineTags, prefectureOf,
+  FAMILY, LAYER, MAX_ELLIPSE_KM, areaIndex, cityFile, cityFiles, drawnAreas, inWindow, levelText, machineTags, prefectureOf,
   typhoonTracks, validCode,
 } from '../js/map-model.js';
 import { HEIGHT, WIDTH, decodeArcs, features, project } from '../js/topo.js';
@@ -29,7 +29,6 @@ const addLayer = (name, topology) => {
 for (const f of features(data('base.json'))) (layers[f.object] ||= new Map()).set(f.code, f.name);
 addLayer('marine', data('marine.json'));
 addLayer('tsunami', data('tsunami.json'));
-addLayer('flood', data('flood.json'));
 const cityDir = new URL('city/', mapDir);
 const cityNames = readdirSync(cityDir).sort();
 for (const name of cityNames) addLayer('city', json(new URL(name, cityDir)));
@@ -61,8 +60,8 @@ test('area codes are normalized to the v1 tag format before matching', () => {
     const system = SYSTEM_OF[layer];
     for (const code of codes.keys()) assert.ok(validCode(system, code), `${layer} ${code}`);
   }
-  assert.equal(layers.flood.size, 338);
   assert.equal(layers.prefectures.size, 47);
+  assert.equal(layers.tsunami.size, 66);
   assert.equal(layers.city.size, 1745 + 171);
 });
 
@@ -73,7 +72,6 @@ test('representative codes name the right areas', () => {
     ['city', '0120200', '北海道函館市'],
     ['city', '1310100', '東京都千代田区'],
     ['city', '0110100', '札幌市中央区'],       // a DCX ward of a designated city
-    ['flood', '010175000100', '新川(北海道道央)'],
     ['prefectures', '1', '北海道'],
     ['prefectures', '47', '沖縄県'],
     ['eew', '1', '北海道道央'],
@@ -84,6 +82,15 @@ test('representative codes name the right areas', () => {
   // The unpadded forms of the source never match.
   assert.equal(layers.weather.get('11000'), undefined);
   assert.equal(layers.city.get('120200'), undefined);
+});
+
+test('the flood rivers are not distributed until their redistribution is confirmed', () => {
+  assert.equal(manifest.settings.flood, false);
+  assert.ok(!Object.keys(manifest.files).some((n) => n.includes('flood')));
+  assert.ok(!Object.keys(manifest.sources).some((n) => n.includes('flood')));
+  assert.equal(LAYER.flood, undefined, 'flood areas are listed, not drawn');
+  // Still read from the tags: a flood post names its rivers in the list.
+  assert.ok(validCode('flood', '010175000100'));
 });
 
 test('codes do not collide, and municipality files hold their own prefecture', () => {
@@ -119,8 +126,17 @@ test('wide areas expand to members drawn with the same borders', () => {
   }
   assert.deepEqual(groups.weather['012000'], ['012010', '012020']);
   assert.deepEqual(groups.eew['66'], ['36', '37', '38', '39', '40']);
-  const drawn = drawnAreas([{ system: 'weather', code: '012000', level: '1/22' }, { system: 'weather', code: '012010', level: '2/1' }], groups);
-  assert.deepEqual(drawn.map((a) => [a.code, a.via, a.level]), [['012010', '012000', '1/22'], ['012020', '012000', '1/22']]);
+});
+
+test('an area the post names itself keeps its own level over one widened from a wide area', () => {
+  const wide = { system: 'weather', code: '012000', level: '1/22' };
+  const own = { system: 'weather', code: '012010', level: '2/1' };
+  for (const areas of [[wide, own], [own, wide]]) {
+    const drawn = drawnAreas(areas, groups);
+    const byCode = Object.fromEntries(drawn.map((a) => [a.code, [a.level, a.via]]));
+    assert.deepEqual(byCode, { '012010': ['2/1', null], '012020': ['1/22', '012000'] }, JSON.stringify(areas));
+    assert.equal(drawn.length, 2);
+  }
 });
 
 test('topology decoding gives finite paths inside the view', () => {
@@ -206,6 +222,38 @@ test('a post whose area labels were left out keeps what it still names', () => {
     ['L', 'ISO-3166-2'], ['l', 'JP-43', 'ISO-3166-2'], ['truncated', '1']]);
   assert.deepEqual(last.areas, [{ system: 'pref', code: '43', level: null }]);
   assert.equal(last.byPrefecture && last.truncated, true);
+});
+
+test('numbers must be written as v1 writes them and within range, or they are not drawn', () => {
+  const base = [['shirasu', '1'], ['L', 'shirasu.type'], ['l', 'mt-info', 'shirasu.type']];
+  const points = (...tags) => machineTags([...base, ...tags]).points.map((p) => p.kind);
+  assert.deepEqual(points(['point', 'hypocenter', '32.7000', '132.1000', '40', '64']), ['hypocenter']);
+  for (const bad of [[' 32.7000', '132.1000'], ['32.7', '132.1000'], ['91.0000', '132.1000'], ['32.7000', '1e2'], ['', '0.0000']]) {
+    assert.deepEqual(points(['point', 'hypocenter', ...bad, '40', '64']), [], JSON.stringify(bad));
+  }
+  assert.deepEqual(points(['point', 'hypocenter', '32.7000', '132.1000', ' 40', '64']), []);
+  assert.deepEqual(points(['point', 'ellipse', '41.7638', '140.7153', '4.421', '3.269', '39.3750']), ['ellipse']);
+  // A huge ellipse would cover the map and catch every tap: listed, not drawn.
+  const huge = `${MAX_ELLIPSE_KM + 1}.000`;
+  assert.deepEqual(points(['point', 'ellipse', '41.7638', '140.7153', huge, '3.269', '39.3750']), []);
+  assert.deepEqual(points(['point', 'ellipse', '41.7638', '140.7153', '4.421', '3.269', '91.0000']), []);
+  assert.deepEqual(points(['point', 'ellipse', '41.7638', '140.7153', '4.42', '3.269', '39.3750']), []);
+  assert.deepEqual(points(['point', 'typhoon', '18.5000', '134.0833', '26', '1', '1790208000', '1002', '20']), ['typhoon']);
+  assert.deepEqual(points(['point', 'typhoon', '18.5000', '134.0833', '26', '1', '17902.08', '1002', '20']), []);
+  assert.deepEqual(points(['point', 'other', '18.5000', '134.0833']), []);
+  const m = machineTags([...base, ['issued', ' 1790208000'], ['onset', '1790208000'], ['area', 'eew', ' 3', '1']]);
+  assert.equal(m.issued, null);
+  assert.equal(m.onset, 1790208000);
+  assert.deepEqual(m.areas, []);
+});
+
+test('label namespaces and types named like object properties are plain values', () => {
+  const m = machineTags([['shirasu', '1'], ['l', 'x', '__proto__'], ['l', 'constructor', 'shirasu.type'],
+    ['l', 'toString', 'shirasu.flag']]);
+  assert.equal(m.type, 'constructor');
+  assert.equal(m.family, '');
+  assert.deepEqual(m.flags, ['toString']);
+  assert.deepEqual(drawnAreas([{ system: 'eew', code: 'constructor', level: null }], groups).length, 1);
 });
 
 test('codes that are not v1 are ignored, not guessed', () => {
