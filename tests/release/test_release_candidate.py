@@ -426,5 +426,12 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
             self.assertEqual(candidate.main([str(self.output)]), 1)
 
 
+class ReceiverFilesTests(unittest.TestCase):
+    def test_every_receiver_module_is_packaged(self):
+        # A module left out imports in tests but not in the released image.
+        modules = {path.relative_to(ROOT).as_posix() for path in (ROOT / 'shirasu').rglob('*.py')}
+        self.assertEqual(modules - set(candidate.RECEIVER_FILES), set())
+
+
 if __name__ == '__main__':
     unittest.main()
