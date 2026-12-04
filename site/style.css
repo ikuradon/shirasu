@@ -175,7 +175,8 @@ h2 { font-size: 1.4rem; margin: 0; }
 .pt { --c: var(--t-other); cursor: pointer; outline: none; }
 .pt.hypocenter { fill: none; stroke: var(--c); stroke-width: 3.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .pt.volcano { fill: var(--c); stroke: var(--bg-2); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-.pt.ellipse { fill: color-mix(in srgb, var(--c) 25%, transparent); stroke: var(--c); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.pt.ellipse { fill: color-mix(in srgb, var(--c) 25%, transparent); stroke: var(--c); stroke-width: 2; vector-effect: non-scaling-stroke;
+  pointer-events: visibleStroke; }   /* a large ellipse must not catch every tap on the areas below it */
 .pt.typhoon .track { fill: none; stroke: var(--c); stroke-width: 2; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
 .pt.typhoon circle { stroke: var(--c); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .pt.typhoon circle.now { fill: var(--c); }
@@ -185,13 +186,20 @@ h2 { font-size: 1.4rem; margin: 0; }
 .map-zoom button { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-2); color: var(--fg);
   font: inherit; font-size: 1rem; cursor: pointer; box-shadow: var(--shadow); }
 .map-zoom button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.map-state { position: absolute; inset: auto 0 45% 0; text-align: center; margin: 0; font-size: .85rem; }
+.map-state { position: absolute; inset: auto 8px 45% 8px; text-align: center; margin: 0; font-size: .85rem;
+  display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }
+.map-state[hidden] { display: none; }
+.map-state .btn { padding: 4px 12px; font-size: .82rem; }
+.map-choices { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.map-choices button { --c: var(--t-other); width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; border: 1px solid transparent;
+  background: transparent; color: var(--fg); border-radius: 6px; padding: 3px 6px; font: inherit; font-size: .84rem; cursor: pointer; }
+.map-choices button:hover { background: var(--bg-3); }
+.map-choices button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.map-choices b { margin-left: auto; font-weight: 600; color: var(--fg-2); white-space: nowrap; }
 .map-side { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; max-height: 660px; overflow: auto; font-size: .86rem; }
 .map-hint { margin: 0 0 8px; color: var(--fg-2); }
-.map-sum, .map-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.map-sum li { --c: var(--t-other); display: flex; align-items: center; gap: 8px; }
-.map-sum li b { margin-left: auto; }
-.map-sum i, .map-items i, .lg i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+.map-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.map-choices i, .map-items i, .lg i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
 .map-side-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .map-close { margin-left: auto; border: 1px solid var(--line); background: var(--bg-2); color: var(--fg); border-radius: 50%; width: 28px; height: 28px; cursor: pointer; }
 .map-items button { --c: var(--t-other); width: 100%; display: grid; grid-template-columns: 10px auto 1fr; column-gap: 8px; align-items: center; text-align: left;

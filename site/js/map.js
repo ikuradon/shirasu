@@ -1,5 +1,7 @@
 // The report map: self-drawn SVG from the bundled area data (site/map/), no tiles, no library.
-// Data is read only when the map comes into view; municipalities and rivers only when a post names them.
+// Data is read only when the map comes into view; municipalities only when a post names them.
+// Areas and marks are not in the Tab order (there can be hundreds): the list beside the map
+// (js/../app.js) offers the same choices to the keyboard and screen readers.
 import { WIDTH, HEIGHT, features, project, kmToUnits } from './topo.js';
 import { LAYER, areaIndex, cityFiles, typhoonTracks } from './map-model.js';
 
@@ -13,24 +15,30 @@ const el = (name, attrs = {}) => {
   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
   return node;
 };
+const inView = ([x, y]) => x >= 0 && x <= WIDTH && y >= 0 && y <= HEIGHT;
 
 export class ReportMap {
   /**
-   * @param {{svg: SVGSVGElement, base: string, color: (family: string) => string,
-   *          onSelect: (selection: {title: string, items: object[]} | null) => void,
-   *          onState: (state: string) => void}} opts
+   * @param {{svg: SVGSVGElement, base?: string, color: (family: string) => string,
+   *          onSelect: (selection: {key: string, title: string, items: object[]} | null) => void,
+   *          onState: (state: 'loading' | 'ready' | 'error') => void,
+   *          onDrawn: (result: {choices: object[], drawn: Set<string>, failed: string[]}) => void}} opts
    */
-  constructor({ svg, base = 'map/', color, onSelect, onState }) {
+  constructor({ svg, base = 'map/', color, onSelect, onState, onDrawn }) {
     this.svg = svg;
     this.base = base;
     this.color = color;
     this.onSelect = onSelect;
     this.onState = onState;
+    this.onDrawn = onDrawn;
     this.layers = new Map();      // layer -> Map(code -> feature)
-    this.loading = new Map();     // file -> promise
+    this.loading = new Map();     // file -> promise (removed again when it fails, so it can be retried)
+    this.failed = new Set();      // files that could not be read
     this.groups = {};
     this.volcanoes = {};
     this.records = [];
+    this.index = new Map();
+    this.choices = [];
     this.selected = null;
     this.view = { x: 0, y: 0, w: WIDTH, h: HEIGHT };
     this.pointers = new Map();
@@ -41,19 +49,18 @@ export class ReportMap {
       svg.append(this.g[name]);
     }
     svg.addEventListener('click', (ev) => this.click(ev));
-    svg.addEventListener('keydown', (ev) => {
-      if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset?.key) { ev.preventDefault(); this.select(ev.target.dataset.key); }
-    });
     this.gestures();
   }
 
   // ---- data -------------------------------------------------------------------
   fetchJson(file) {
     if (!this.loading.has(file)) {
-      this.loading.set(file, fetch(this.base + file).then((res) => {
+      const p = fetch(this.base + file).then((res) => {
         if (!res.ok) throw new Error(`${file}: ${res.status}`);
         return res.json();
-      }));
+      });
+      p.then(() => this.failed.delete(file), () => { this.loading.delete(file); this.failed.add(file); });
+      this.loading.set(file, p);
     }
     return this.loading.get(file);
   }
@@ -65,8 +72,8 @@ export class ReportMap {
     return layer;
   }
 
-  /** Read the area data shown first (about 75 KB with gzip). */
-  async start() {
+  /** Read the area data shown first (about 93 KB with gzip). A failure can be retried. */
+  start() {
     if (this.started) return this.started;
     this.onState('loading');
     this.started = Promise.all([
@@ -87,25 +94,34 @@ export class ReportMap {
       this.volcanoes = volcanoes;
       this.onState('ready');
       this.draw();
-    }, (error) => { this.onState('error'); throw error; });
+    }, (error) => {
+      this.started = null;
+      this.onState('error');
+      throw error;
+    });
     return this.started;
   }
 
-  /** Municipality and river shapes, read when a shown post names them. */
+  /** Try again what could not be read. */
+  retry() {
+    if (!this.layers.size) return this.start().catch(() => {});
+    this.failed.clear();
+    this.draw();
+    return Promise.resolve();
+  }
+
+  /** Municipality shapes, read when a shown post names them; a failed file is reported, not hidden. */
   async need(index) {
-    const files = cityFiles(index).filter((p) => !this.loading.has(`city/${p}.json`)).map((p) => `city/${p}.json`);
-    if ([...index.keys()].some((k) => k.startsWith('flood:')) && !this.loading.has('flood.json')) files.push('flood.json');
+    const files = cityFiles(index).map((p) => `city/${p}.json`)
+      .filter((f) => !this.loading.has(f) && !this.failed.has(f));
     if (!files.length) return;
     const results = await Promise.allSettled(files.map((f) => this.fetchJson(f)));
-    results.forEach((r, i) => {
-      if (r.status !== 'fulfilled') return;
-      this.addLayer(files[i] === 'flood.json' ? 'flood' : 'city', r.value);
-    });
+    for (const r of results) if (r.status === 'fulfilled') this.addLayer('city', r.value);
     this.draw();
   }
 
   feature(system, code) {
-    return this.layers.get(LAYER[system])?.get(code) || null;
+    return Object.hasOwn(LAYER, system) ? this.layers.get(LAYER[system])?.get(code) || null : null;
   }
 
   // ---- drawing --------------------------------------------------------------------
@@ -121,12 +137,14 @@ export class ReportMap {
     this.need(index);
     const areas = [];
     const lines = [];
+    const choices = [];
+    const drawn = new Set();      // ids of posts with something on the map
     for (const [key, items] of index) {
       const { record, area } = items[0];
       const f = this.feature(area.system, area.code);
       if (!f) continue;
-      const path = el('path', { d: f.path, 'data-key': key, tabindex: '0', role: 'button' });
-      path.setAttribute('aria-label', `${f.name} ${items.length}件`);
+      for (const item of items) drawn.add(item.record.id);
+      const path = el('path', { d: f.path, 'data-key': key });
       const classes = ['area', f.closed ? 'fill' : 'line'];
       if (area.system === 'marine') classes.push('sea');
       if (record.map.cleared) classes.push('cleared');
@@ -135,13 +153,16 @@ export class ReportMap {
       path.setAttribute('class', classes.join(' '));
       path.style.setProperty('--c', this.color(record.map.family));
       (f.closed ? areas : lines).push([DEPTH[area.system] ?? 2, path]);
+      choices.push({ key, name: f.name, family: record.map.family, count: items.length, latest: record.created_at });
     }
     // Sea areas first, then prefectures, other areas and municipalities; lines on top.
     areas.sort((a, b) => a[0] - b[0]);
     this.g.areas.replaceChildren(...areas.map(([, p]) => p));
     this.g.lines.replaceChildren(...lines.map(([, p]) => p));
-    this.drawPoints();
+    choices.push(...this.drawPoints(drawn));
+    this.choices = choices.sort((a, b) => b.latest - a.latest || (a.name < b.name ? -1 : 1));
     if (this.selected) this.select(this.selected, { keep: true });
+    this.onDrawn({ choices: this.choices, drawn, failed: [...this.failed] });
   }
 
   /** Marks keep their size on screen while zooming. */
@@ -150,58 +171,61 @@ export class ReportMap {
     return this.view.w / width;
   }
 
-  drawPoints() {
+  /** Draw the marks; adds the ids of posts with a mark to `drawn` and returns the marks as choices. */
+  drawPoints(drawn = new Set()) {
     const u = this.unit();
     const nodes = [];
+    const choices = new Map();
     for (const r of [...this.records].sort((a, b) => a.created_at - b.created_at)) {
       const m = r.map;
       if (!m) continue;
-      const mark = (node, key) => {
+      const mark = (node, key, name) => {
         node.setAttribute('data-key', key);
-        node.setAttribute('tabindex', '0');
-        node.setAttribute('role', 'button');
         node.style.setProperty('--c', this.color(m.family));
         if (this.selected === key) node.classList.add('selected');
         nodes.push(node);
+        drawn.add(r.id);
+        const c = choices.get(key);
+        choices.set(key, { key, name, family: m.family, count: (c?.count || 0) + 1, latest: r.created_at });
       };
       for (const v of m.volcanoes) {
-        const at = this.volcanoes[v.code];
+        const at = Object.hasOwn(this.volcanoes, v.code) ? this.volcanoes[v.code] : null;
         if (!at) continue;
         const [x, y] = project(at[0], at[1]);
+        if (!inView([x, y])) continue;
         const s = 7 * u;
-        const node = el('path', { class: 'pt volcano', d: `M${x} ${y - s}L${x + s} ${y + s * 0.8}L${x - s} ${y + s * 0.8}Z` });
-        node.setAttribute('aria-label', `${at[2]}`);
-        mark(node, `volcano:${v.code}`);
+        mark(el('path', { class: 'pt volcano', d: `M${x} ${y - s}L${x + s} ${y + s * 0.8}L${x - s} ${y + s * 0.8}Z` }),
+          `volcano:${v.code}`, at[2]);
       }
       for (const p of m.points) {
         const [x, y] = project(p.lon, p.lat);
+        if (!inView([x, y])) continue;
         if (p.kind === 'hypocenter') {
           const s = 7 * u;
-          const node = el('path', { class: 'pt hypocenter', d: `M${x - s} ${y - s}L${x + s} ${y + s}M${x - s} ${y + s}L${x + s} ${y - s}` });
-          node.setAttribute('aria-label', '震源');
-          mark(node, `post:${r.id}`);
+          mark(el('path', { class: 'pt hypocenter', d: `M${x - s} ${y - s}L${x + s} ${y + s}M${x - s} ${y + s}L${x + s} ${y - s}` }),
+            `post:${r.id}`, `震源（${r.title}）`);
         } else if (p.kind === 'ellipse') {
           const [major, minor, azimuth] = p.values.map(Number);
-          const rx = Math.max(kmToUnits(major || 0), 5 * u);
-          const ry = Math.max(kmToUnits(minor || 0), 5 * u);
-          const node = el('ellipse', { class: 'pt ellipse', cx: x, cy: y, rx, ry, transform: `rotate(${(azimuth || 0) - 90} ${x} ${y})` });
-          node.setAttribute('aria-label', '対象範囲（楕円）');
-          mark(node, `post:${r.id}`);
+          const rx = Math.max(kmToUnits(major), 5 * u);
+          const ry = Math.max(kmToUnits(minor), 5 * u);
+          mark(el('ellipse', { class: 'pt ellipse', cx: x, cy: y, rx, ry, transform: `rotate(${azimuth - 90} ${x} ${y})` }),
+            `post:${r.id}`, `対象範囲（${r.title}）`);
         }
       }
       for (const track of typhoonTracks(m.points)) {
         const xy = track.map((p) => project(p.lon, p.lat));
+        if (!xy.some(inView)) continue;
         const g = el('g', { class: 'pt typhoon' });
         if (xy.length > 1) g.append(el('path', { class: 'track', d: xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join('') }));
         track.forEach((p, i) => {
           const [x, y] = xy[i];
           g.append(el('circle', { cx: x, cy: y, r: (i ? 4 : 6) * u, class: p.values[1] === '1' ? 'now' : 'forecast' }));
         });
-        g.setAttribute('aria-label', `台風 第${track[0].values[0]}号`);
-        mark(g, `post:${r.id}`);
+        mark(g, `post:${r.id}`, `台風 第${track[0].values[0]}号の進路`);
       }
     }
     this.g.points.replaceChildren(...nodes);
+    return [...choices.values()];
   }
 
   // ---- selection ---------------------------------------------------------------------
@@ -211,6 +235,7 @@ export class ReportMap {
     this.select(target ? target.dataset.key : null);
   }
 
+  /** Select an area or mark by key (or clear with null); `keep` re-selects after a redraw. */
   select(key, { keep = false } = {}) {
     if (!keep && key === this.selected) key = null;
     this.selected = key;
@@ -224,13 +249,13 @@ export class ReportMap {
       items = r ? [{ record: r, area: null }] : [];
     } else if (key.startsWith('volcano:')) {
       const code = key.slice(8);
-      title = this.volcanoes[code]?.[2] || `火山 ${code}`;
+      title = (Object.hasOwn(this.volcanoes, code) && this.volcanoes[code][2]) || `火山 ${code}`;
       items = this.records.filter((r) => r.map?.volcanoes.some((v) => v.code === code)).map((record) => ({ record, area: null }))
         .sort((a, b) => b.record.created_at - a.record.created_at);
     } else {
       const [system, code] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
       title = this.feature(system, code)?.name || key;
-      items = this.index?.get(key) || [];
+      items = this.index.get(key) || [];
     }
     if (!items.length) { this.selected = null; this.onSelect(null); return; }
     this.onSelect({ key, title, items });
