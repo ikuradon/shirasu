@@ -205,6 +205,11 @@ jobs:
             curl -sS -D "$RUNNER_TEMP/icon304" -o /dev/null -H "If-None-Match: $etag" "http://127.0.0.1:8080/icon-$size.png"
             grep -q '^HTTP/1.1 304' "$RUNNER_TEMP/icon304"
             grep -qi '^cache-control: public, max-age=86400' "$RUNNER_TEMP/icon304"
+            # A Range request gets part of the same image, also kept a day.
+            curl -fsS -D "$RUNNER_TEMP/icon206" -o /dev/null -H 'Range: bytes=0-99' "http://127.0.0.1:8080/icon-$size.png"
+            grep -q '^HTTP/1.1 206' "$RUNNER_TEMP/icon206"
+            grep -qi '^content-range: bytes 0-99/' "$RUNNER_TEMP/icon206"
+            grep -qi '^cache-control: public, max-age=86400' "$RUNNER_TEMP/icon206"
             cmp "$RUNNER_TEMP/icon.png" "assets/brand/icon-$size.png"
           done
           # An image shipped without an icon answers 404 with five minutes, not a day.
