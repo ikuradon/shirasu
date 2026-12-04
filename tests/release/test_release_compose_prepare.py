@@ -102,6 +102,8 @@ class PrepareReleaseComposeTests(unittest.TestCase):
             (5, '10001:10001', True),
             (5, '', False),
             (5, '0', False),
+            (6, '10001:10001', True),
+            (6, '', False),
         ):
             manifest = dict(self.manifest, schema_version=schema)
             with (

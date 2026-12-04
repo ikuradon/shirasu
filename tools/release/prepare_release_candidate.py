@@ -36,6 +36,8 @@ from tools.release.layout import (
     SCHEMA3_RECEIVER_FILES,
     SCHEMA4_IMAGE_FILES,
     SCHEMA4_RECEIVER_FILES,
+    SCHEMA5_IMAGE_FILES,
+    SCHEMA5_RECEIVER_FILES,
     profile_path,
 )
 
@@ -43,8 +45,8 @@ from tools.release.layout import (
 CANDIDATE_VERSION = 'v5'
 ROLLBACK_VERSION = 'v4'
 MANIFEST_NAME = 'candidate-manifest.json'
-MANIFEST_SCHEMA = 5
-SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, MANIFEST_SCHEMA)
+MANIFEST_SCHEMA = 6
+SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, 5, MANIFEST_SCHEMA)
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
@@ -54,6 +56,7 @@ MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 # The receiver package is exactly the image's /app. It keeps the Dockerfile and
 # .dockerignore (the build inputs a restored candidate must reproduce), but not
 # test-only files: requirements/test.txt left the image with schema 5.
+# Adding a receiver module needs a new schema; published ones stay frozen in layout.py.
 RECEIVER_FILES = (
     *PACKAGE_INITS,
     'shirasu/__main__.py',
@@ -63,6 +66,7 @@ RECEIVER_FILES = (
     'shirasu/health.py',
     *MOVED_FILES.values(),
     'shirasu/reports/publication.py',
+    'shirasu/status_event.py',
     'requirements/receiver.txt',
     'Dockerfile',
     '.dockerignore',
@@ -102,6 +106,9 @@ def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
     elif schema_version == 4:
         image_names = SCHEMA4_IMAGE_FILES
         receiver_names = SCHEMA4_RECEIVER_FILES
+    elif schema_version == 5:
+        image_names = SCHEMA5_IMAGE_FILES
+        receiver_names = SCHEMA5_RECEIVER_FILES
     return {*(f'images/{name}' for name in image_names), *(f'receiver/{name}' for name in receiver_names)}
 
 

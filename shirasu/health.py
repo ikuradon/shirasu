@@ -22,16 +22,37 @@ def delivery_error_active(snapshot):
     )
 
 
+def receiving(snapshot, now):
+    """Whether gpsd is connected and reports (null messages included) keep arriving."""
+    state = snapshot['status']
+    return bool(state.get('gpsd_connected') and 0 <= now - state.get('last_received', 0) < HEARTBEAT_STALE_SECONDS)
+
+
 def healthy(snapshot, now):
     state = snapshot['status']
     heartbeat = state.get('heartbeat', 0)
     pending_age = snapshot.get('oldest_pending_age_seconds')
     return bool(
         state.get('running')
-        and state.get('gpsd_connected')
+        and receiving(snapshot, now)
         and state.get('relay_connected')
         and 0 <= now - heartbeat < HEARTBEAT_STALE_SECONDS
-        and 0 <= now - state.get('last_received', 0) < HEARTBEAT_STALE_SECONDS
         and not delivery_error_active(snapshot)
         and (pending_age is None or pending_age < HEARTBEAT_STALE_SECONDS)
     )
+
+
+def public_state(snapshot, now):
+    """The receiver's state for the public status event: ok, degraded or down.
+
+    ok is exactly ``healthy``. down means reports cannot come in or go out at
+    all: gpsd is disconnected, nothing was received within the stale limit, or
+    no relay is connected. Every other unhealthy state (an unresolved delivery
+    error, a report pending too long) is degraded. A stopped receiver sends
+    nothing, so readers must treat a missing or old event as unknown.
+    """
+    if healthy(snapshot, now):
+        return 'ok'
+    if not receiving(snapshot, now) or not snapshot['status'].get('relay_connected'):
+        return 'down'
+    return 'degraded'
