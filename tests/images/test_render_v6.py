@@ -72,8 +72,9 @@ class LogoOnlyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'outside the logo'):
             logo_only(png(self.before), png(self.after), 'PNG')
 
-    def test_a_left_out_logo_passes_but_a_different_one_fails(self):
-        self.assertIs(logo_only(png(self.before), png(self.before), 'PNG'), False)
+    def test_a_missing_or_different_logo_fails(self):
+        with self.assertRaisesRegex(ValueError, 'differs from the logo'):
+            logo_only(png(self.before), png(self.before), 'PNG')
         self.after.putpixel((v6.LOGO_LEFT + 40, v6.LOGO_TOP + 40), (255, 0, 0, 255))
         with self.assertRaisesRegex(ValueError, 'differs from the logo'):
             logo_only(png(self.before), png(self.after), 'PNG')
@@ -157,9 +158,7 @@ class RenderTests(unittest.TestCase):
     def test_a_cancellation_over_a_map_keeps_the_v5_image(self):
         # It has no right panel: its map and locator reach the corner.
         records = self.cases['gallery-weather-cancel-area']
-        before, after = v5.render(records).png, v6.render(records).png
-        self.assertEqual(after, before)
-        self.assertIs(logo_only(before, after, 'PNG'), False)
+        self.assertEqual(v6.render(records).png, v5.render(records).png)
 
     def test_a_refused_bundle_is_refused_as_in_v5(self):
         with self.assertRaises(ValueError):
