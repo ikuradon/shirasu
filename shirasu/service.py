@@ -50,6 +50,7 @@ from shirasu.reports.format import report_message
 from shirasu.reports.nankai import NankaiCollector, late_page_message, nankai_page_message, nankai_summary
 from shirasu.reports.publication import message_hashtags, post_message
 from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
+from shirasu.status_event import STATUS_IDENTIFIER, STATUS_KIND, StatusPublisher, receiver_version
 
 
 logger = logging.getLogger('shirasu')
@@ -72,6 +73,8 @@ class Settings:
     images: ImagePublisher | None = None
     typhoon_wait_seconds: float = DEFAULT_COLLECTION_WAIT_SECONDS
     nankai_wait_seconds: float = DEFAULT_COLLECTION_WAIT_SECONDS
+    # The public status event (shirasu.status_event); off unless SHIRASU_STATUS_EVENT=1.
+    status_event: bool = False
 
     @classmethod
     def load(cls, legacy=_FIND_CONFIG, environ=None, secrets_dir=None):
@@ -97,6 +100,7 @@ class Settings:
             images=ImagePublisher.from_environment(values),
             typhoon_wait_seconds=float(get('SHIRASU_TYPHOON_WAIT_SECONDS', cls.typhoon_wait_seconds)),
             nankai_wait_seconds=float(get('SHIRASU_NANKAI_WAIT_SECONDS', cls.nankai_wait_seconds)),
+            status_event=switch(values, 'SHIRASU_STATUS_EVENT', cls.status_event),
         )
         if (
             not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
@@ -127,6 +131,19 @@ class Settings:
                 MAX_ATTEMPTS,
             )
         return settings
+
+
+def switch(values, name, default):
+    """An on/off setting: 1 or 0 (true/false, yes/no, on/off also accepted)."""
+    value = values.get(name)
+    if value is None:
+        return default
+    text = str(value).strip().lower()
+    if text in ('1', 'true', 'yes', 'on'):
+        return True
+    if text in ('0', 'false', 'no', 'off'):
+        return False
+    raise ValueError(f'{name} must be 1 or 0')
 
 
 @contextmanager
@@ -203,6 +220,7 @@ def settings_fingerprint(settings):
         'read_timeout': settings.read_timeout,
         'typhoon_wait_seconds': settings.typhoon_wait_seconds,
         'nankai_wait_seconds': settings.nankai_wait_seconds,
+        'status_event': 'enabled' if settings.status_event else 'disabled',
         'images': 'disabled'
         if images is None
         else ' '.join(
@@ -239,6 +257,10 @@ class Nostr:
             alt = image_alt if isinstance(image_alt, str) and image_alt.strip() else DEFAULT_IMAGE_ALT
             tags.append(Tag.parse(['imeta', f'url {image_url}', 'm ' + image_mime, 'alt ' + alt]))
         return builder.tags(tags).finalize(self.keys)
+
+    def build_status_event(self, content):
+        """The replaceable status event (NIP-78 application data) for shirasu.status_event."""
+        return EventBuilder(Kind(STATUS_KIND), content).tags([Tag.parse(['d', STATUS_IDENTIFIER])]).finalize(self.keys)
 
     async def connect(self):
         for url in self.urls:
@@ -708,6 +730,12 @@ def _verified_event(record):
     return event if valid else None
 
 
+def _status_task_ended(task):
+    """Log a status publisher that ended with an error; the receiver keeps running without it."""
+    if not task.cancelled() and task.exception() is not None:
+        logger.error('Status event publisher stopped; no more status events until restart', exc_info=task.exception())
+
+
 def _receive_on_loop(service, loop, thread_stop):
     """The receiver thread's callback: run accept on the loop that owns the service state and database."""
 
@@ -758,6 +786,9 @@ async def run(settings, stop=None):
             )
             tasks = []
             receiver_task = None
+            # Not one of the tasks whose end stops the receiver: the status
+            # event must never affect reception or delivery.
+            status_task = None
             try:
                 await nostr.connect()
                 logger.info(
@@ -774,6 +805,11 @@ async def run(settings, stop=None):
                     asyncio.create_task(service.monitor(), name='monitor'),
                     asyncio.create_task(stop.wait(), name='stop'),
                 ]
+                if settings.status_event:
+                    publisher = StatusPublisher(nostr, service, receiver_version())
+                    status_task = asyncio.create_task(publisher.run(stop), name='status-event')
+                    status_task.add_done_callback(_status_task_ended)
+                    logger.info('Status event enabled kind=%s d=%s', STATUS_KIND, STATUS_IDENTIFIER)
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     task.result()
@@ -783,10 +819,10 @@ async def run(settings, stop=None):
                 stop.set()
                 receiver.close()
                 # The event loop must stay alive until receiver callbacks return.
-                for task in tasks:
-                    if task is not receiver_task:
-                        task.cancel()
-                await asyncio.gather(*(t for t in tasks if t is not receiver_task), return_exceptions=True)
+                others = [t for t in (*tasks, status_task) if t is not None and t is not receiver_task]
+                for task in others:
+                    task.cancel()
+                await asyncio.gather(*others, return_exceptions=True)
                 if receiver_task is not None:
                     await asyncio.gather(receiver_task, return_exceptions=True)
                 service.state.update(running=False, gpsd_connected=False, relay_connected=False)
