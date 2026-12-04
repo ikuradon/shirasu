@@ -248,15 +248,23 @@ def collect(root, candidate_raw, *, gallery_root, render_gallery=False):
     # v6 (the logo over v5) is checked from schema 6 on; older artifacts have none.
     if candidate.get('schema_version', 0) >= 6:
         true_checks(png, ('v6_logo_only',))
-        true_checks(webp, ('v6_logo_only',))
+        true_checks(webp, ('v6_logo_only', 'v6_receiver_w1'))
+        # Pull requests check a sample of v6; releases (--all-v6) every image.
+        everything = webp.get('v6_scope') == 'all'
         require(
-            png.get('v6', {}).get('posts') and len(webp.get('v6_corpus', [])) == len(webp['corpus']),
+            png.get('v6', {}).get('posts')
+            and png['v6'].get('scope') == webp.get('v6_scope')
+            and webp.get('v6_receiver_posts')
+            and webp.get('v6_corpus')
+            and (not everything or len(webp['v6_corpus']) == len(webp['corpus'])),
             'v6 verification is incomplete',
         )
     for row in png.get('v6', {}).get('posts', []):
         image(row.get('image'))
     for row in webp.get('v6_corpus', []):
         image(row)
+    for row in webp.get('v6_receiver_posts', []):
+        image(row.get('image'))
 
     gallery_root = Path(gallery_root)
     gallery_raw = read(gallery_root, 'manifest.json')

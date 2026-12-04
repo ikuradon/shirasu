@@ -1,20 +1,22 @@
 """Version 6: the v5 image with the shirasu logo in the bottom-right corner.
 
-The map, legend and text are drawn by v5 (render_preview) unchanged; only the
-finished figure gets the logo. It sits below the legend in the right panel:
-its right edge meets the right edge of the 'SHIRASU' header and its bottom edge
-the source line. Where something visible reaches that corner (a long legend,
-or the map and locator of a cancellation card, which has no panel), the logo
-is left out and the image is v5's. tests/images/test_render_v6.py checks
-that no other pixel changes.
+The map, legend and text are drawn by v5's code (render_preview); the
+finished figure gets the logo, on every image at the same place: below the
+legend in the right panel, its right edge on the right edge of the 'SHIRASU'
+header and its bottom edge on the source line. While v6 draws, that corner is
+reserved (preview_wide_layout.RESERVED_CORNER): what would reach it moves
+instead of the logo. A long legend ends above it (smaller text, as v5 fits
+any sidebar), and a cancellation card's locator over a map moves up. Anything
+else there makes the layout fall back as in v5 (layout.validate). Other
+images are v5's pixels with the logo; tests/images/test_render_v6.py checks
+both.
 """
 
+from contextlib import contextmanager
 from functools import lru_cache
 import hashlib
 from pathlib import Path
 
-from matplotlib.axes import Axes
-from matplotlib.patches import Rectangle
 from matplotlib.transforms import Bbox
 
 from image_service import preview_wide_layout as layout
@@ -32,27 +34,31 @@ LOGO_RIGHT, LOGO_BOTTOM = 1878, 1058
 LOGO_LEFT, LOGO_TOP = LOGO_RIGHT - LOGO_SIZE, LOGO_BOTTOM - LOGO_SIZE
 # Nothing visible may come closer to the logo than this, in pixels.
 LOGO_MARGIN = 8
-# The right panel: 90 % opaque at this zorder, so what lies below it shows
-# only faintly (map, grid). Labels, legend and bars are drawn above it.
-PANEL_ZORDER, PANEL_ALPHA = 20, 0.9
+
+
+def _logo_bytes():
+    data = LOGO.read_bytes()
+    if hashlib.sha256(data).hexdigest() != LOGO_SHA256:
+        raise RuntimeError('The logo does not match the reviewed asset')
+    return data
 
 
 @lru_cache(maxsize=1)
 def verify_assets():
     v5.verify_assets()
-    if hashlib.sha256(LOGO.read_bytes()).hexdigest() != LOGO_SHA256:
-        raise RuntimeError('The logo does not match the reviewed asset')
+    _logo_bytes()
     return True
 
 
 @lru_cache(maxsize=1)
 def _logo():
-    """The logo as an 80x80 RGBA array; loaded once (the server preloads it)."""
+    """The logo as an 80x80 RGBA array; read once (the server preloads it), checked and decoded from the same bytes."""
+    from io import BytesIO
+
     import numpy as np
     from PIL import Image
 
-    verify_assets()
-    with Image.open(LOGO) as source:
+    with Image.open(BytesIO(_logo_bytes())) as source:
         if source.format != 'PNG' or source.mode != 'RGBA' or source.size != (LOGO_SIZE, LOGO_SIZE):
             raise RuntimeError('The logo is not an 80 px RGBA PNG')
         pixels = np.asarray(source).copy()
@@ -70,46 +76,33 @@ def _square():
     )
 
 
-def _is_panel(artist, renderer, square):
+def corner():
+    """The logo and its margin as figure fractions (left, bottom, right, top)."""
+    square = _square()
     return (
-        isinstance(artist, Rectangle)
-        and artist.get_zorder() == PANEL_ZORDER
-        and (artist.get_alpha() or 1) >= PANEL_ALPHA
-        and artist.get_window_extent(renderer).contains(square.x0, square.y0)
-        and artist.get_window_extent(renderer).contains(square.x1, square.y1)
+        square.x0 / layout.WIDTH,
+        square.y0 / layout.HEIGHT,
+        square.x1 / layout.WIDTH,
+        square.y1 / layout.HEIGHT,
     )
 
 
 def has_room(fig):
     """Whether the logo's corner shows nothing but background.
 
-    The figure background and the right panel are background, and so is
-    whatever the panel covers there. Every other visible artist must keep
-    clear of the logo and its margin.
+    The figure, the right panel, a cancellation card's veil and the main map's
+    land and sea are background. Text, the locator, legends and anything else
+    must keep clear of the logo and its margin.
     """
-    renderer = fig.canvas.get_renderer()
-    square = _square()
-    artists = [*fig.axes, *fig.artists, *fig.lines, *fig.patches, *fig.texts, *fig.images, *fig.legends]
-    panels = [artist for artist in artists if artist.get_visible() and _is_panel(artist, renderer, square)]
-    for artist in artists:
-        if not artist.get_visible() or artist in panels:
-            continue
-        if panels and artist.get_zorder() < PANEL_ZORDER:
-            continue
-        extent = artist.get_window_extent(renderer)
-        if isinstance(artist, Axes) and not extent.overlaps(square):
-            # Axes can draw labels outside their frame.
-            extent = artist.get_tightbbox(renderer) or extent
-        if extent.overlaps(square):
-            return False
-    return True
+    return not layout.corner_artists(fig, fig.canvas.get_renderer(), _square())
 
 
 def _add_logo(fig):
     if fig.dpi != layout.DPI or tuple(fig.get_size_inches() * fig.dpi) != (layout.WIDTH, layout.HEIGHT):
         raise RuntimeError('The logo is placed on the 1920x1080 v5 figure only')
     if not has_room(fig):
-        return
+        # The layout keeps the corner clear (layout.RESERVED_CORNER); a v6 image never lacks the logo.
+        raise RuntimeError('Something visible reaches the logo corner')
     # figimage offsets are pixels from the bottom left; the array's first row is its top.
     fig.figimage(_logo(), xo=LOGO_LEFT, yo=layout.HEIGHT - LOGO_BOTTOM, origin='upper', zorder=1000, resize=False)
 
@@ -128,13 +121,34 @@ def verify_webp_encoder():
     return v5.verify_webp_encoder()
 
 
+@contextmanager
+def _reserved():
+    token = layout.RESERVED_CORNER.set(corner())
+    try:
+        yield
+    finally:
+        layout.RESERVED_CORNER.reset(token)
+
+
 def render(records, *, cancel_reference=None):
     verify_assets()
-    return v5._render(records, cancel_reference=cancel_reference, finish=_finish)
+    with _reserved():
+        return v5._render(records, cancel_reference=cancel_reference, finish=_finish)
 
 
 def render_webp(records, *, cancel_reference=None):
     """The same image in the frozen w1 profile, as v5 encodes it."""
     verify_webp_encoder()
     verify_assets()
-    return v5._render(records, cancel_reference=cancel_reference, finish=_finish_webp)
+    with _reserved():
+        return v5._render(records, cancel_reference=cancel_reference, finish=_finish_webp)
+
+
+def render_scene(records, *, cancel_reference=None):
+    """The v6 layout without the logo, as PNG; for the release checks only.
+
+    It is v5's image unless v6 moved something out of the logo corner.
+    """
+    verify_assets()
+    with _reserved():
+        return v5._render(records, cancel_reference=cancel_reference, finish=v5._finish)

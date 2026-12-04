@@ -16,6 +16,10 @@ from image_service import preview_context as context
 from image_service import preview_wide_layout as wide
 
 
+# The space between a reserved corner (v6's logo) and a locator moved above it.
+LOCATOR_GAP = 0.012
+
+
 @dataclass(frozen=True)
 class MapFrame:
     limits: tuple
@@ -79,8 +83,15 @@ def _locator_obstacle(position):
 
 
 def _right_locator(position):
-    """Move the locator to the full canvas' right edge without resizing it."""
+    """Move the locator to the full canvas' right edge without resizing it.
+
+    While v6 keeps the bottom-right corner for its logo, the locator moves up
+    just past it (its labels sit above it); v5 keeps the original position.
+    """
     _, bottom, width, height = position
+    corner = wide.RESERVED_CORNER.get()
+    if corner is not None:
+        bottom = max(bottom, corner[3] + LOCATOR_GAP)
     return (max(0.0, 0.96 - width), bottom, width, height)
 
 
