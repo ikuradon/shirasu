@@ -1,0 +1,82 @@
+[
+ {
+  "content": "https://shirasu-images.yabu.me/v5/k1/eNplyDsOgCAQBcC7bKwMxVtYvh2CpQWxk3AJY2e8u7VxyrnppNQ7FE3taPumrFPFLRBBXRlgNpLxp21A-Azr7EsVjdlbGkPRRYl9dNoxJBovzwsZ-BeB.n9fLspzPnkS4JdEPEVybteaMXWbJ7qnaTc2Cf_8GbZQ.w1.webp\n\n### DCX Message - L-Alert ###\n*** This is a test message ***\nA1 - Message type: Test\nA2 - Country/region name: Japan\nA3 - Provider identifier: Foundation for MultiMedia Communications\nA4 - Hazard category and type: Not used - Not used\nA4 - Hazard definition: Not used\nA5 - Severity: Unknown\nA6A7 - Hazard onset: 2026-12-03T01:23:00Z\nA8 - Hazard duration: 6H <= Duration < 12H\nA11 - Instruction: No instruction\nA11 - Instruction (ja): 指示なし\nEX1 - Target area: Tobe Town, Ehime Prefecture\nEX1 - Target area (ja): 愛媛県砥部町\n\n#QZSS #Lアラート #訓練\n---\nNMEA: $QZQSM,56,C6B0440DE1001134A000000000000000000025808000000000000012A7CD420*75",
+  "created_at": 1796261049,
+  "id": "96a0ad55989a2636bb462db346be49e97de53af76228a774710e039be3478a3d",
+  "kind": 1,
+  "pubkey": "00810deaa0cbe5c3aacdf9adae77f44d3c3c3526596c82e7467acf69090bf8b5",
+  "sig": "641e1b4d2214ad16b44a832e12663d935d3be528a5c859a5abc742c9c1b8abb6ecb289adca081a3e7c085638cb2cc1012519755e100c439691f44d7c9572c3bd",
+  "tags": [
+   [
+    "t",
+    "qzss"
+   ],
+   [
+    "t",
+    "lアラート"
+   ],
+   [
+    "t",
+    "訓練"
+   ],
+   [
+    "imeta",
+    "url https://shirasu-images.yabu.me/v5/k1/eNplyDsOgCAQBcC7bKwMxVtYvh2CpQWxk3AJY2e8u7VxyrnppNQ7FE3taPumrFPFLRBBXRlgNpLxp21A-Azr7EsVjdlbGkPRRYl9dNoxJBovzwsZ-BeB.n9fLspzPnkS4JdEPEVybteaMXWbJ7qnaTc2Cf_8GbZQ.w1.webp",
+    "m image/webp",
+    "alt 【訓練・試験】Lアラートの受信情報。受信基準日時：2026年12月03日10時24分（JST）。災害種別は確認できません。詳細は投稿本文を参照。"
+   ]
+  ]
+ },
+ {
+  "content": "https://shirasu-images.yabu.me/v5/k1/eNoNyD0OwjAMBtC7WEwow-f4p3E3kyYbQ8VG1UsgNsTd4Y3vQy9ajwOFLvtzf9yLLcUkt-kYkxtg2qtnNGcTjExX-1eMjOlhCsle6w0AC7puQ_oVQudZ6E0rL-GiCA6x9v0BZLwY2g.Sfw0zUUO1zijmQl-GsOJjAaPeH4DNrEvb8-y5BMDt0Y.w1.webp\n\n【海上警報】発表（通常）\n発表時刻：12月4日 08:35 JST\n\n■ 海上強風警報\n・沿海州南部沖\n・秋田沖\n・佐渡沖\n・東海海域東部\n・東海海域南部\n・四国沖北部\n・日本海北西部\n\n■ 海上暴風警報\n・北海道東方海上\n\n#QZSS #海上警報\n---\nNMEA: $QZQSM,57,53ADF60EF180054C26A9861530EAA64554C9EA9F695403AC22B000130C4DE3C*03",
+  "created_at": 1796340919,
+  "id": "947daca88fa6bbf055244b4f3fb33c287cc9bcd8d6fd3145ac0ebe4e97287fbc",
+  "kind": 1,
+  "pubkey": "00810deaa0cbe5c3aacdf9adae77f44d3c3c3526596c82e7467acf69090bf8b5",
+  "sig": "dc79d51a05a1d44f236338eb180fff13902a8d0ad6ddf1b82889e2a100a2cc48e77c5aac48c40bfbbd711d98842fdfad6b6a79dd633414db3bc2b06c498efacd",
+  "tags": [
+   [
+    "t",
+    "qzss"
+   ],
+   [
+    "t",
+    "海上警報"
+   ],
+   [
+    "imeta",
+    "url https://shirasu-images.yabu.me/v5/k1/eNoNyD0OwjAMBtC7WEwow-f4p3E3kyYbQ8VG1UsgNsTd4Y3vQy9ajwOFLvtzf9yLLcUkt-kYkxtg2qtnNGcTjExX-1eMjOlhCsle6w0AC7puQ_oVQudZ6E0rL-GiCA6x9v0BZLwY2g.Sfw0zUUO1zijmQl-GsOJjAaPeH4DNrEvb8-y5BMDt0Y.w1.webp",
+    "m image/webp",
+    "alt 海上警報の受信情報。発表日時：2026年12月04日08時35分（JST）。詳細は投稿本文を参照。"
+   ]
+  ]
+ },
+ {
+  "content": "https://shirasu-images.vercel.app/v5/k1/eNptxisOgDAQBcC7bFBkxdtt-nUUikM0OJpeguAId8ehGDU3nZRaA9NQj7pv7ITjlOGApZiicEUVIeCfWb-KImbMGaO31DvTRUl8dAK1EGv0eQEkUBeW.6VPGMFHmavEFOp-Wqxwqq0UZs0DkyLa4ncbcLWOMQEE.w1.webp\n\n### DCX Message - J-Alert ###\n*** This is a test message ***\nA1 - Message type: Test\nA2 - Country/region name: Japan\nA3 - Provider identifier: Related Ministries\nA4 - Hazard category and type: OTHER - Test alert\nA4 - Hazard definition: Test alert message for end-to-end testing.\nA5 - Severity: Unknown\nA6A7 - Hazard onset: 2026-12-01T05:21:00Z\nA8 - Hazard duration: Unknown\nA11 - Instruction: This is a test message for J-Alert.\nA11 - Instruction (ja): これは、Jアラートのテストです。\nEX8 - Target area list type: Prefecture code\nEX9 - Target area list: ['Niigata Prefecture', 'Toyama Prefecture', 'Ishikawa Prefecture', 'Fukui Prefecture', 'Yamanashi Prefecture', 'Nagano Prefecture']\nEX9 - Target area list (ja): ['新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県']\n\n#QZSS #Jアラート #訓練\n\n出典・利用条件：https://github.com/ikuradon/shirasu/blob/main/licenses/README.md\n---\nNMEA: $QZQSM,61,9AB0600DE3E206E22088000000000000000000000003F0000000001209B0CB0*75",
+  "created_at": 1796102501,
+  "id": "66dccff2a7a34d9587e286e497c14b7b805dc62b6ae879d3d640bd1206adf99e",
+  "kind": 1,
+  "pubkey": "00810deaa0cbe5c3aacdf9adae77f44d3c3c3526596c82e7467acf69090bf8b5",
+  "sig": "7ae40e2e16b0c6807e3eaaa7a6afd3d46e2f3d6e434b3dae67fcfac9b5eb8e275a9f3fa7334e635b23080db251b1be478642fc55d31b8c504f188f143a6d24fc",
+  "tags": [
+   [
+    "t",
+    "qzss"
+   ],
+   [
+    "t",
+    "jアラート"
+   ],
+   [
+    "t",
+    "訓練"
+   ],
+   [
+    "imeta",
+    "url https://shirasu-images.vercel.app/v5/k1/eNptxisOgDAQBcC7bFBkxdtt-nUUikM0OJpeguAId8ehGDU3nZRaA9NQj7pv7ITjlOGApZiicEUVIeCfWb-KImbMGaO31DvTRUl8dAK1EGv0eQEkUBeW.6VPGMFHmavEFOp-Wqxwqq0UZs0DkyLa4ncbcLWOMQEE.w1.webp",
+    "m image/webp",
+    "alt 【訓練・試験】Jアラート（試験情報）の受信情報。受信基準日時：2026年12月01日14時21分（JST）。詳細は投稿本文を参照。"
+   ]
+  ]
+ }
+]

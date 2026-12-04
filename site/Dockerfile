@@ -6,4 +6,5 @@ FROM nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html app.js style.css theme-init.js logo.svg /srv/site/
 COPY js/ /srv/site/js/
+COPY vendor/ /srv/site/vendor/
 COPY data/licenses.md /srv/site/data/licenses.md

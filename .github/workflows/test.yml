@@ -151,6 +151,7 @@ jobs:
           persist-credentials: false
       - name: Build the site and check its scripts
         run: |
+          node --version
           python3 site/build.py
           cmp licenses/README.md site/data/licenses.md
           # The page scripts are ES modules; check them as such on any Node version.
@@ -161,6 +162,10 @@ jobs:
           if grep -n '<script>' site/index.html || grep -rn 'style="' site/index.html site/app.js site/js; then
             echo '::error::inline script or style attribute (blocked by the CSP)'; exit 1
           fi
+      - name: Test the site logic with fixed data
+        # Signatures and ids of real posts, image URL rules, status time limits,
+        # 72-hour buckets, relay reconnects/CLOSED/timeouts, the vendored library's hashes.
+        run: node --test site/tests/*.test.mjs
       - name: Serve the site image read-only and check it
         run: |
           docker build -t shirasu-site:check site
@@ -169,12 +174,18 @@ jobs:
           for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
           curl -fsS -D "$RUNNER_TEMP/headers" -o /dev/null http://127.0.0.1:8080/
           cat "$RUNNER_TEMP/headers"
-          grep -qi "^content-security-policy: default-src 'none'; script-src 'self'; style-src 'self';" "$RUNNER_TEMP/headers"
+          csp=$(sed -n 's/^ *add_header Content-Security-Policy "\(.*\)" always;$/\1/p' site/nginx.conf | tr -d ' ')
+          test -n "$csp"
+          # The documented CSP is the one served.
+          test "$(grep -o "default-src 'none';[^\`]*" docs/deployment.md | head -1 | tr -d ' ')" = "$csp"
+          grep -i '^content-security-policy:' "$RUNNER_TEMP/headers" | cut -d: -f2- | tr -d ' \r' | grep -qxF "$csp"
           grep -qi '^cache-control: public, max-age=300' "$RUNNER_TEMP/headers"
           grep -qi '^x-content-type-options: nosniff' "$RUNNER_TEMP/headers"
           curl -fsS http://127.0.0.1:8080/data/licenses.md | cmp - licenses/README.md
-          for p in app.js style.css theme-init.js logo.svg js/relay.js js/markdown.js; do
+          for p in app.js style.css theme-init.js logo.svg js/relay.js js/markdown.js js/model.js \
+            js/verify.js js/verifier.js js/verify-worker.js vendor/noble-secp256k1-3.2.0/index.js; do
             curl -fsS -o /dev/null "http://127.0.0.1:8080/$p"
           done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/tests/site.test.mjs)" = 404
           test "$(docker exec site id -u)" = 101
           docker logs site 2>&1 | tail -5
