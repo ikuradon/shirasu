@@ -55,6 +55,13 @@ Shirasuの配布方針（2026年11月12日）として、生成した flood.geoj
 公開リポジトリの vendor/jma/preview にこの出典・加工内容の文書とともに固定保存し、
 描画用イメージへ同梱する。描画時には配布物内の固定データを使用する。
 公開する画像にも上記の出典と加工者を表示する。
+サイト（shirasu.yabu.me）での配布（2026年12月4日、運用者の判断）:
+上記の流路を Shirasu が mapshaper 0.6.121 で簡略化（10%、weighted、planar）し、
+TopoJSON（quantization 1e5、予報区域コードは12桁のまま）に変換した site/map/flood.json を、
+サイトの通報マップで配布する（作成: tools/assets/prepare_site_map.py。加工者: Shirasu）。
+簡略化のため形は元の流路より粗く、正確ではない。当該ZIP固有の再配布許諾は未確認のまま、
+運用者の判断で配布している。許諾が得られないと分かった、または配布を止める求めがあれば、
+サイトから外す。サイトでは地図の下と「出典と利用条件」に出典と加工者を表示する。
 
 TYPE=2 の338予報区間のみを選択。FAREACODEをDCR-017の12桁予報区域コードと
 完全照合し、先頭ゼロを保持する。名称は azarashi 0.17.1 のDCR表から取得する。
@@ -205,7 +212,9 @@ def prepare(source, output):
             'specification': SPECIFICATION,
             'general_data_policy': POLICY,
             'individual_redistribution_license': 'Not established; attribution and the project distribution decision do not establish an unrestricted redistribution grant.',
-            'distribution_policy': 'Project decision on 2026-11-12: retain this attributed geometry with FLOOD_NOTICE.txt in vendor/jma/preview in the public repository and include the fixed data and attribution in the renderer image.',
+            'distribution_policy': 'Project decision on 2026-11-12: retain this attributed geometry with FLOOD_NOTICE.txt in vendor/jma/preview in the public repository and include the fixed data and attribution in the renderer image. '
+            'Owner decision on 2026-12-04: also distribute a simplified TopoJSON on the site (site/map/flood.json) '
+            'with the same attribution, although the redistribution licence is still unconfirmed.',
             'source_coordinate_system': 'JGD2000',
             'sha256': hashlib.sha256(compressed).hexdigest(),
             'bytes': len(compressed),

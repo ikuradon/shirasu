@@ -1,4 +1,5 @@
 // Pure logic shared by the page and its tests (no DOM, no network).
+import { machineTags } from './map-model.js';
 
 export const BOT = '00810deaa0cbe5c3aacdf9adae77f44d3c3c3526596c82e7467acf69090bf8b5';
 export const STATUS_KIND = 30078;
@@ -60,6 +61,8 @@ export function parse(e) {
     rest: bodyLines.length ? body.slice(body.indexOf(title) + title.length).trim() : '',
     snippet: bodyLines.slice(1).join(' ').replace(/\s+/g, ' ').slice(0, 160),
     nmea, search: (body + ' ' + label(type)).toLowerCase(),
+    // What the map draws, from the v1 machine-readable tags; null for posts made before them.
+    map: machineTags(e.tags),
   };
 }
 
@@ -95,15 +98,20 @@ export function overallState(status, now) {
 /**
  * Post counts per bucket over the last `hours`, oldest first. Buckets end on whole hours.
  * Buckets that start before `coveredSince` (when the history was cut by the relay's limit)
- * are marked as gaps rather than shown as empty.
+ * are marked as gaps rather than shown as empty, and those holding a `skipped` second
+ * (js/feed.js nextPage) as partial.
  */
-export function buckets(times, now, { hours = 72, size = 1, coveredSince = null } = {}) {
+export function buckets(times, now, { hours = 72, size = 1, coveredSince = null, skipped = [] } = {}) {
   const n = Math.ceil(hours / size);
   const end = Math.ceil(now / 3600) * 3600;
   const start = end - n * size * 3600;
   const out = Array.from({ length: n }, (_, i) => {
     const from = start + i * size * 3600;
-    return { from, to: from + size * 3600, count: 0, gap: coveredSince !== null && from < coveredSince };
+    return {
+      from, to: from + size * 3600, count: 0, gap: coveredSince !== null && from < coveredSince,
+      // A second with more posts than the relay returns in one page: some of them are not loaded.
+      partial: skipped.some((t) => t >= from && t < from + size * 3600),
+    };
   });
   for (const t of times) {
     const i = Math.floor((t - start) / (size * 3600));

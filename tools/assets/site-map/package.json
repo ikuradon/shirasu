@@ -1,0 +1,11 @@
+{
+  "name": "shirasu-site-map-tools",
+  "private": true,
+  "description": "Development-only tools for tools/assets/prepare_site_map.py (install with: npm ci --prefix tools/assets/site-map)",
+  "dependencies": {
+    "mapshaper": "0.6.121"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
