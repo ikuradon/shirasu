@@ -7,7 +7,7 @@ import { schnorr } from '../vendor/noble-secp256k1-3.2.0/index.js';
 const HEX32 = /^[0-9a-f]{64}$/;
 const HEX64 = /^[0-9a-f]{128}$/;
 const MAX_CONTENT = 64 * 1024;
-const MAX_TAGS = 64;
+const MAX_TAGS = 256;   // posts may carry map tags (about 80); room to spare
 
 /** Whether the value has the NIP-01 event shape (types and sizes only). */
 export function wellFormed(e) {

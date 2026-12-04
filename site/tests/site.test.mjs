@@ -477,3 +477,14 @@ test('paging back through a relay that caps limit at 500 (strfry) reads every po
   assert.equal(capped.length, 500);
   assert.equal(nextPage({ until: posts[0].created_at, limit: 1500, end: 'eose', times: capped.map((p) => p.created_at) }).done, true);
 });
+
+test('events may carry up to 256 tags', async () => {
+  const withTags = (n) => ({ ...events[0], tags: Array.from({ length: n }, (_, i) => ['m', String(i)]) });
+  assert.equal(wellFormed(withTags(256)), true);
+  assert.equal(wellFormed(withTags(257)), false);
+  // A signed event with 256 tags verifies; with 257 it is rejected before any crypto.
+  const ok = await signed({ kind: 1, created_at: NOW, content: 'x', tags: withTags(256).tags });
+  assert.equal(await verifyEvent(ok), true);
+  const over = await signed({ kind: 1, created_at: NOW, content: 'x', tags: withTags(257).tags });
+  assert.equal(await verifyEvent(over), false);
+});
