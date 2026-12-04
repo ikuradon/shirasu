@@ -278,7 +278,7 @@ function renderMapNote() {
   const notes = [`${state.mapHours}時間の対象 ${mapShown.length}件のうち、地図に描いたもの ${drawn}件（上の絞り込みを反映）`];
   if (old) notes.push(`地図用のタグがない以前の投稿 ${old}件は下の一覧にだけ出ます`);
   if (mapDrawn && tagged.length > drawn) {
-    notes.push(`形や位置を描けない通報 ${tagged.length - drawn}件（南海トラフ・洪水の河川・北西太平洋の津波・地図の範囲外など）は一覧で`);
+    notes.push(`形や位置を描けない通報 ${tagged.length - drawn}件（南海トラフ・北西太平洋の津波・地図の範囲外など）は一覧で`);
   }
   const truncated = tagged.filter((r) => r.map.truncated).length;
   if (truncated) notes.push(`区域の一部を省略した投稿 ${truncated}件は残った区域だけを描きます（府県だけなら破線）`);

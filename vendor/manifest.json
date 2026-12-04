@@ -8,8 +8,8 @@
     },
     {
       "destination": "image_service/assets/preview/FLOOD_NOTICE.txt",
-      "sha256": "730034340b6d5c50c2cefcfaa5ab1013566314e3cc4772fe270087ace042a726",
-      "size_bytes": 2733,
+      "sha256": "a212fc99076ab184e262769930bb5ddf3c39ac729a6e484593250ba2d04b360b",
+      "size_bytes": 3528,
       "source": "vendor/jma/preview/FLOOD_NOTICE.txt"
     },
     {
@@ -50,8 +50,8 @@
     },
     {
       "destination": "image_service/assets/preview/flood_manifest.json",
-      "sha256": "4dd6e6d43e45830445a690a3e8dbb70d99d1801444d2e7a34eb66fe21541fc24",
-      "size_bytes": 50421,
+      "sha256": "93d182d969dcde894f4b1ed4f5c0765c506d2a13cb4b6547136a1ce18be3df27",
+      "size_bytes": 50608,
       "source": "vendor/jma/preview/flood_manifest.json"
     },
     {

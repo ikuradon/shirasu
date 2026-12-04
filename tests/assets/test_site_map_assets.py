@@ -92,11 +92,12 @@ class SiteMapCodeTests(unittest.TestCase):
                 builder._install(staged, output)
             self.assertTrue((output / 'keep.txt').exists())
 
-    def test_the_flood_rivers_are_optional_and_off_by_default(self):
+    def test_the_flood_rivers_are_written_by_default_and_can_be_left_out(self):
         manifest = json.loads((ROOT / 'site/map/manifest.json').read_text(encoding='utf-8'))
-        self.assertIs(manifest['settings']['flood'], False)
-        self.assertNotIn('flood.json', manifest['files'])
-        self.assertFalse((ROOT / 'site/map/flood.json').exists())
+        self.assertIs(manifest['settings']['flood'], True)
+        self.assertIn('flood.json', manifest['files'])
+        self.assertIn('vendor/jma/preview/flood.geojson.zlib', manifest['sources'])
+        self.assertTrue((ROOT / 'site/map/flood.json').is_file())
 
     def test_the_committed_data_was_made_from_the_vendored_sources(self):
         manifest = json.loads((ROOT / 'site/map/manifest.json').read_text(encoding='utf-8'))

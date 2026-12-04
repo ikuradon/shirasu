@@ -1,5 +1,5 @@
 // The report map: self-drawn SVG from the bundled area data (site/map/), no tiles, no library.
-// Data is read only when the map comes into view; municipalities only when a post names them.
+// Data is read only when the map comes into view; municipalities and rivers only when a post names them.
 // Areas and marks are not in the Tab order (there can be hundreds): the list beside the map
 // (js/../app.js) offers the same choices to the keyboard and screen readers.
 import { WIDTH, HEIGHT, features, project, kmToUnits } from './topo.js';
@@ -110,13 +110,16 @@ export class ReportMap {
     return Promise.resolve();
   }
 
-  /** Municipality shapes, read when a shown post names them; a failed file is reported, not hidden. */
+  /** Municipality and river shapes, read when a shown post names them; a failed file is reported, not hidden. */
   async need(index) {
-    const files = cityFiles(index).map((p) => `city/${p}.json`)
-      .filter((f) => !this.loading.has(f) && !this.failed.has(f));
-    if (!files.length) return;
-    const results = await Promise.allSettled(files.map((f) => this.fetchJson(f)));
-    for (const r of results) if (r.status === 'fulfilled') this.addLayer('city', r.value);
+    const files = cityFiles(index).map((p) => `city/${p}.json`);
+    if ([...index.keys()].some((k) => k.startsWith('flood:'))) files.push('flood.json');
+    const wanted = files.filter((f) => !this.loading.has(f) && !this.failed.has(f));
+    if (!wanted.length) return;
+    const results = await Promise.allSettled(wanted.map((f) => this.fetchJson(f)));
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') this.addLayer(wanted[i] === 'flood.json' ? 'flood' : 'city', r.value);
+    });
     this.draw();
   }
 

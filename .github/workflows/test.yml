@@ -191,7 +191,7 @@ jobs:
           for p in app.js style.css theme-init.js logo.svg js/relay.js js/markdown.js js/model.js \
             js/verify.js js/verifier.js js/verify-worker.js js/feed.js js/map.js js/map-model.js js/topo.js \
             vendor/noble-secp256k1-3.2.0/index.js map/base.json map/marine.json map/tsunami.json map/land.json \
-            map/groups.json map/volcano.json map/city/01.json map/city/47.json; do
+            map/flood.json map/groups.json map/volcano.json map/city/01.json map/city/47.json; do
             curl -fsS -o /dev/null "http://127.0.0.1:8080/$p"
           done
           # The map data is served compressed as JSON.
@@ -200,7 +200,5 @@ jobs:
           grep -qi '^content-encoding: gzip' "$RUNNER_TEMP/map"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/tests/site.test.mjs)" = 404
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/tests/fixtures/map-sample.json)" = 404
-          # The flood rivers are not distributed until their redistribution is confirmed.
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/map/flood.json)" = 404
           test "$(docker exec site id -u)" = 101
           docker logs site 2>&1 | tail -5

@@ -14,18 +14,15 @@ export const FAMILY = {
   'j-alert': 'jアラート', 'l-alert': 'lアラート', 'mt-info': '自治体情報', 'outside-japan': '海外災害情報',
 };
 
-/**
- * Area systems drawn from the map data, by the file (layer) that holds them. nwpt has no shape,
- * and flood rivers are not distributed yet (their posts are listed, not drawn).
- */
+/** Area systems drawn from the map data, by the file (layer) that holds them. nwpt has no shape. */
 export const LAYER = {
-  pref: 'prefectures', eew: 'eew', weather: 'weather', marine: 'marine', tsunami: 'tsunami', city: 'city',
+  pref: 'prefectures', eew: 'eew', weather: 'weather', marine: 'marine', tsunami: 'tsunami', flood: 'flood', city: 'city',
 };
 
 // v1 code shapes: seven-digit municipalities, six-digit weather areas, twelve-digit rivers, plain decimal otherwise.
 const CODE = { city: /^\d{7}$/, weather: /^\d{6}$/, flood: /^\d{12}$/ };
 const DECIMAL = /^[1-9]\d{0,5}$/;
-const SYSTEMS = new Set([...Object.keys(LAYER), 'flood', 'nwpt', 'volcano']);
+const SYSTEMS = new Set([...Object.keys(LAYER), 'nwpt', 'volcano']);
 // Numbers as format v1 writes them (docs/specification.md「書式 v1」).
 const COORD = /^-?\d{1,3}\.\d{4}$/;
 const AXIS = /^\d{1,4}\.\d{3}$/;

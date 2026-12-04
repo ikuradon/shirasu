@@ -10,10 +10,11 @@ is an error, and so is an area lost by simplification. Everything is made and
 checked in a temporary directory first; only then are the previous generated
 files (those its manifest lists) replaced. --check builds afresh and compares.
 
-The flood rivers are an optional layer (--with-flood), off by default: their
-redistribution is not confirmed yet (vendor/jma/preview/FLOOD_NOTICE.txt).
+The flood rivers are a separate layer, written by default: their redistribution
+licence is unconfirmed and they are distributed by the owner's decision
+(vendor/jma/preview/FLOOD_NOTICE.txt). --without-flood leaves them out.
 
-usage (from anywhere): python3 tools/assets/prepare_site_map.py [--check] [--with-flood]
+usage (from anywhere): python3 tools/assets/prepare_site_map.py [--check] [--without-flood]
 """
 
 import argparse
@@ -118,7 +119,7 @@ def _mapshaper(*arguments):
     subprocess.run([str(MAPSHAPER_BIN), '-quiet', *map(str, arguments)], check=True)
 
 
-def _stage(output, *, flood=False):
+def _stage(output, *, flood=True):
     """Write every file of the map data into the empty directory ``output``; returns the manifest."""
     with tempfile.TemporaryDirectory(prefix='shirasu-site-map-') as directory:
         source = Path(directory)
@@ -150,7 +151,8 @@ def _stage(output, *, flood=False):
         # Tsunami coasts are small (120 KB) and include short island coasts that simplification would drop.
         _mapshaper('-i', source / 'tsunami.geojson', *fields, '-o', output / 'tsunami.json', *topo)
         if flood:
-            # Optional: the river data's redistribution is not yet confirmed (vendor/jma/preview/FLOOD_NOTICE.txt).
+            # Distributed by the owner's decision, its licence unconfirmed (vendor/jma/preview/FLOOD_NOTICE.txt).
+            # Simplified (10%), so its notice says the shapes are coarser than the source.
             _mapshaper(
                 '-i', source / 'flood.geojson', '-simplify', '10%', 'weighted', 'planar',
                 *fields, '-o', output / 'flood.json', *topo,
@@ -249,7 +251,7 @@ def _install(staged, output):
             directory.rmdir()
 
 
-def build(output=OUTPUT, *, flood=False, check=False):
+def build(output=OUTPUT, *, flood=True, check=False):
     """Make the map data in a temporary directory, verify it, then install it (or compare with ``output``)."""
     output = Path(output)
     with tempfile.TemporaryDirectory(prefix='shirasu-site-map-out-') as directory:
@@ -303,10 +305,10 @@ def _write(path, value, indent=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     parser.add_argument('--output', type=Path, default=OUTPUT)
-    parser.add_argument('--with-flood', action='store_true', help='also write the flood rivers (not distributed yet)')
+    parser.add_argument('--without-flood', action='store_true', help='leave the flood rivers out')
     parser.add_argument('--check', action='store_true', help='build afresh and compare with --output; change nothing')
     args = parser.parse_args(argv)
-    manifest = build(args.output, flood=args.with_flood, check=args.check)
+    manifest = build(args.output, flood=not args.without_flood, check=args.check)
     total = sum(item['bytes'] for item in manifest['files'].values())
     print(
         f'wrote {len(manifest["files"])} files, {total} bytes, padded codes {manifest["padded_codes"]}', file=sys.stderr
