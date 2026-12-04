@@ -399,7 +399,7 @@ def request_contract(request, path, original):
     return {'head': True, 'conditional_get': True, 'accept_does_not_negotiate': True, 'rejected': checks}
 
 
-def _v6_receiver_posts(exported, baseline, protocol, request, approved_png, folder):
+def _v6_receiver_posts(exported, baseline, protocol, request, approved_png, folder, machine):
     """Fetch the receiver's own v6 posts: approved text and ALT, and the v6 image with the logo."""
     approved = {
         (case['slug'], number): post
@@ -415,7 +415,9 @@ def _v6_receiver_posts(exported, baseline, protocol, request, approved_png, fold
         records = images._entries(row.get('records'))
         entries = tuple(records[index] for index in row['image_record_indexes'])
         require(row['text'] == expected['text'], 'v6 post text differs from the approved post')
-        path = attachment(row, protocol, entries=entries, text=expected['text'], version='v6', encoding='w1')
+        path = attachment(
+            row, protocol, entries=entries, machine=machine, text=expected['text'], version='v6', encoding='w1'
+        )
         details = None
         if path:
             require(row['alt'] == expected['images']['preview']['alt'], 'v6 post ALT differs')
@@ -513,7 +515,7 @@ def check_images(bundle, events, gallery, output, *, all_v6=False):
             transition_results.append(
                 {'label': row['label'], 'event_id': row['event']['id'], 'url': row['url'], 'image': rendered.get(path)}
             )
-        v6_posts = _v6_receiver_posts(exported, baseline, protocol, request, approved_png, folder)
+        v6_posts = _v6_receiver_posts(exported, baseline, protocol, request, approved_png, folder, machine)
         representative = next(path for row, path in posts if row['case'] == 'nankai-advisory')
         contract = request_contract(request, representative, rendered[representative])
     require(
