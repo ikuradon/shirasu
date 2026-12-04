@@ -10,6 +10,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import importlib
+import io
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,37 @@ LEGACY_CASES = (
     ('v4', 'weather'),
     ('v4', 'nankai-advisory'),
 )
+# v6 per pull request: one gallery case per category (as in the byte baseline),
+# a long legend and the cancellations over a map. Releases check every post (--all-v6).
+V6_SAMPLE_CASES = frozenset(
+    {
+        'typhoon-track',
+        'hypocenter',
+        'weather',
+        'eew',
+        'seismic-intensity',
+        'tsunami-warning',
+        'tsunami-release',
+        'volcano',
+        'ash-detail',
+        'flood-issue',
+        'nwp',
+        'marine',
+        'dcx-municipality',
+        'dcx-prefectures',
+        'dcx-ellipse',
+        'dcx-outside-japan',
+        'weather-cancel',
+        'nankai-advisory',
+        'nankai-cancel',
+        'weather-many',
+        'weather-cancel-area',
+        'weather-cancel-reference',
+    }
+)
+# Cases where v6 moves something out of the logo's corner: the locator of a
+# cancellation card over a map. The checks require one of them.
+V6_MOVED_CASES = frozenset({'weather-cancel-area', 'weather-cancel-reference'})
 _HEX = re.compile(r'[0-9a-f]{64}')
 # Receivers with this file sign v1 machine-readable tags after the shown ones.
 MACHINE_TAGS_FILE = 'receiver/shirasu/reports/tags.py'
@@ -81,15 +113,15 @@ def _runtime(directory, *, candidate=False):
     http = importlib.import_module('image_service.app')
     for module in (protocol, http):
         _origin(module, directory)
-    expected = ('v1', 'v2', 'v3', 'v4') + (('v5',) if candidate else ())
+    expected = ('v1', 'v2', 'v3', 'v4') + (('v5', 'v6') if candidate else ())
     _require(tuple(protocol.SUPPORTED_VERSIONS) == expected, 'Artifact URL generations differ from the rehearsal')
     _require(tuple(http.RENDERERS) == expected, 'Artifact HTTP generations differ from its protocol')
     if candidate:
         profile = importlib.import_module('shirasu.images.versions' if packaged else 'image_versions')
         _origin(profile, directory)
         _require(
-            profile.CANDIDATE_VERSION == 'v5' and profile.NANKAI_TOPIC_VERSIONS == ('v5',),
-            'Candidate topic capability is not enabled for v5 only',
+            profile.CANDIDATE_VERSION == 'v5' and profile.NANKAI_TOPIC_VERSIONS == ('v5', 'v6'),
+            'Candidate topic capability is not enabled for v5 and v6 only',
         )
     return protocol, http.app
 
@@ -193,6 +225,65 @@ def _png_response(response, dimensions):
         'height': dimensions[1],
         'etag': headers['etag'],
     }
+
+
+def logo_only(v5_png, v6_data, expected_format):
+    """Require that a v6 image is the v5 image with the logo over it, and nothing else.
+
+    Pixels outside the logo's square must be identical. Inside it, the image
+    is the logo composited over v5, allowing 1 per channel for the rounding
+    of matplotlib's blending (Pillow's alpha_composite rounds differently).
+    Uses the artifact's own render_v6 for the position and the logo file.
+    """
+    import numpy as np
+    from PIL import Image
+
+    logo = importlib.import_module('image_service.render_v6')
+    size, before = _rgba(v5_png, 'PNG')
+    actual_size, after = _rgba(v6_data, expected_format)
+    _require(size == actual_size == (1920, 1080), 'v6 image size differs from v5')
+    with Image.open(logo.LOGO) as source:
+        mark = source.convert('RGBA')
+    expected = Image.fromarray(before)
+    expected.alpha_composite(mark, (logo.LOGO_LEFT, logo.LOGO_TOP))
+    box = (slice(logo.LOGO_TOP, logo.LOGO_BOTTOM), slice(logo.LOGO_LEFT, logo.LOGO_RIGHT))
+    outside = np.ones(before.shape[:2], dtype=bool)
+    outside[box] = False
+    _require((after[outside] == before[outside]).all(), 'v6 changed pixels outside the logo')
+    difference = np.abs(after[box].astype(int) - np.asarray(expected)[box].astype(int))
+    _require(difference.max() <= 1, 'v6 logo differs from the logo over v5')
+    return True
+
+
+def v6_image(entries, v5_png, v6_data, expected_format):
+    """Require the logo on a v6 image, in the same place; return whether v6 moved anything.
+
+    Every v6 image is v5's image with the logo, except where v6 moved something
+    out of the logo's corner (a cancellation map's locator, a long legend).
+    Such an image is checked against the artifact's own v6 layout without
+    the logo (render_v6.render_scene), which the renderer only produces when
+    the corner is clear.
+    """
+    try:
+        return not logo_only(v5_png, v6_data, expected_format)
+    except ValueError as error:
+        if 'outside the logo' not in str(error):
+            raise
+    scene = importlib.import_module('image_service.render_v6').render_scene(entries).png
+    _require(scene != v5_png, 'v6 changed pixels outside the logo')
+    logo_only(scene, v6_data, expected_format)
+    return True
+
+
+def _rgba(data, expected_format):
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as source:
+        _require(source.format == expected_format, 'Image uses the wrong format')
+        source.load()
+        with source.convert('RGBA') as pixels:
+            return pixels.size, np.asarray(pixels).copy()
 
 
 def _event(value):
@@ -576,7 +667,29 @@ def _errors(app, protocol, posts, good_path):
     return result
 
 
-def check_candidate(bundle, events, legacy_result, output):
+def _check_v6(app, protocol, attachments, bodies, images, *, everything=False):
+    """Render post images again as v6: the same image with the logo, in the same place."""
+    checked, posts = {}, []
+    for row, path in attachments:
+        if path is None or not (everything or row['case'] in V6_SAMPLE_CASES):
+            continue
+        entries = protocol.parse_path(path, {KEY_ID: KEY})
+        v6_path = protocol.make_path(entries, KEY_ID, KEY, version='v6')
+        if v6_path not in checked:
+            print(f'v6 {row["case"]} / {row["number"]}', flush=True)
+            response = _request(app, v6_path)
+            image = _png_response(response, (1920, 1080))
+            moved = v6_image(entries, bodies[path], response['body'], 'PNG')
+            name = f'v6-{row["case"]}-{row["number"]:02d}.png'
+            (images / name).write_bytes(response['body'])
+            checked[v6_path] = {'path': images.name + '/' + name, 'moved': moved, **image}
+        posts.append({'case': row['case'], 'number': row['number'], 'url': ORIGIN + v6_path, 'image': checked[v6_path]})
+    moved = sorted({row['case'] for row in posts if row['image']['moved']})
+    _require(set(moved) & V6_MOVED_CASES, 'v6 check lacks a cancellation over a map')
+    return {'scope': 'all' if everything else 'sample', 'posts': posts, 'distinct_images': len(checked), 'moved': moved}
+
+
+def check_candidate(bundle, events, legacy_result, output, *, all_v6=False):
     """Verify real signed post URLs against only the candidate's image sources."""
     from tools.release.prepare_release_candidate import verify_bundle
 
@@ -606,7 +719,7 @@ def check_candidate(bundle, events, legacy_result, output):
     # Validate all event/input associations before creating partial output.
     output.parent.mkdir(parents=True, exist_ok=True)
     images.mkdir()
-    rendered = {}
+    rendered, bodies = {}, {}
     results = []
     with _test_keys():
         health = _request(app, '/healthz')
@@ -626,7 +739,7 @@ def check_candidate(bundle, events, legacy_result, output):
             image = _png_response(response, (1920, 1080))
             name = f'{row["case"]}-{row["number"]:02d}.png'
             (images / name).write_bytes(response['body'])
-            rendered[path] = image
+            rendered[path], bodies[path] = image, response['body']
             results.append(
                 {
                     'case': row['case'],
@@ -637,6 +750,7 @@ def check_candidate(bundle, events, legacy_result, output):
                     'image': {'path': images.name + '/' + name, **image},
                 }
             )
+        v6 = _check_v6(app, protocol, attachments, bodies, images, everything=all_v6)
         transition_results = []
         for number, (row, path) in enumerate(transitions, 1):
             if path is None:
@@ -696,6 +810,7 @@ def check_candidate(bundle, events, legacy_result, output):
         'posts': results,
         'transition_posts': transition_results,
         'legacy': legacy,
+        'v6': v6,
         'checks': {
             'isolated_runtime': True,
             'health': True,
@@ -706,6 +821,7 @@ def check_candidate(bundle, events, legacy_result, output):
             'head': True,
             'conditional_get': True,
             'artifact_unchanged': True,
+            'v6_logo_only': True,
             'rejected_requests': errors,
         },
         'scope': 'Local WSGI and real rendering; no CDN, TLS, deployment or relay traffic.',
@@ -722,12 +838,13 @@ def main(argv=None):
     parser.add_argument('--events', required=True, type=Path)
     parser.add_argument('--legacy-result', type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--all-v6', action='store_true', help='check every post as v6, not only the sample (releases)')
     args = parser.parse_args(argv)
     if bool(args.bundle) != bool(args.legacy_result):
         parser.error('--bundle requires --legacy-result; legacy mode does not accept it')
     try:
         result = (
-            check_candidate(args.bundle, args.events, args.legacy_result, args.output)
+            check_candidate(args.bundle, args.events, args.legacy_result, args.output, all_v6=args.all_v6)
             if args.bundle
             else record_legacy(args.legacy_package, args.events, args.output)
         )
