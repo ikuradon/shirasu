@@ -469,13 +469,13 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
 中身（`content`）は次の4つだけのJSONです。IPアドレス、ホスト名、gpsdやリレーのURL、パス、エラー文は入れません。
 
 ```json
-{"last_received":1796358000,"pending":0,"state":"ok","version":"3f9a1c0b7e42"}
+{"last_received_at":1796358000,"pending":0,"state":"ok","version":"3f9a1c0b7e42"}
 ```
 
 | キー | 意味 |
 | --- | --- |
 | `state` | `ok`・`degraded`・`down`（下表） |
-| `last_received` | 最後に電文（空の電文を含む）を受け取った時刻のUNIX秒。分単位に切り捨て。まだなければ`null` |
+| `last_received_at` | 最後に電文（空の電文を含む）を受け取った時刻のUNIX秒。分単位に切り捨て。まだなければ`null` |
 | `pending` | 配送待ち（未送信）の通報の件数 |
 | `version` | 受信機のコード（`shirasu`パッケージの`.py`ファイル）のSHA-256の先頭12桁。受信機にはまだリリース番号がないため |
 

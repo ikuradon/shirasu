@@ -50,7 +50,7 @@ def status_content(state, last_received, pending, version):
     if isinstance(last_received, (int, float)) and last_received > 0:
         minute = int(last_received // 60 * 60)
     return json.dumps(
-        {'state': state, 'last_received': minute, 'pending': int(pending), 'version': version},
+        {'state': state, 'last_received_at': minute, 'pending': int(pending), 'version': version},
         separators=(',', ':'),
         sort_keys=True,
     )
