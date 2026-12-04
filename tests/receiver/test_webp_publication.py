@@ -17,7 +17,8 @@ from shirasu.images import protocol, publication
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
 from shirasu.outbox import Outbox
-from tests.posting_helpers import hashtag_tags, image_tags
+from shirasu.reports.tags import report_tags
+from tests.posting_helpers import display_tags, hashtag_tags, image_tags, machine_tags
 from tests.receiver.test_main import DCR_NMEA, RECEIVED_AT, TYPHOON_NMEA, Clock
 from tests.receiver.test_nankai_publication import isolate_assembly, nankai_page
 
@@ -113,7 +114,7 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
     def assert_webp(self, event, entries):
         self.assertTrue(event.verify())
         tags = image_tags(event)
-        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event) + tags)
+        self.assertEqual(display_tags(event), hashtag_tags(event) + tags)
         self.assertEqual(len(tags), 1)
         (url,) = [value[4:] for value in tags[0] if value.startswith('url ')]
         self.assertTrue(url.endswith('.w1.webp'))
@@ -149,6 +150,9 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             event.content().partition('\n---\n')[2].splitlines(), ['NMEA: ' + report.nmea for report in reports]
         )
+        # One summary, the machine tags of every collected point.
+        self.assertEqual(machine_tags(event), report_tags(reports))
+        self.assertEqual(len([tag for tag in machine_tags(event) if tag[0] == 'point']), 2)
 
     async def test_incomplete_nankai_stays_text_only_then_completed_heading_uses_webp(self):
         pages = (nankai_page(b'A' * 18, number=1, total=2), nankai_page(b'B' * 6, number=2, total=2))
@@ -157,7 +161,7 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.service.publish_one())
         notice = self.client.send.await_args.args[0]
         self.assertIn('【本文未受信】', notice.content())
-        self.assertEqual([tag.to_vec() for tag in notice.tags()], hashtag_tags(notice))
+        self.assertEqual(display_tags(notice), hashtag_tags(notice))
         self.assertEqual(self.service.accept(pages[1]), 'buffered')
         self.assertTrue(await self.service.publish_one())
         completed = self.client.send.await_args.args[0]
@@ -168,12 +172,12 @@ class WebPServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_disabled_images_and_invalid_inputs_preserve_text_only(self):
         self.service.images = None
         plain = self.service._build_event(main.report_message(self.report), (image_entry(self.report),))
-        self.assertEqual([tag.to_vec() for tag in plain.tags()], hashtag_tags(plain))
+        self.assertEqual(display_tags(plain), hashtag_tags(plain))
         self.assertEqual(plain.content(), main.report_message(self.report))
         self.service.images = publisher('w1')
         with patch.object(ImagePublisher, 'url', side_effect=ValueError('invalid input')):
             failed = self.service._build_event(main.report_message(self.report), ())
-        self.assertEqual([tag.to_vec() for tag in failed.tags()], hashtag_tags(failed))
+        self.assertEqual(display_tags(failed), hashtag_tags(failed))
         self.assertEqual(failed.content(), plain.content())
 
     async def test_saved_png_and_webp_retries_survive_format_change_and_restart_unchanged(self):

@@ -41,7 +41,8 @@ def event_details(modules, event, text, entries, publisher):
         url = publisher.url(entries)
         alt = modules['image_alt'].image_alt_text(entries)
         require(
-            tags == images.posting_tags(event.content(), url=url, mime=publisher.mime, alt=alt),
+            images.shown_tags(tags, machine='report_tags' in modules)
+            == images.posting_tags(event.content(), url=url, mime=publisher.mime, alt=alt),
             'real Nostr MIME, URL, ALT or hashtags differ',
         )
         path = urlsplit(url).path
@@ -52,7 +53,10 @@ def event_details(modules, event, text, entries, publisher):
         )
         expected = modules['image_publication'].with_image(text, url)
     else:
-        require(tags == images.posting_tags(event.content()), 'text-only event has unexpected metadata')
+        require(
+            images.shown_tags(tags, machine='report_tags' in modules) == images.posting_tags(event.content()),
+            'text-only event has unexpected metadata',
+        )
         expected = text
     require(event.content() == expected, 'actual signed content changed')
     return {'event': json.loads(event.as_json()), 'url': url, 'alt': alt}
@@ -79,9 +83,10 @@ def check_receiver(bundle, output):
     base_transport = receiver.LocalTransport
 
     class Transport(base_transport):
-        def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png'):
+        def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png', machine_tags=()):
+            options = {'machine_tags': machine_tags} if machine_tags else {}
             return self.main.Nostr.build_event(
-                self, message, image_url=image_url, image_alt=image_alt, image_mime=image_mime
+                self, message, image_url=image_url, image_alt=image_alt, image_mime=image_mime, **options
             )
 
     def publisher(runtime, version):
@@ -120,12 +125,14 @@ def check_receiver(bundle, output):
     return result
 
 
-def attachment(row, protocol, *, entries, text=None, version=None, encoding=None):
+def attachment(row, protocol, *, entries, machine, text=None, version=None, encoding=None):
     event = images._event(row.get('event'))
     url, alt = row.get('url'), row.get('alt')
     if url is None:
         require(
-            not entries and alt is None and event['tags'] == images.posting_tags(event['content']),
+            not entries
+            and alt is None
+            and images.shown_tags(event['tags'], machine=machine) == images.posting_tags(event['content']),
             'text-only attachment or hashtags changed',
         )
         if text is not None:
@@ -157,7 +164,8 @@ def attachment(row, protocol, *, entries, text=None, version=None, encoding=None
     )
     mime = 'image/webp' if actual_encoding == 'w1' else 'image/png'
     require(
-        event['tags'] == images.posting_tags(event['content'], url=url, mime=mime, alt=alt),
+        images.shown_tags(event['tags'], machine=machine)
+        == images.posting_tags(event['content'], url=url, mime=mime, alt=alt),
         'imeta URL, MIME, ALT or hashtags differ',
     )
     require(images.posting_content_matches(event['content'], url, text), 'URL position or original text differs')
@@ -295,7 +303,7 @@ def gallery_inputs(baseline):
     return rows
 
 
-def compare_posts(exported, baseline, protocol):
+def compare_posts(exported, baseline, protocol, machine):
     source_inputs = dict(baseline._inputs)
     approved = {
         (case['slug'], number): post
@@ -322,7 +330,9 @@ def compare_posts(exported, baseline, protocol):
                 f'{key}: {name} differs from approved posting inputs',
             )
         entries = tuple(records[index] for index in row['image_record_indexes'])
-        path = attachment(row, protocol, entries=entries, text=expected['text'], version='v5', encoding='w1')
+        path = attachment(
+            row, protocol, entries=entries, machine=machine, text=expected['text'], version='v5', encoding='w1'
+        )
         if path:
             require(row['alt'] == expected['images']['preview']['alt'], 'approved ALT changed')
         result.append((row, path))
@@ -439,9 +449,10 @@ def check_images(bundle, events, gallery, output, *, all_v6=False):
     require(protocol.WEBP_VERSIONS == ('v5', 'v6'), 'WebP capability differs')
     baseline = load_baseline(gallery)
     gallery_hash = hashlib.sha256((Path(gallery) / 'manifest.json').read_bytes()).hexdigest()
-    posts = compare_posts(exported, baseline, protocol)
+    machine = images.export_machine_tags(exported, manifest)
+    posts = compare_posts(exported, baseline, protocol, machine)
     transitions = [
-        (row, attachment(row, protocol, entries=images._entries(row.get('entries'))))
+        (row, attachment(row, protocol, entries=images._entries(row.get('entries')), machine=machine))
         for row in exported['transition_posts']
     ]
     inputs = gallery_inputs(baseline)
