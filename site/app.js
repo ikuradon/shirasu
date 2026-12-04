@@ -14,7 +14,11 @@ const REPO = 'https://github.com/ikuradon/shirasu';
 const IMAGES_HEALTH_URL = '/healthz/images';     // same-origin route to the image service's /healthz
 const PAGE = 30;
 const HOURS = 72;
-const HISTORY_LIMIT = 1500;
+// yabu.me (strfry) caps a REQ's limit at 500 (maxFilterLimit) and answers more with 500 and EOSE,
+// so never ask for more: a full answer then means "there may be more", and we page back.
+const RELAY_MAX_LIMIT = 500;
+const HISTORY_LIMIT = RELAY_MAX_LIMIT;
+const BACKFILL_PAGES = 4;                        // up to 500 + 4 × 500 posts to cover the 72 hours
 const HISTORY_TIMEOUT_MS = 15000;
 const LIVE_OVERLAP_SECONDS = 120;                // re-read this much before the newest post on reconnect
 
@@ -69,7 +73,8 @@ const state = {
   newest: 0,
   history: 'loading',      // loading | done | timeout | closed
   historyCount: 0,
-  truncated: false,        // the relay's limit cut the 72-hour history
+  historyFull: false,      // the first answer hit the limit: older posts in the 72 hours may be missing
+  truncated: false,        // after paging back, the 72 hours are still not all loaded
   olderUntil: null,        // where the next older page starts (inclusive); null: from the oldest post
   olderLoading: false,
   olderError: '',
@@ -305,12 +310,13 @@ function startPosts() {
       clearTimeout(historyTimer);
       await feed.settled();                  // decide on the checked history, not on what is still being verified
       if (state.history === 'done') return;
-      state.truncated = state.historyCount >= HISTORY_LIMIT;
+      state.historyFull = state.historyCount >= HISTORY_LIMIT;
       state.history = 'done';
       liveNote = '';
       renderLive();
       render();
-      if (state.events.size < PAGE) loadOlder(PAGE);
+      if (state.historyFull) backfill();
+      else if (state.events.size < PAGE) loadOlder(PAGE);
     },
     onClosed(reason) {
       // The relay ended the subscription: say so, and ask again later.
@@ -325,7 +331,24 @@ function startPosts() {
   });
 }
 
+/** Everything from the oldest loaded post onward is loaded (pages are contiguous). */
+function updateCoverage() {
+  const windowStart = now() - HOURS * 3600;
+  state.truncated = state.historyFull && !state.exhausted && state.oldest > windowStart;
+}
+
+/** The first answer was capped: page back until the 72 hours are covered (or a bound is hit). */
+async function backfill() {
+  updateCoverage();
+  for (let i = 0; i < BACKFILL_PAGES && state.truncated && !state.olderError; i++) {
+    await loadOlder(RELAY_MAX_LIMIT);
+    updateCoverage();
+  }
+  render();
+}
+
 async function loadOlder(limit = 100) {
+  limit = Math.min(limit, RELAY_MAX_LIMIT);
   if (state.olderLoading || state.exhausted) return;
   state.olderLoading = true;
   state.olderError = '';
@@ -339,6 +362,7 @@ async function loadOlder(limit = 100) {
   const page = nextPage({ until, limit, end, times });
   if (page.error) state.olderError = '読み込めませんでした。';
   else { state.olderUntil = Math.min(page.until, Number.isFinite(state.oldest) ? state.oldest : page.until); state.exhausted = page.done; }
+  updateCoverage();
   state.olderLoading = false;
   render();
 }
