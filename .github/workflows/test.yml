@@ -183,7 +183,7 @@ jobs:
           grep -qi '^x-content-type-options: nosniff' "$RUNNER_TEMP/headers"
           curl -fsS http://127.0.0.1:8080/data/licenses.md | cmp - licenses/README.md
           for p in app.js style.css theme-init.js logo.svg js/relay.js js/markdown.js js/model.js \
-            js/verify.js js/verifier.js js/verify-worker.js vendor/noble-secp256k1-3.2.0/index.js; do
+            js/verify.js js/verifier.js js/verify-worker.js js/feed.js vendor/noble-secp256k1-3.2.0/index.js; do
             curl -fsS -o /dev/null "http://127.0.0.1:8080/$p"
           done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/tests/site.test.mjs)" = 404

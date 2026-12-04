@@ -1,5 +1,6 @@
 import { Relay, bech32, nevent } from './js/relay.js';
 import { createVerifier } from './js/verifier.js';
+import { Feed, nextPage } from './js/feed.js';
 import { wellFormed } from './js/verify.js';
 import {
   BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets,
@@ -57,9 +58,7 @@ function keepFocus(container, key, fn) {
 // ---- state ----------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 const state = {
-  events: new Map(),       // verified posts by id
-  checking: new Map(),     // id -> event being verified now (an identical copy is not checked twice)
-  rejected: 0,
+  events: null,            // verified posts by id (the Feed's map, set below)
   types: new Set((params.get('type') || '').split(',').filter(Boolean)),
   training: ['all', 'real', 'only'].includes(params.get('training')) ? params.get('training') : 'all',
   q: params.get('q') || '',
@@ -71,6 +70,7 @@ const state = {
   history: 'loading',      // loading | done | timeout | closed
   historyCount: 0,
   truncated: false,        // the relay's limit cut the 72-hour history
+  olderUntil: null,        // where the next older page starts (inclusive); null: from the oldest post
   olderLoading: false,
   olderError: '',
   exhausted: false,
@@ -160,7 +160,7 @@ function renderList() {
   freshIds.clear();
   const b = state.bucket !== null ? bars()[state.bucket] : null;
   const bucketNote = b ? `（${jst.format(b.from * 1000)}〜${jstTime.format(b.to * 1000)}）` : '';
-  const rejected = state.rejected ? ` ・ 署名を確認できず除外 ${state.rejected}件` : '';
+  const rejected = feed.rejected ? ` ・ 署名を確認できず除外 ${feed.rejected}件` : '';
   $('#result-count').textContent = state.events.size
     ? `${all.length}件${bucketNote}を表示中 ・ 読み込み済み ${state.events.size}件（${jst.format(state.oldest * 1000)}以降）${rejected}` : rejected.replace(' ・ ', '');
   const more = $('#more');
@@ -256,32 +256,20 @@ function renderLive() {
 }
 const relay = new Relay(RELAY, { onState(s) { relayState = s; renderLive(); } });
 
-const sameEvent = (a, b) => a.sig === b.sig && a.content === b.content && a.created_at === b.created_at;
-const inFlight = new Set();
-/** Promise that settles when every post received so far has been checked. */
-const settled = () => Promise.all([...inFlight]);
+// Only a verified post claims its id (js/feed.js), so an invalid copy cannot hide the real one.
+const feed = new Feed({
+  verify,
+  accept: (e) => wellFormed(e) && e.pubkey === BOT && e.kind === 1,
+  parse,
+});
+state.events = feed.events;
 
-/**
- * Verify and add one post. Only a verified post claims its id: a forged copy that reuses
- * a real id is rejected without hiding the real one, which may arrive later.
- */
-function ingest(e, opts) {
-  const p = ingestOne(e, opts);
-  inFlight.add(p);
-  p.finally(() => inFlight.delete(p));
-  return p;
-}
-async function ingestOne(e, { live = false } = {}) {
-  if (!wellFormed(e) || e.pubkey !== BOT || e.kind !== 1 || state.events.has(e.id)) return false;
-  const other = state.checking.get(e.id);
-  if (other && sameEvent(other, e)) return false;
-  state.checking.set(e.id, e);
-  const ok = await verify(e);
-  if (state.checking.get(e.id) === e) state.checking.delete(e.id);
-  if (!ok) { state.rejected += 1; render(); return false; }
-  if (state.events.has(e.id)) return false;
-  const r = parse(e);
-  state.events.set(r.id, r);
+/** Verify and add one post; resolves true if it was new and valid. */
+async function ingest(e, { live = false } = {}) {
+  const before = feed.rejected;
+  const r = await feed.add(e);
+  if (feed.rejected !== before) render();
+  if (!r) return false;
   state.oldest = Math.min(state.oldest, r.created_at);
   state.newest = Math.max(state.newest, r.created_at);
   if (live) { freshIds.add(r.id); toast(`新しい通報: ${label(r.type)}`); }
@@ -315,7 +303,7 @@ function startPosts() {
     async onEose() {
       if (state.history === 'done') return;
       clearTimeout(historyTimer);
-      await settled();                       // decide on the checked history, not on what is still being verified
+      await feed.settled();                  // decide on the checked history, not on what is still being verified
       if (state.history === 'done') return;
       state.truncated = state.historyCount >= HISTORY_LIMIT;
       state.history = 'done';
@@ -343,13 +331,14 @@ async function loadOlder(limit = 100) {
   state.olderError = '';
   render();
   // until is inclusive: posts sharing the oldest second are fetched again and dropped by id.
-  const until = Number.isFinite(state.oldest) ? state.oldest : now();
+  const until = state.olderUntil ?? (Number.isFinite(state.oldest) ? state.oldest : now());
   const { events, end } = await relay.fetch([{ kinds: [1], authors: [BOT], limit, until }]);
-  const results = await Promise.all(events.map((e) => ingest(e)));
-  await settled();
-  const added = results.filter(Boolean).length;
-  if (end !== 'eose') state.olderError = '読み込めませんでした。';
-  else if (!added) state.exhausted = true;
+  await Promise.all(events.map((e) => ingest(e)));
+  await feed.settled();
+  const times = events.filter((e) => e && Number.isSafeInteger(e.created_at)).map((e) => e.created_at);
+  const page = nextPage({ until, limit, end, times });
+  if (page.error) state.olderError = '読み込めませんでした。';
+  else { state.olderUntil = Math.min(page.until, Number.isFinite(state.oldest) ? state.oldest : page.until); state.exhausted = page.done; }
   state.olderLoading = false;
   render();
 }
@@ -446,10 +435,9 @@ function startStatus() {
   }
   relay.sub([{ kinds: [STATUS_KIND], authors: [BOT], '#d': [STATUS_D], limit: 1 }], {
     onEvent: takeStatus,
-    onClosed: () => setTimeout(subscribeStatus, 60000),
+    onClosed: () => setTimeout(startStatus, 60000),
   });
 }
-function subscribeStatus() { startStatus(); }
 
 const STATE_LABEL = { ok: '正常', degraded: '一部に問題', down: '停止中', unknown: '不明' };
 function renderStatus() {
