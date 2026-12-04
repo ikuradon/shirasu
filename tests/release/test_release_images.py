@@ -82,6 +82,80 @@ def png_response(data=PNG):
     }
 
 
+MACHINE = [
+    ['shirasu', '1'],
+    ['L', 'shirasu.type'],
+    ['l', 'marine', 'shirasu.type'],
+    ['L', 'shirasu.flag'],
+    ['l', 'issued', 'shirasu.flag'],
+    ['L', 'shirasu.area'],
+    ['l', 'marine:1030', 'shirasu.area'],
+    ['area', 'marine', '20', '1030'],
+    ['qzqsm', 'dcr', '14', '3', '0', 'a' * 64],
+    ['issued', '1790195700'],
+]
+
+
+class ShownTagTests(unittest.TestCase):
+    shown = [['t', 'qzss'], ['imeta', 'url u', 'm image/png', 'alt a']]
+
+    def test_a_new_receiver_must_sign_v1_machine_tags_after_the_shown_ones(self):
+        shown = self.shown
+        self.assertEqual(check.shown_tags(shown + MACHINE, machine=True), shown)
+        # Missing machine tags (a known report) or anything else after them fails the comparison.
+        self.assertIsNone(check.shown_tags(shown, machine=True))
+        self.assertFalse(check.machine_tags_v1([]))
+        for tags in (
+            [*shown, ['x', '1']],
+            [*shown, *MACHINE, ['t', 'extra']],
+            [*shown, *MACHINE[1:]],
+            MACHINE + shown,
+        ):
+            with self.subTest(tags=tags):
+                self.assertIsNone(check.shown_tags(tags, machine=True))
+
+    def test_an_older_receiver_signs_no_extra_tag(self):
+        shown = self.shown
+        self.assertEqual(check.shown_tags(shown, machine=False), shown)
+        self.assertEqual(check.shown_tags(None, machine=False), [])
+        self.assertEqual(check.shown_tags(shown + MACHINE, machine=False), shown + MACHINE)
+
+    def test_v1_machine_tags(self):
+        self.assertTrue(check.machine_tags_v1(MACHINE))
+        bad = {
+            'version': [['shirasu', '2'], *MACHINE[1:]],
+            'no type': [MACHINE[0], *MACHINE[3:]],
+            'two types': [*MACHINE[:3], ['l', 'eew', 'shirasu.type'], *MACHINE[3:]],
+            'no state': [*MACHINE[:3], *MACHINE[5:]],
+            'no key': MACHINE[:-2] + MACHINE[-1:],
+            'bad key': [*MACHINE[:-2], ['qzqsm', 'dcr', '14', '3', '0', 'K' * 64], MACHINE[-1]],
+            'label outside its group': [*MACHINE, ['l', 'marine:1050', 'shirasu.area']],
+            'namespace twice': [*MACHINE, ['L', 'shirasu.area'], ['l', 'marine:1050', 'shirasu.area']],
+            'empty namespace': [*MACHINE, ['L', 'ISO-3166-2']],
+            'unknown namespace': [*MACHINE, ['L', 'other'], ['l', 'x', 'other']],
+            'hashtag': [*MACHINE, ['t', 'qzss']],
+            'number': [*MACHINE, ['issued', 1]],
+            'long label': [*MACHINE[:6], ['l', 'x' * 256, 'shirasu.area'], *MACHINE[7:]],
+            'too many': MACHINE + [['g', 'xn']] * 191,
+            'too large': [*MACHINE, ['area', 'x', 'y', 'z' * 16384]],
+            'empty tag': [*MACHINE, []],
+        }
+        for name, tags in bad.items():
+            with self.subTest(name=name):
+                self.assertFalse(check.machine_tags_v1(tags))
+
+    def test_the_export_and_candidate_must_agree_about_machine_tags(self):
+        with_tags = {'files': {check.MACHINE_TAGS_FILE: 'x'}}
+        self.assertTrue(check.export_machine_tags({'machine_tags_format': '1'}, with_tags))
+        self.assertFalse(check.export_machine_tags({}, {'files': {}}))
+        self.assertTrue(check.export_machine_tags({'machine_tags_format': '1'}))
+        for exported, manifest in (({}, with_tags), ({'machine_tags_format': '1'}, {'files': {}})):
+            with self.subTest(exported=exported), self.assertRaises(ValueError):
+                check.export_machine_tags(exported, manifest)
+        with self.assertRaises(ValueError):
+            check.export_machine_tags({'machine_tags_format': '2'})
+
+
 class ReleaseImageTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='shirasu-http-release-')
@@ -97,7 +171,7 @@ class ReleaseImageTests(unittest.TestCase):
         from shirasu.images import protocol as image_protocol
 
         row = post()
-        path = check._attachment(row, image_protocol, entries=ENTRIES, text=TEXT, version='v4')
+        path = check._attachment(row, image_protocol, machine=False, entries=ENTRIES, text=TEXT, version='v4')
         self.assertEqual(check.ORIGIN + path, row['url'])
         mutations = []
         wrong = deepcopy(row)
@@ -118,7 +192,7 @@ class ReleaseImageTests(unittest.TestCase):
         mutations.append((row, ENTRIES, TEXT, 'v3'))
         for value, entries, text, version in mutations:
             with self.subTest(version=version, alt=value['alt']), self.assertRaises(ValueError):
-                check._attachment(value, image_protocol, entries=entries, text=text, version=version)
+                check._attachment(value, image_protocol, machine=False, entries=entries, text=text, version=version)
 
     def test_text_only_events_cannot_sneak_in_an_image_or_old_alt(self):
         from shirasu.images import protocol as image_protocol
@@ -127,15 +201,15 @@ class ReleaseImageTests(unittest.TestCase):
         row.update(url=None, alt=None)
         row['event'].update(content=TEXT, tags=[])
         signed_id(row['event'])
-        self.assertIsNone(check._attachment(row, image_protocol, entries=(), text=TEXT))
+        self.assertIsNone(check._attachment(row, image_protocol, machine=False, entries=(), text=TEXT))
         for changes, entries in (({'alt': 'stale ALT'}, ()), ({}, ENTRIES)):
             with self.subTest(changes=changes, entries=entries), self.assertRaises(ValueError):
-                check._attachment({**row, **changes}, image_protocol, entries=entries, text=TEXT)
+                check._attachment({**row, **changes}, image_protocol, machine=False, entries=entries, text=TEXT)
         wrong = deepcopy(row)
         wrong['event']['tags'] = post()['event']['tags']
         signed_id(wrong['event'])
         with self.assertRaises(ValueError):
-            check._attachment(wrong, image_protocol, entries=(), text=TEXT)
+            check._attachment(wrong, image_protocol, machine=False, entries=(), text=TEXT)
 
     def test_footer_hashtags_match_signed_tags_exactly_for_image_and_text_only_exports(self):
         from shirasu.images import protocol as image_protocol
@@ -151,7 +225,7 @@ class ReleaseImageTests(unittest.TestCase):
             if not image:
                 row.update(url=None, alt=None)
             signed_id(row['event'])
-            check._attachment(row, image_protocol, entries=entries, text=text)
+            check._attachment(row, image_protocol, machine=False, entries=entries, text=text)
             for tags in (
                 metadata,
                 t_tags[:1] + metadata,
@@ -163,7 +237,7 @@ class ReleaseImageTests(unittest.TestCase):
                 wrong['event']['tags'] = tags
                 signed_id(wrong['event'])
                 with self.subTest(image=image, tags=tags), self.assertRaises(ValueError):
-                    check._attachment(wrong, image_protocol, entries=entries, text=text)
+                    check._attachment(wrong, image_protocol, machine=False, entries=entries, text=text)
 
     def test_old_untagged_exports_do_not_import_new_footer_module_or_accept_added_tags(self):
         from shirasu.images import protocol as image_protocol
@@ -177,11 +251,11 @@ class ReleaseImageTests(unittest.TestCase):
 
         row = post()
         with patch('builtins.__import__', side_effect=guarded):
-            check._attachment(row, image_protocol, entries=ENTRIES, text=TEXT)
+            check._attachment(row, image_protocol, machine=False, entries=ENTRIES, text=TEXT)
             row['event']['tags'].insert(0, ['t', 'qzss'])
             signed_id(row['event'])
             with self.assertRaises(ValueError):
-                check._attachment(row, image_protocol, entries=ENTRIES, text=TEXT)
+                check._attachment(row, image_protocol, machine=False, entries=ENTRIES, text=TEXT)
 
     def test_archived_attachment_position_remains_valid_without_rewriting_signed_content(self):
         from shirasu.images import protocol as image_protocol
@@ -192,14 +266,14 @@ class ReleaseImageTests(unittest.TestCase):
         original = deepcopy(row)
         for text in (TEXT, None):
             with self.subTest(text=text):
-                check._attachment(row, image_protocol, entries=ENTRIES, text=text, version='v4')
+                check._attachment(row, image_protocol, machine=False, entries=ENTRIES, text=text, version='v4')
         self.assertEqual(row, original)
 
     def test_current_transition_requires_a_single_url_at_a_known_position(self):
         from shirasu.images import protocol as image_protocol
 
         row = post()
-        check._attachment(row, image_protocol, entries=ENTRIES)
+        check._attachment(row, image_protocol, machine=False, entries=ENTRIES)
         for content in (
             TEXT + '\n\n' + row['url'],
             row['url'] + '\n' + TEXT,
@@ -209,7 +283,7 @@ class ReleaseImageTests(unittest.TestCase):
             changed['event']['content'] = content
             signed_id(changed['event'])
             with self.subTest(content=content), self.assertRaises(ValueError):
-                check._attachment(changed, image_protocol, entries=ENTRIES)
+                check._attachment(changed, image_protocol, machine=False, entries=ENTRIES)
 
     def test_export_rejects_different_bundle_provenance_or_dropped_nmea(self):
         value = export()

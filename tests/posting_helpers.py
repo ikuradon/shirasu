@@ -7,6 +7,19 @@ def hashtag_tags(event):
     return [['t', value] for value in message_hashtags(event.content())]
 
 
+def display_tags(event):
+    """The hashtag and image tags clients display; the machine-readable tags follow them."""
+    tags = [tag.to_vec() for tag in event.tags()]
+    shown = [tag for tag in tags if tag[0] in ('t', 'imeta')]
+    if tags[: len(shown)] != shown:
+        raise AssertionError('Machine tags must follow the hashtag and image tags')
+    return shown
+
+
+def machine_tags(event):
+    return [tag.to_vec() for tag in event.tags() if tag.to_vec()[0] not in ('t', 'imeta')]
+
+
 def image_tags(event):
     return [tag.to_vec() for tag in event.tags() if tag.to_vec()[0] == 'imeta']
 

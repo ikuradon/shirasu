@@ -31,6 +31,10 @@ LEGACY_CASES = (
     ('v4', 'nankai-advisory'),
 )
 _HEX = re.compile(r'[0-9a-f]{64}')
+# Receivers with this file sign v1 machine-readable tags after the shown ones.
+MACHINE_TAGS_FILE = 'receiver/shirasu/reports/tags.py'
+MACHINE_TAGS_FORMAT = '1'
+_LABEL_NAMESPACES = ('shirasu.type', 'shirasu.flag', 'shirasu.area', 'ISO-3166-2')
 _SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 
 
@@ -273,12 +277,83 @@ def posting_tags(content, *, url=None, mime='image/png', alt=None):
     return tags
 
 
-def _attachment(row, protocol, *, entries, text=None, version=None):
+def machine_tags_v1(tags):
+    """Whether ``tags`` are well-formed v1 machine-readable tags (docs/specification.md「書式 v1」).
+
+    They start with ["shirasu", "1"], keep within 200 tags and 16 KB, group each
+    label namespace once after its "L", and name the type, state and report keys.
+    """
+    if not isinstance(tags, list) or not tags or tags[0] != ['shirasu', MACHINE_TAGS_FORMAT] or len(tags) > 200:
+        return False
+    if len(json.dumps(tags, ensure_ascii=False, separators=(',', ':')).encode()) > 16384:
+        return False
+    labels: dict[str, list[str]] = {}
+    current = None
+    for tag in tags:
+        if not (isinstance(tag, list) and 1 <= len(tag) <= 16 and all(isinstance(value, str) for value in tag)):
+            return False
+        name = tag[0]
+        if name in ('t', 'imeta', '') or (name in ('L', 'l', 'g') and (len(tag) < 2 or len(tag[1].encode()) > 255)):
+            return False
+        if name == 'L':
+            if len(tag) != 2 or tag[1] not in _LABEL_NAMESPACES or tag[1] in labels:
+                return False
+            current = tag[1]
+            labels[current] = []
+        elif name == 'l':
+            if len(tag) != 3 or tag[2] != current:
+                return False
+            labels[current].append(tag[1])
+        else:
+            current = None
+    keys = [tag[-1] for tag in tags if tag[0] == 'qzqsm']
+    return (
+        all(labels.values())
+        and len(labels.get('shirasu.type', ())) == 1
+        and bool(labels.get('shirasu.flag'))
+        and bool(keys)
+        and all(_HEX.fullmatch(key) for key in keys)
+    )
+
+
+def shown_tags(tags, *, machine):
+    """The hashtag and imeta tags of a signed post, which posting_tags() describes.
+
+    ``machine`` says the receiver signs v1 machine-readable tags (it has
+    shirasu/reports/tags.py): they must then follow the shown tags, or the
+    result is None. An older receiver's tags are returned whole, so any extra
+    tag fails a comparison with posting_tags().
+    """
+    tags = [list(tag) for tag in tags or ()]
+    if not machine:
+        return tags
+    count = next((index for index, tag in enumerate(tags) if not tag or tag[0] not in ('t', 'imeta')), len(tags))
+    return tags[:count] if machine_tags_v1(tags[count:]) else None
+
+
+def export_machine_tags(exported, manifest=None):
+    """Whether an export's receiver signs v1 machine tags, as its candidate's files say when given."""
+    machine = exported.get('machine_tags_format') == MACHINE_TAGS_FORMAT
+    _require(
+        exported.get('machine_tags_format', None) in (None, MACHINE_TAGS_FORMAT),
+        'Unknown machine tag format in the receiver export',
+    )
+    if manifest is not None:
+        _require(
+            machine == (MACHINE_TAGS_FILE in manifest['files']),
+            'Receiver export and candidate disagree about machine tags',
+        )
+    return machine
+
+
+def _attachment(row, protocol, *, entries, machine, text=None, version=None):
     event = _event(row.get('event'))
     url, alt = row.get('url'), row.get('alt')
     if url is None:
         _require(
-            not entries and alt is None and event['tags'] == posting_tags(event['content']),
+            not entries
+            and alt is None
+            and shown_tags(event['tags'], machine=machine) == posting_tags(event['content']),
             'Text-only event has unexpected metadata',
         )
         if text is not None:
@@ -310,7 +385,7 @@ def _attachment(row, protocol, *, entries, text=None, version=None):
         'Exported image URL is not canonical',
     )
     _require(
-        event['tags'] == posting_tags(event['content'], url=url, alt=alt),
+        shown_tags(event['tags'], machine=machine) == posting_tags(event['content'], url=url, alt=alt),
         'Image URL, ALT or hashtags differ from the signed tags',
     )
     _require(
@@ -513,18 +588,19 @@ def check_candidate(bundle, events, legacy_result, output):
     )
     manifest = verify_bundle(bundle)
     exported, events_digest = _export(events, manifest=manifest)
+    machine = export_machine_tags(exported, manifest)
     protocol, app = _runtime(bundle / 'images', candidate=True)
     attachments = []
     for row in exported['posts']:
         entries = _entries(row['records'])
         image_entries = tuple(entries[index] for index in row['image_record_indexes'])
-        path = _attachment(row, protocol, entries=image_entries, text=row['text'], version='v5')
+        path = _attachment(row, protocol, entries=image_entries, machine=machine, text=row['text'], version='v5')
         attachments.append((row, path))
     transitions = []
     for row in exported['transition_posts']:
         _require(isinstance(row, dict) and isinstance(row.get('label'), str), 'Invalid transition post')
         entries = _entries(row.get('entries'))
-        path = _attachment(row, protocol, entries=entries)
+        path = _attachment(row, protocol, entries=entries, machine=machine)
         transitions.append((row, path))
     _require(any(path for _, path in attachments), 'Candidate export has no image attachments')
     # Validate all event/input associations before creating partial output.

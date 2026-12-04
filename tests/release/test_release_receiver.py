@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from tools.release.check_release_images import posting_tags
+from tools.release.check_release_images import posting_tags, shown_tags
 from tools.release.prepare_release_candidate import prepare, verify_bundle
 
 
@@ -72,11 +72,14 @@ class ReleaseReceiverTests(unittest.TestCase):
         self.assertEqual((result['candidate_version'], result['rollback_version']), ('v5', 'v4'))
         self.assertEqual((result['case_count'], result['post_count']), (40, 46))
         self.assertEqual(len(result['posts']), 46)
+        # This candidate has shirasu/reports/tags.py: every post must carry v1 machine tags.
+        self.assertEqual(result['machine_tags_format'], '1')
         for post in result['posts']:
             self.assertEqual(set(post['event']), {'id', 'pubkey', 'created_at', 'kind', 'tags', 'content', 'sig'})
             self.assertTrue(post['url'].startswith('https://images.example.test/v5/rehearsal/'))
             self.assertEqual(
-                post['event']['tags'], posting_tags(post['event']['content'], url=post['url'], alt=post['alt'])
+                shown_tags(post['event']['tags'], machine=True),
+                posting_tags(post['event']['content'], url=post['url'], alt=post['alt']),
             )
             self.assertEqual(post['event']['tags'][0], ['t', 'qzss'])
             self.assertIn(post['url'], post['event']['content'])
