@@ -29,6 +29,7 @@ const addLayer = (name, topology) => {
 for (const f of features(data('base.json'))) (layers[f.object] ||= new Map()).set(f.code, f.name);
 addLayer('marine', data('marine.json'));
 addLayer('tsunami', data('tsunami.json'));
+addLayer('flood', data('flood.json'));
 const cityDir = new URL('city/', mapDir);
 const cityNames = readdirSync(cityDir).sort();
 for (const name of cityNames) addLayer('city', json(new URL(name, cityDir)));
@@ -62,6 +63,7 @@ test('area codes are normalized to the v1 tag format before matching', () => {
   }
   assert.equal(layers.prefectures.size, 47);
   assert.equal(layers.tsunami.size, 66);
+  assert.equal(layers.flood.size, 338);
   assert.equal(layers.city.size, 1745 + 171);
 });
 
@@ -77,6 +79,7 @@ test('representative codes name the right areas', () => {
     ['eew', '1', '北海道道央'],
     ['marine', '1010', 'サハリン東方海上'],
     ['tsunami', '100', '北海道太平洋沿岸東部'],
+    ['flood', '010175000100', '新川(北海道道央)'],
   ];
   for (const [layer, code, name] of cases) assert.equal(layers[layer].get(code), name, `${layer} ${code}`);
   // The unpadded forms of the source never match.
@@ -84,13 +87,17 @@ test('representative codes name the right areas', () => {
   assert.equal(layers.city.get('120200'), undefined);
 });
 
-test('the flood rivers are not distributed until their redistribution is confirmed', () => {
-  assert.equal(manifest.settings.flood, false);
-  assert.ok(!Object.keys(manifest.files).some((n) => n.includes('flood')));
-  assert.ok(!Object.keys(manifest.sources).some((n) => n.includes('flood')));
-  assert.equal(LAYER.flood, undefined, 'flood areas are listed, not drawn');
-  // Still read from the tags: a flood post names its rivers in the list.
-  assert.ok(validCode('flood', '010175000100'));
+test('the flood rivers are distributed with their notice (licence unconfirmed, the owner\'s decision)', () => {
+  assert.equal(manifest.settings.flood, true);
+  assert.ok(manifest.files['flood.json']);
+  assert.ok(manifest.sources['vendor/jma/preview/flood.geojson.zlib']);
+  assert.equal(LAYER.flood, 'flood');
+  const notice = readFileSync(new URL('../../vendor/jma/preview/FLOOD_NOTICE.txt', here), 'utf8');
+  for (const words of ['shirasu.yabu.me', 'site/map/flood.json', '加工者: Shirasu', '再配布許諾は未確認', '運用者の判断']) {
+    assert.ok(notice.includes(words), words);
+  }
+  const licenses = readFileSync(new URL('../../licenses/README.md', here), 'utf8');
+  assert.ok(licenses.includes('site/map/flood.json'));
 });
 
 test('codes do not collide, and municipality files hold their own prefecture', () => {

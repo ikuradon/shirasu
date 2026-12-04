@@ -9,8 +9,8 @@ Nostrへの署名・投稿によって、通報本文や画像に使う第三者
 | 対象 | 出典・条件の案内 |
 | --- | --- |
 | 気象庁の区域・地点等 | [vendorの取得元別案内](https://github.com/ikuradon/shirasu/blob/main/vendor/README.md)。各NOTICEに出典・加工内容・加工者を記録。[気象庁利用規約](https://www.jma.go.jp/jma/kishou/info/coment.html)の第三者権利の扱いにも従う |
-| 洪水流路 | [FLOOD_NOTICE](https://github.com/ikuradon/shirasu/blob/main/vendor/jma/preview/FLOOD_NOTICE.txt)。JMBSC配布・気象庁加工・国土数値情報を原典とする。個別ZIPの再配布許諾は未確認で、採用した配布方針と許諾確認を区別する |
-| サイトの通報マップ（`site/map/`） | 上の気象庁の区域（府県・緊急地震速報・府県予報区と一次細分・地方海上予報区・津波予報区・市町村と政令市の区）とNatural Earthを、shirasuが[生成スクリプト](https://github.com/ikuradon/shirasu/blob/main/tools/assets/prepare_site_map.py)で加工して作成（mapshaperで簡略化。津波予報区は簡略化なし）。区域の形は正確ではない。洪水予報河川は許諾の確認まで配布しない。元データのSHA-256と設定は[manifest](https://github.com/ikuradon/shirasu/blob/main/site/map/manifest.json)に記録 |
+| 洪水流路 | [FLOOD_NOTICE](https://github.com/ikuradon/shirasu/blob/main/vendor/jma/preview/FLOOD_NOTICE.txt)。JMBSC配布・気象庁加工・国土数値情報を原典とする。個別ZIPの再配布許諾は未確認で、採用した配布方針と許諾確認を区別する。サイト（shirasu.yabu.me）でも、Shirasuが簡略化した流路（`site/map/flood.json`）を、許諾は未確認のまま運用者の判断で配布している |
+| サイトの通報マップ（`site/map/`） | 上の気象庁の区域（府県・緊急地震速報・府県予報区と一次細分・地方海上予報区・津波予報区・洪水予報河川・市町村と政令市の区）とNatural Earthを、Shirasuが[生成スクリプト](https://github.com/ikuradon/shirasu/blob/main/tools/assets/prepare_site_map.py)で加工して作成（mapshaperで簡略化。津波予報区は簡略化なし）。区域の形は正確ではない。洪水予報河川の流路（10%に簡略化）は上の「洪水流路」のとおり、許諾未確認のまま運用者の判断で配布する。元データのSHA-256と設定は[manifest](https://github.com/ikuradon/shirasu/blob/main/site/map/manifest.json)に記録 |
 | Natural Earth | [出典・加工記録](https://github.com/ikuradon/shirasu/tree/main/vendor/natural-earth)。地理データは[public domain](https://www.naturalearthdata.com/about/terms-of-use/) |
 | Noto Sans CJK JP 2.004 | [OFL-1.1・著作権表示](https://github.com/ikuradon/shirasu/tree/main/vendor/noto-cjk/2.004)。未加工フォントと一緒に原文を保持 |
 | QZQSM受信サンプル | [fixtureの出典・MIT本文](https://github.com/ikuradon/shirasu/tree/main/tests/fixtures/qzqsm)。upstreamのMIT表示と原通報の権利は別 |
