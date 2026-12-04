@@ -66,6 +66,7 @@ RECEIVER_FILES = (
     'shirasu/health.py',
     *MOVED_FILES.values(),
     'shirasu/reports/publication.py',
+    'shirasu/reports/tags.py',
     'shirasu/status_event.py',
     'requirements/receiver.txt',
     'Dockerfile',

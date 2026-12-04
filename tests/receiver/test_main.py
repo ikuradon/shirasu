@@ -21,7 +21,7 @@ from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.protocol import ProtocolError, parse_path
 from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.outbox import Outbox, read_status
-from tests.posting_helpers import hashtag_tags, image_tags, post_footer, seed_sent
+from tests.posting_helpers import display_tags, hashtag_tags, image_tags, post_footer, seed_sent
 from tests.receiver import test_typhoon as typhoon_fixtures
 
 
@@ -52,11 +52,7 @@ def fake_nostr():
     build_event = main.Nostr.build_event
     return SimpleNamespace(
         identity=keys.public_key().to_hex(),
-        build_event=Mock(
-            side_effect=lambda text, image_url=None, image_alt=None, image_mime='image/png': build_event(
-                SimpleNamespace(keys=keys), text, image_url=image_url, image_alt=image_alt, image_mime=image_mime
-            )
-        ),
+        build_event=Mock(side_effect=lambda text, **kwargs: build_event(SimpleNamespace(keys=keys), text, **kwargs)),
         send=AsyncMock(),
         connect=AsyncMock(),
         connected=AsyncMock(return_value=True),
@@ -96,7 +92,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             ('typhoon', typhoon),
             ('Nankai', nankai_b),
         ):
-            self.service._summarize(collector, batch, lambda: '要約', (), None, label, self.clock())
+            self.service._summarize(collector, batch, lambda: '要約', (), None, label, self.clock(), lambda: ())
         # Every pass retries the saved collection; each waiting summary is logged once.
         self.assertEqual(collector.complete.call_count, 6)
         waiting = [
@@ -107,9 +103,9 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('dropped_full', self.service.state)
         self.assertIsNone(self.service.state.get('last_delivery_error'))
         collector.complete.return_value = 'queued'
-        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock())
+        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock(), lambda: ())
         collector.complete.return_value = 'full'
-        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock())
+        self.service._summarize(collector, nankai_a, lambda: '要約', (), None, 'Nankai', self.clock(), lambda: ())
         self.assertEqual(
             len([call for call in main.logger.warning.call_args_list if call.args[0].startswith('Outbox full')]), 4
         )
@@ -177,7 +173,11 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             return '通報'
 
         collector = Mock(fail=Mock(side_effect=fail))
-        self.service._fail_batch(collector, SimpleNamespace(key='batch'), message, 'typhoon', 50.0)
+        # A report whose machine tags fail is still posted, without them.
+        row_tags = Mock(side_effect=ValueError('no tags'))
+        self.service._fail_batch(collector, SimpleNamespace(key='batch'), message, 'typhoon', 50.0, row_tags)
+        row_tags.assert_called_once_with({'report_key': 'good'})
+        self.assertEqual(self.service.state['tag_failures'], 1)
         self.assertEqual(len(signed), 2)
         event_json, event_id = signed[0]
         self.assertIn(event_id, event_json)
@@ -194,7 +194,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         collector = Mock(fail=Mock(side_effect=sqlite3.OperationalError('disk I/O error')))
         # Storage failures are not signing failures: they propagate and stop the service.
         with self.assertRaises(sqlite3.OperationalError):
-            self.service._fail_batch(collector, SimpleNamespace(key='batch'), Mock(), 'Nankai', 52.0)
+            self.service._fail_batch(collector, SimpleNamespace(key='batch'), Mock(), 'Nankai', 52.0, Mock())
         self.assertNotIn('Nankai', self.service.signing_failures)
         self.assertIsNone(self.service.state['last_signing_error'])
 
@@ -691,7 +691,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(TYPHOON_NMEA[0], summary.content())
         self.assertEqual(self.service.typhoons.pending_count(), 0)
         for call in self.nostr.send.await_args_list:
-            self.assertEqual([tag.to_vec() for tag in call.args[0].tags()], hashtag_tags(call.args[0]))
+            self.assertEqual(display_tags(call.args[0]), hashtag_tags(call.args[0]))
             self.assertNotIn('https://images.', call.args[0].content())
         self.service.save_status()
         self.assertFalse(read_status(self.path, now=self.clock())['status']['images_enabled'])
@@ -743,7 +743,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.service.publish_one()
         event = self.nostr.send.await_args.args[0]
         self.assertEqual(event.content(), main.report_message(self.report))
-        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+        self.assertEqual(display_tags(event), hashtag_tags(event))
         self.assertTrue(event.verify())
 
     async def test_alt_failure_keeps_the_image_text_and_original_record_deliverable(self):
@@ -775,7 +775,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('受信した2時点', event.content())
         for nmea in TYPHOON_NMEA:
             self.assertIn(nmea, event.content())
-        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+        self.assertEqual(display_tags(event), hashtag_tags(event))
         self.assertEqual(self.service.typhoons.pending_count(), 0)
 
     async def test_typhoon_summary_failure_posts_each_point_as_text_and_closes_the_collection(self):
