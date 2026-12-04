@@ -23,6 +23,31 @@
 ハッシュタグは共通の`#QZSS`と判別できる通報種別を付け、訓練・試験には`#訓練`を加えます。
 本文末尾に生成したタグだけを小文字の`t`タグ値にも記録します。[NIP-24](https://github.com/nostr-protocol/nips/blob/master/24.md#tags)
 
+## 機械が読めるタグ
+
+ハッシュタグ・`imeta`の後に、地図や絞り込みのためのタグを付けます（`shirasu/reports/tags.py`。設計は
+[docs/design/event-tags-map.md](design/event-tags-map.md)）。本文・ハッシュタグ・画像・重複抑制は変わりません。
+タグは復号した電文と重複抑制キーだけから作り、受信機の位置・名前・設定・衛星・受信時刻の秒は入れません。
+作れないときは投稿を止めず、このタグなしで投稿して`tag_failures`（メトリクス`shirasu_tag_failures_total`）を数えます。
+署名済みで送信待ちのイベントは作り直さないので、更新前に署名した投稿にはタグが付きません。
+
+| タグ | 内容 |
+| --- | --- |
+| `["shirasu","1"]` | タグ形式の版 |
+| `L`/`l` `shirasu.type` | 種別: `eew` `hypocenter` `intensity` `nankai` `tsunami` `nwpt` `volcano` `ashfall` `weather` `flood` `typhoon` `marine` `j-alert` `l-alert` `mt-info` `outside-japan`（不明は`other`） |
+| `L`/`l` `shirasu.flag` | DCR: `issued`・`correction`・`cancel`。DCX: A1の`test`・`alert`・`update`・`all-clear`。`#訓練`と同じ条件で`training` |
+| `L`/`l` `shirasu.area` | 電文にある区域を`体系:コード`で: `eew:` `tsunami:` `nwpt:` `weather:` `flood:`（12桁） `marine:` `city:`（7桁の市町村） `volcano:`。広域コードは展開しない |
+| `L`/`l` `ISO-3166-2` | 都道府県`JP-01`〜`JP-47`。電文の府県と、包含が確実なもの（気象の区域・市町村・DCXの区域）だけ |
+| `g` | 点のgeohash。2文字目から精度（震源・DCXの楕円の中心は5、台風は4）までの全部 |
+| `["area",体系,強さ,コード…]` | 同じ強さの区域（1タグ13コードまで）。強さは電文のコード（震度・`警報/高さ`・`発表状況/細分類`・警戒レベル・海上警報・火山の警報・`量/時間`） |
+| `["point",種類,緯度,経度,…]` | `hypocenter`（深さkm・M×10）、`typhoon`（号・実況/予報・対象時刻・hPa・m/s）、`ellipse`（半長軸・半短軸km・方位） |
+| `["qzqsm",…,キー]` | DCR: 災害分類・情報種別（優先度）・情報形態。DCX: 型・A1・A4。最後に重複抑制キー（まとめ投稿は電文ごと） |
+| `["issued",秒]` `["onset",秒]` | 発表時刻、地震・火山の現象・DCX A6A7の時刻（Unix秒） |
+| `quake` `volcano` `nankai` | 震央地名・M・深さ・震度の上下限、火山コードと警報・現象、南海トラフの情報種別 |
+
+1投稿のタグは200個・16 KBまでです（電文1件では区域80・台風のまとめで32地点まで）。超えるときは市町村の区域ラベル、
+ほかの区域ラベル、`area`・`point`・`g`の順に落とし、`["truncated","1"]`を付けます。`expiration`は使いません。
+
 ## 分割通報の集約
 
 | 通報 | 単位と待ち時間 | 追加・訂正・取消 |

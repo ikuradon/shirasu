@@ -49,6 +49,7 @@ from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
 from shirasu.reports.nankai import NankaiCollector, late_page_message, nankai_page_message, nankai_summary
 from shirasu.reports.publication import message_hashtags, post_message
+from shirasu.reports.tags import nankai_tags, report_tags
 from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 from shirasu.status_event import STATUS_IDENTIFIER, STATUS_KIND, StatusPublisher, receiver_version
 
@@ -248,7 +249,7 @@ class Nostr:
     def identity(self):
         return self.keys.public_key().to_hex()
 
-    def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png'):
+    def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png', machine_tags=()):
         builder = EventBuilder(Kind(1), message)
         tags = [Tag.parse(['t', hashtag]) for hashtag in message_hashtags(message)]
         if image_url is not None:
@@ -256,6 +257,8 @@ class Nostr:
                 raise ValueError('Unsupported image MIME type')
             alt = image_alt if isinstance(image_alt, str) and image_alt.strip() else DEFAULT_IMAGE_ALT
             tags.append(Tag.parse(['imeta', f'url {image_url}', 'm ' + image_mime, 'alt ' + alt]))
+        # Machine-readable tags (shirasu/reports/tags.py) follow the hashtags and image.
+        tags.extend(Tag.parse(list(tag)) for tag in machine_tags)
         return builder.tags(tags).finalize(self.keys)
 
     def build_status_event(self, content):
@@ -290,6 +293,11 @@ class Nostr:
 
     async def close(self):
         await self.client.shutdown()
+
+
+def _saved_report(row):
+    """Decode a saved typhoon point again, at its saved receipt time."""
+    return azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, UTC))
 
 
 def is_publishable(report):
@@ -331,7 +339,16 @@ class Service:
         self.state['images_enabled'] = images is not None
         self.state['last_signing_error'] = None
 
-    def _build_event(self, message, entries, *, include_image=True):
+    def _machine_tags(self, make):
+        """Machine-readable tags, or none: a failure must never stop or change the readable post."""
+        try:
+            return make()
+        except Exception as error:
+            self._count('tag_failures')
+            logger.warning('Machine tags unavailable: %s; publishing without them', type(error).__name__)
+            return ()
+
+    def _build_event(self, message, entries, *, include_image=True, machine_tags=()):
         if self.images is not None and include_image:
             try:
                 image_url = self.images.url(entries)
@@ -349,9 +366,13 @@ class Service:
                     logger.warning('Image description unavailable: %s; using default', type(error).__name__)
                     alt = DEFAULT_IMAGE_ALT
                 return self.nostr.build_event(
-                    with_image(message, image_url), image_url=image_url, image_alt=alt, image_mime=self.images.mime
+                    with_image(message, image_url),
+                    image_url=image_url,
+                    image_alt=alt,
+                    image_mime=self.images.mime,
+                    machine_tags=machine_tags,
                 )
-        return self.nostr.build_event(message)
+        return self.nostr.build_event(message, machine_tags=machine_tags)
 
     def _count(self, name):
         self.state[name] = self.state.get(name, 0) + 1
@@ -363,7 +384,7 @@ class Service:
             logger.exception('Report text unavailable report=%s; using decoder text', type(report).__name__)
             return post_message(str(report), (report.nmea,), hashtags=('QZSS',))
 
-    def _fail_batch(self, collector, batch, message, label, now):
+    def _fail_batch(self, collector, batch, message, label, now, row_tags):
         """Close a collection that cannot be summarized and post its reports one by one."""
         discarded = []
 
@@ -374,7 +395,7 @@ class Service:
                 logger.exception('Saved %s report discarded; no text can be made for it', label)
                 discarded.append(row['report_key'])
                 return None
-            event = self.nostr.build_event(text)
+            event = self.nostr.build_event(text, machine_tags=self._machine_tags(lambda: row_tags(row)))
             return event.as_json(), event.id().to_hex()
 
         try:
@@ -394,20 +415,24 @@ class Service:
         self.state['last_queued'] = now
         self.wake.set()
 
-    def _summarize(self, collector, batch, summary, entries, single, label, now):
-        """Queue a collection summary, as text if only its image fails."""
+    def _summarize(self, collector, batch, summary, entries, single, label, now, tags):
+        """Queue a collection summary, as text if only its image fails.
+
+        ``tags`` makes the summary's machine tags; called with a saved row, those of that report alone.
+        """
         try:
             message = summary()
         except Exception:
             logger.exception('%s summary failed; publishing reports one by one', label)
-            self._fail_batch(collector, batch, single, label, now)
+            self._fail_batch(collector, batch, single, label, now, tags)
             return
+        machine_tags = self._machine_tags(tags)
         try:
-            event = self._build_event(message, entries, include_image=bool(entries))
+            event = self._build_event(message, entries, include_image=bool(entries), machine_tags=machine_tags)
         except Exception:
             logger.exception('%s summary image failed; publishing text', label)
             try:
-                event = self.nostr.build_event(message)
+                event = self.nostr.build_event(message, machine_tags=machine_tags)
             except Exception as error:
                 self._signing_failed(label, error, now)
                 return
@@ -523,16 +548,17 @@ class Service:
             # On failure _build_event records the error and preserves the text.
             with contextlib.suppress(Exception):
                 entries = (image_entry(report),)
+        machine_tags = self._machine_tags(lambda: report_tags((report,)))
         try:
             message = late_page_message(report) if page else report_message(report)
-            event = self._build_event(message, entries, include_image=include_image)
+            event = self._build_event(message, entries, include_image=include_image, machine_tags=machine_tags)
         except Exception:
             # One malformed report must not stop reception of every other
             # report; only a failure to save stops the receiver.
             logger.exception('Report could not be formatted report=%s; publishing text only', type(report).__name__)
             self._count('text_fallbacks')
             try:
-                event = self.nostr.build_event(self._text(report))
+                event = self.nostr.build_event(self._text(report), machine_tags=machine_tags)
             except Exception:
                 logger.exception('Report discarded report=%s; it cannot be published', type(report).__name__)
                 self._count('discarded_reports')
@@ -587,6 +613,7 @@ class Service:
                 lambda row: nankai_page_message(batch, row['page'], row['text'], row['nmea']),
                 'Nankai',
                 now,
+                lambda row=None: nankai_tags(batch, batch.report_keys if row is None else (row['report_key'],)),
             )
 
     def _summarize_typhoons(self, typhoons):
@@ -602,11 +629,10 @@ class Service:
                 batch,
                 lambda: typhoon_summary(batch.reports, update=batch.update),
                 batch.entries,
-                lambda row: self._text(
-                    azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, UTC))
-                ),
+                lambda row: self._text(_saved_report(row)),
                 'typhoon',
                 self.clock(),
+                lambda row=None: report_tags(batch.reports if row is None else (_saved_report(row),)),
             )
 
     async def _send(self, record, event):

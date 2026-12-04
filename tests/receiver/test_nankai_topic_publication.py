@@ -17,7 +17,7 @@ from shirasu.images.alt import image_alt_text
 from shirasu.images.protocol import MAX_REPORTS, ProtocolError, parse_path
 from shirasu.images.publication import ImagePublisher, image_entry
 from shirasu.outbox import Outbox
-from tests.posting_helpers import hashtag_tags, image_tags, post_footer
+from tests.posting_helpers import display_tags, hashtag_tags, image_tags, post_footer
 from tests.receiver import test_main as service_helpers
 from tests.receiver.test_nankai_publication import isolate_assembly, nankai_page
 
@@ -64,7 +64,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
     def assert_image(self, event, representative):
         self.assertTrue(event.verify())
         tags = image_tags(event)
-        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event) + tags)
+        self.assertEqual(display_tags(event), hashtag_tags(event) + tags)
         self.assertEqual(len(tags), 1)
         self.assertEqual(tags[0][0], 'imeta')
         (url,) = [field[4:] for field in tags[0][1:] if field.startswith('url ')]
@@ -122,7 +122,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.service.publish_one())
         notice = self.nostr.send.await_args.args[0]
         notice_json = notice.as_json()
-        self.assertEqual([tag.to_vec() for tag in notice.tags()], hashtag_tags(notice))
+        self.assertEqual(display_tags(notice), hashtag_tags(notice))
         self.assertIn('【本文未受信】', notice.content())
         self.assertNotIn(body, notice.content())
         self.images.url.assert_not_called()
@@ -179,7 +179,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         event = self.nostr.send.await_args.args[0]
         self.assertTrue(event.verify())
         self.assertIn('本文の文字コードを読み取れません', event.content())
-        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+        self.assertEqual(display_tags(event), hashtag_tags(event))
         self.assertEqual(event.content().count('\nNMEA: '), 2)
         self.images.url.assert_not_called()
 
@@ -190,7 +190,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.accept(reports)
         self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
-        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+        self.assertEqual(display_tags(event), hashtag_tags(event))
         self.assert_full_text(event.content(), body, reports)
         self.assertEqual(self.service.state['last_image_error'], 'ProtocolError')
         self.assertEqual(self.service.nankai.waiting_count(), 0)
@@ -202,7 +202,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main, 'nankai_topic_entries', side_effect=ValueError('metadata mismatch')):
             self.assertTrue(await self.service.publish_one())
         event = self.nostr.send.await_args.args[0]
-        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+        self.assertEqual(display_tags(event), hashtag_tags(event))
         self.assert_full_text(event.content(), body, reports)
         self.images.url.assert_not_called()
 
@@ -220,8 +220,7 @@ class NankaiTopicPublicationTests(unittest.IsolatedAsyncioTestCase):
             self.accept(reports)
             self.assertTrue(await self.service.publish_one())
         self.assertEqual(
-            [tag.to_vec() for tag in self.nostr.send.await_args.args[0].tags()],
-            hashtag_tags(self.nostr.send.await_args.args[0]),
+            display_tags(self.nostr.send.await_args.args[0]), hashtag_tags(self.nostr.send.await_args.args[0])
         )
 
     async def test_restart_and_capability_change_reuse_the_saved_signed_image_event(self):

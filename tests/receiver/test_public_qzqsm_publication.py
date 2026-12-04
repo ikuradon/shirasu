@@ -12,9 +12,9 @@ from azarashi.reports import dcr
 
 from shirasu import service as main
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
-from shirasu.outbox import Outbox
+from shirasu.outbox import Outbox, report_key
 from shirasu.reports.format import report_message
-from tests.posting_helpers import hashtag_tags, post_footer
+from tests.posting_helpers import display_tags, hashtag_tags, machine_tags, post_footer
 from tests.qzqsm_samples import decode_reports, expected_nankai_text
 from tests.receiver import test_main as service_helpers
 from tools.preview.gallery_catalog import load_cases
@@ -54,7 +54,15 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             records.splitlines(), ['NMEA: ' + page.nmea for page in sorted(pages, key=lambda r: r.page_number)]
         )
-        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+        self.assertEqual(display_tags(event), hashtag_tags(event))
+        # The summary's machine tags name every page it carries.
+        tags = machine_tags(event)
+        self.assertIn(['l', 'nankai', 'shirasu.type'], tags)
+        self.assertEqual(
+            [tag[-1] for tag in tags if tag[0] == 'qzqsm'],
+            [report_key(page) for page in sorted(pages, key=lambda r: r.page_number)],
+        )
+        self.assertEqual([tag for tag in tags if tag[0] == 'nankai'], [['nankai', '5']])
         self.assertTrue(event.verify())
 
     async def test_all_27_pages_form_one_post_after_restart_in_received_or_reverse_order(self):
@@ -114,7 +122,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('受信26/27ページ', body)
         self.assertIn('不足ページ：17', body)
         self.assertNotIn(expected_nankai_text(name)[:18], body)
-        self.assertEqual([tag.to_vec() for tag in notice.tags()], hashtag_tags(notice))
+        self.assertEqual(display_tags(notice), hashtag_tags(notice))
         self.assertTrue(notice.verify())
         self.assertFalse(await self.service.publish_one())
         self.reopen(images=False)
@@ -143,7 +151,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                 event = self.nostr.send.await_args.args[0]
                 self.assertEqual(event.content(), f'{report}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
                 self.assertTrue(event.verify())
-                self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+                self.assertEqual(display_tags(event), hashtag_tags(event))
         self.assertEqual(self.nostr.send.await_count, 211)
         self.reopen(images=False)
         for report in reports:
@@ -195,7 +203,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(event.verify())
                     self.assertTrue(event.content().endswith('\n---\nNMEA: ' + report.nmea))
                     if images is not self.images:
-                        self.assertEqual([tag.to_vec() for tag in event.tags()], hashtag_tags(event))
+                        self.assertEqual(display_tags(event), hashtag_tags(event))
                     saved = box.connection.execute('SELECT event_json FROM events').fetchone()['event_json']
                     self.assertEqual(service.accept(report), 'duplicate')
                     self.assertEqual(
