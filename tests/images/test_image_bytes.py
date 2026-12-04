@@ -1,4 +1,4 @@
-"""Published URLs must keep returning the same bytes: v1-v5 PNG and v5 w1.
+"""Published URLs must keep returning the same bytes: v1-v6 PNG and v5-v6 w1.
 
 The SHA-256 baseline is recorded on amd64, the architecture of the image
 service in production; arm64 renders some of these images differently.
@@ -26,7 +26,7 @@ import unittest
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
-    from image_service import render, render_preview, render_v2, render_v3, render_v4
+    from image_service import render, render_preview, render_v2, render_v3, render_v4, render_v6
     from shirasu.images.publication import image_entry
     from tests.images.test_image_renderer import TYPHOON, change_fields
     from tests.qzqsm_samples import decode_reports, manifest
@@ -128,6 +128,8 @@ def image_hashes():
         'v4/png': lambda r: render_v4.render(r).png,
         'v5/png': lambda r: render_preview.render(r).png,
         'v5/w1': lambda r: render_preview.render_webp(r).data,
+        'v6/png': lambda r: render_v6.render(r).png,
+        'v6/w1': lambda r: render_v6.render_webp(r).data,
     }
     result = {}
     for slug, records in cases().items():

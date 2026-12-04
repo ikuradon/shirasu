@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Prepare and verify an isolated image/receiver release candidate.
 
-Only the emitted artifacts register v5. The checkout and the normal image
-package retain v1-v4. The manifest identifies the complete snapshot that must
+Only the emitted artifacts register v5 and v6. The checkout and the normal
+image package retain v1-v4. The manifest identifies the complete snapshot that must
 be tested and, if approved for release, promoted without rebuilding it from a
 later working tree. Its hash is an integrity identifier, not a signature.
 """
@@ -56,7 +56,7 @@ MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 # The receiver package is exactly the image's /app. It keeps the Dockerfile and
 # .dockerignore (the build inputs a restored candidate must reproduce), but not
 # test-only files: requirements/test.txt left the image with schema 5.
-# Adding a receiver module needs a new schema; published ones stay frozen in layout.py.
+# Adding a file needs a schema no release has used yet; published ones stay frozen in layout.py.
 RECEIVER_FILES = (
     *PACKAGE_INITS,
     'shirasu/__main__.py',
@@ -80,12 +80,29 @@ CANDIDATE_PROFILE = '''"""Frozen release-candidate profile; generated only in is
 
 RENDERERS = {'v1': 'image_service.render', 'v2': 'image_service.render_v2',
              'v3': 'image_service.render_v3', 'v4': 'image_service.render_v4',
+             'v5': 'image_service.render_preview', 'v6': 'image_service.render_v6'}
+SUPPORTED_VERSIONS = tuple(RENDERERS)
+NANKAI_TOPIC_VERSIONS = ('v5', 'v6')
+WEBP_VERSIONS = ('v5', 'v6')
+CANDIDATE_VERSION = 'v5'
+'''
+# The profile of every published release up to schema 5 (images-v5-r8), kept
+# byte for byte so those releases still verify and restore.
+SCHEMA5_PROFILE = '''"""Frozen release-candidate profile; generated only in isolated artifacts."""
+
+RENDERERS = {'v1': 'image_service.render', 'v2': 'image_service.render_v2',
+             'v3': 'image_service.render_v3', 'v4': 'image_service.render_v4',
              'v5': 'image_service.render_preview'}
 SUPPORTED_VERSIONS = tuple(RENDERERS)
 NANKAI_TOPIC_VERSIONS = ('v5',)
 WEBP_VERSIONS = ('v5',)
 CANDIDATE_VERSION = 'v5'
 '''
+
+
+def candidate_profile(schema_version):
+    """The generation profile a bundle of this manifest schema carries."""
+    return SCHEMA5_PROFILE if schema_version <= 5 else CANDIDATE_PROFILE
 
 
 def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
@@ -310,7 +327,8 @@ def verify_bundle(directory):
     if actual != expected:
         raise ValueError('Candidate bundle is missing declared files')
     for package in ('images', 'receiver'):
-        if (root / package / profile_path(manifest)).read_text(encoding='utf-8') != CANDIDATE_PROFILE:
+        profile = candidate_profile(manifest['schema_version'])
+        if (root / package / profile_path(manifest)).read_text(encoding='utf-8') != profile:
             raise ValueError('Candidate generation profile differs from the verified profile')
     return {**manifest, 'manifest_sha256': hashlib.sha256(raw).hexdigest()}
 
