@@ -10,6 +10,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import importlib
+import io
 import json
 import os
 from pathlib import Path
@@ -77,15 +78,15 @@ def _runtime(directory, *, candidate=False):
     http = importlib.import_module('image_service.app')
     for module in (protocol, http):
         _origin(module, directory)
-    expected = ('v1', 'v2', 'v3', 'v4') + (('v5',) if candidate else ())
+    expected = ('v1', 'v2', 'v3', 'v4') + (('v5', 'v6') if candidate else ())
     _require(tuple(protocol.SUPPORTED_VERSIONS) == expected, 'Artifact URL generations differ from the rehearsal')
     _require(tuple(http.RENDERERS) == expected, 'Artifact HTTP generations differ from its protocol')
     if candidate:
         profile = importlib.import_module('shirasu.images.versions' if packaged else 'image_versions')
         _origin(profile, directory)
         _require(
-            profile.CANDIDATE_VERSION == 'v5' and profile.NANKAI_TOPIC_VERSIONS == ('v5',),
-            'Candidate topic capability is not enabled for v5 only',
+            profile.CANDIDATE_VERSION == 'v5' and profile.NANKAI_TOPIC_VERSIONS == ('v5', 'v6'),
+            'Candidate topic capability is not enabled for v5 and v6 only',
         )
     return protocol, http.app
 
@@ -189,6 +190,45 @@ def _png_response(response, dimensions):
         'height': dimensions[1],
         'etag': headers['etag'],
     }
+
+
+def logo_only(v5_png, v6_data, expected_format):
+    """Require that a v6 image is the v5 image with the logo over it, and nothing else.
+
+    Pixels outside the logo's square must be identical. Inside it, the image
+    is the logo composited over v5, allowing 1 per channel for the rounding
+    of matplotlib's blending (Pillow's alpha_composite rounds differently).
+    Uses the artifact's own render_v6 for the position and the logo file.
+    """
+    import numpy as np
+    from PIL import Image
+
+    logo = importlib.import_module('image_service.render_v6')
+    size, before = _rgba(v5_png, 'PNG')
+    actual_size, after = _rgba(v6_data, expected_format)
+    _require(size == actual_size == (1920, 1080), 'v6 image size differs from v5')
+    with Image.open(logo.LOGO) as source:
+        mark = source.convert('RGBA')
+    expected = Image.fromarray(before)
+    expected.alpha_composite(mark, (logo.LOGO_LEFT, logo.LOGO_TOP))
+    box = (slice(logo.LOGO_TOP, logo.LOGO_BOTTOM), slice(logo.LOGO_LEFT, logo.LOGO_RIGHT))
+    outside = np.ones(before.shape[:2], dtype=bool)
+    outside[box] = False
+    _require((after[outside] == before[outside]).all(), 'v6 changed pixels outside the logo')
+    difference = np.abs(after[box].astype(int) - np.asarray(expected)[box].astype(int))
+    _require(difference.max() <= 1, 'v6 logo differs from the logo over v5')
+    return True
+
+
+def _rgba(data, expected_format):
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as source:
+        _require(source.format == expected_format, 'Image uses the wrong format')
+        source.load()
+        with source.convert('RGBA') as pixels:
+            return pixels.size, np.asarray(pixels).copy()
 
 
 def _event(value):
@@ -501,6 +541,25 @@ def _errors(app, protocol, posts, good_path):
     return result
 
 
+def _check_v6(app, protocol, attachments, bodies, images):
+    """Render every post image again as v6: the same image with only the logo added."""
+    checked, posts = {}, []
+    for row, path in attachments:
+        if path is None:
+            continue
+        v6_path = protocol.make_path(protocol.parse_path(path, {KEY_ID: KEY}), KEY_ID, KEY, version='v6')
+        if v6_path not in checked:
+            print(f'v6 {row["case"]} / {row["number"]}', flush=True)
+            response = _request(app, v6_path)
+            image = _png_response(response, (1920, 1080))
+            logo_only(bodies[path], response['body'], 'PNG')
+            name = f'v6-{row["case"]}-{row["number"]:02d}.png'
+            (images / name).write_bytes(response['body'])
+            checked[v6_path] = {'path': images.name + '/' + name, **image}
+        posts.append({'case': row['case'], 'number': row['number'], 'url': ORIGIN + v6_path, 'image': checked[v6_path]})
+    return {'posts': posts, 'distinct_images': len(checked)}
+
+
 def check_candidate(bundle, events, legacy_result, output):
     """Verify real signed post URLs against only the candidate's image sources."""
     from tools.release.prepare_release_candidate import verify_bundle
@@ -530,7 +589,7 @@ def check_candidate(bundle, events, legacy_result, output):
     # Validate all event/input associations before creating partial output.
     output.parent.mkdir(parents=True, exist_ok=True)
     images.mkdir()
-    rendered = {}
+    rendered, bodies = {}, {}
     results = []
     with _test_keys():
         health = _request(app, '/healthz')
@@ -550,7 +609,7 @@ def check_candidate(bundle, events, legacy_result, output):
             image = _png_response(response, (1920, 1080))
             name = f'{row["case"]}-{row["number"]:02d}.png'
             (images / name).write_bytes(response['body'])
-            rendered[path] = image
+            rendered[path], bodies[path] = image, response['body']
             results.append(
                 {
                     'case': row['case'],
@@ -561,6 +620,7 @@ def check_candidate(bundle, events, legacy_result, output):
                     'image': {'path': images.name + '/' + name, **image},
                 }
             )
+        v6 = _check_v6(app, protocol, attachments, bodies, images)
         transition_results = []
         for number, (row, path) in enumerate(transitions, 1):
             if path is None:
@@ -620,6 +680,7 @@ def check_candidate(bundle, events, legacy_result, output):
         'posts': results,
         'transition_posts': transition_results,
         'legacy': legacy,
+        'v6': v6,
         'checks': {
             'isolated_runtime': True,
             'health': True,
@@ -630,6 +691,7 @@ def check_candidate(bundle, events, legacy_result, output):
             'head': True,
             'conditional_get': True,
             'artifact_unchanged': True,
+            'v6_logo_only': True,
             'rejected_requests': errors,
         },
         'scope': 'Local WSGI and real rendering; no CDN, TLS, deployment or relay traffic.',

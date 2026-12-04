@@ -66,7 +66,7 @@ def check_receiver(bundle, output):
     require(not output.resolve().is_relative_to(bundle), 'output must be outside the fixed bundle')
     manifest = verify_bundle(bundle)
     modules = receiver.runtime_modules(bundle)
-    require(modules['image_versions'].WEBP_VERSIONS == ('v5',), 'candidate WebP capability differs')
+    require(modules['image_versions'].WEBP_VERSIONS == ('v5', 'v6'), 'candidate WebP capability differs')
     base_transport = receiver.LocalTransport
 
     class Transport(base_transport):
@@ -204,13 +204,17 @@ def rgba(data, expected_format):
             return pixels.size, pixels.tobytes()
 
 
-def webp_response(response, reference_png):
+def webp_response(response, reference_png, *, logo=False):
+    """Check a WebP response: the approved PNG's pixels, or with logo=True v6's logo over them."""
     require(response['status'] == '200 OK', 'signed WebP did not return HTTP 200')
     data, headers = response['body'], response['headers']
     require(data[:4] == b'RIFF' and data[8:12] == b'WEBP', 'response is not WebP')
     size, pixels = rgba(data, 'WEBP')
-    expected_size, expected_pixels = rgba(reference_png, 'PNG')
-    require((size, pixels) == (expected_size, expected_pixels), 'WebP changed the approved RGBA pixels')
+    if logo:
+        require(images.logo_only(reference_png, data, 'WEBP'), 'v6 WebP is not the approved PNG with the logo')
+    else:
+        expected_size, expected_pixels = rgba(reference_png, 'PNG')
+        require((size, pixels) == (expected_size, expected_pixels), 'WebP changed the approved RGBA pixels')
     digest = hashlib.sha256(data).hexdigest()
     expected = {
         'content-type': 'image/webp',
@@ -381,7 +385,7 @@ def check_images(bundle, events, gallery, output):
         exported.get('mode') == 'webp-receiver' and exported.get('encoding') == 'w1', 'expected WebP receiver export'
     )
     protocol, app = images._runtime(bundle / 'images', candidate=True)
-    require(protocol.WEBP_VERSIONS == ('v5',), 'WebP capability differs')
+    require(protocol.WEBP_VERSIONS == ('v5', 'v6'), 'WebP capability differs')
     baseline = load_baseline(gallery)
     gallery_hash = hashlib.sha256((Path(gallery) / 'manifest.json').read_bytes()).hexdigest()
     posts = compare_posts(exported, baseline, protocol)
@@ -393,7 +397,7 @@ def check_images(bundle, events, gallery, output):
     require(len(inputs) == 49, 'expected 49 approved distinct image inputs')
     output.parent.mkdir(parents=True, exist_ok=True)
     folder.mkdir()
-    rendered, corpus, omitted, transition_results = {}, [], [], []
+    rendered, corpus, omitted, transition_results, v6_corpus = {}, [], [], [], []
     with images._test_keys(), local_http(app) as request:
         health = request('/healthz')
         require(health['status'] == '200 OK' and health['body'] == b'ok\n', 'candidate health failed')
@@ -411,6 +415,14 @@ def check_images(bundle, events, gallery, output):
             details.update(path=folder.name + '/' + filename, url=ORIGIN + path, png_sha256=row['png_sha256'])
             rendered[path] = details
             corpus.append({'id': row['id'], 'usages': row['usages'], **details})
+            v6_path = protocol.make_path(row['records'], KEY_ID, KEY, version='v6', encoding='w1')
+            print('HTTP WebP v6 ' + row['id'], flush=True)
+            v6_response = request(v6_path, accept='image/png')
+            v6_details = webp_response(v6_response, row['png'], logo=True)
+            filename = 'v6-' + row['id'] + '.webp'
+            (folder / filename).write_bytes(v6_response['body'])
+            v6_details.update(path=folder.name + '/' + filename, url=ORIGIN + v6_path, png_sha256=row['png_sha256'])
+            v6_corpus.append({'id': row['id'], **v6_details})
         post_results = []
         for row, path in posts:
             require(path is None or path in rendered, 'real post URL has no verified HTTP image')
@@ -457,6 +469,7 @@ def check_images(bundle, events, gallery, output):
         'verified_gallery_usages': sum(len(row['usages']) for row in corpus),
         'corpus': corpus,
         'offline_only_inputs': omitted,
+        'v6_corpus': v6_corpus,
         'checks': {
             'real_loopback_http': True,
             'fixed_candidate': True,
@@ -464,6 +477,7 @@ def check_images(bundle, events, gallery, output):
             'imeta_and_body': True,
             'health': True,
             'rgba_pixels_exact': True,
+            'v6_logo_only': True,
             **contract,
         },
         'scope': 'Real Service/Nostr export and loopback HTTP; no deployment/CDN/TLS or external relay traffic.',

@@ -22,6 +22,7 @@ _FALLBACK = {
     'image_service.render_v3': 'image_service.render_v2',
     'image_service.render_v4': 'image_service.render_v3',
     'image_service.render_preview': 'image_service.render_v4',
+    'image_service.render_v6': 'image_service.render_preview',
 }
 _LOADERS = {
     'image_service.render': (('image_service.render', '_land', ()),),
@@ -47,6 +48,7 @@ _LOADERS = {
         ('image_service.flood_map', '_rivers', ()),
         ('image_service.nwp_map', '_positions', ()),
     ),
+    'image_service.render_v6': (('image_service.render_v6', '_logo', ()),),
 }
 
 try:

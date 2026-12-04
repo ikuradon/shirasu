@@ -68,6 +68,9 @@ PREVIEW_FILES = (
     'shirasu/images/nankai.py',
     'image_service/render_preview.py',
     'image_service/webp_w1.py',
+    'image_service/render_v6.py',
+    # The v6 corner logo, at the path render_v6 reads it from (MIT, as LICENSE).
+    'assets/brand/watermark-80.png',
     'image_service/preview_nankai.py',
     'image_service/preview_cancellation.py',
     'image_service/preview_cancel_scope.py',

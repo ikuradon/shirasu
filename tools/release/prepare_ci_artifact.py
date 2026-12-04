@@ -245,6 +245,18 @@ def collect(root, candidate_raw, *, gallery_root, render_gallery=False):
     for row in webp['corpus']:
         require(row.get('pixel_exact') is True, 'WebP pixels did not match')
         image(row)
+    # v6 (the logo over v5) is checked from schema 6 on; older artifacts have none.
+    if candidate.get('schema_version', 0) >= 6:
+        true_checks(png, ('v6_logo_only',))
+        true_checks(webp, ('v6_logo_only',))
+        require(
+            png.get('v6', {}).get('posts') and len(webp.get('v6_corpus', [])) == len(webp['corpus']),
+            'v6 verification is incomplete',
+        )
+    for row in png.get('v6', {}).get('posts', []):
+        image(row.get('image'))
+    for row in webp.get('v6_corpus', []):
+        image(row)
 
     gallery_root = Path(gallery_root)
     gallery_raw = read(gallery_root, 'manifest.json')
