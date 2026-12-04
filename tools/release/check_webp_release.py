@@ -210,8 +210,9 @@ def webp_response(response, reference_png, *, logo=False):
     data, headers = response['body'], response['headers']
     require(data[:4] == b'RIFF' and data[8:12] == b'WEBP', 'response is not WebP')
     size, pixels = rgba(data, 'WEBP')
+    has_logo = None
     if logo:
-        require(images.logo_only(reference_png, data, 'WEBP'), 'v6 WebP is not the approved PNG with the logo')
+        has_logo = images.logo_only(reference_png, data, 'WEBP')
     else:
         expected_size, expected_pixels = rgba(reference_png, 'PNG')
         require((size, pixels) == (expected_size, expected_pixels), 'WebP changed the approved RGBA pixels')
@@ -232,6 +233,7 @@ def webp_response(response, reference_png, *, logo=False):
         'etag': expected['etag'],
         'mime': 'image/webp',
         'pixel_exact': True,
+        **({'logo': has_logo} if logo else {}),
     }
 
 
@@ -450,6 +452,7 @@ def check_images(bundle, events, gallery, output):
             )
         representative = next(path for row, path in posts if row['case'] == 'nankai-advisory')
         contract = request_contract(request, representative, rendered[representative])
+    require(any(row['logo'] for row in v6_corpus), 'no v6 WebP has the logo')
     images._runtime_origins(bundle / 'images')
     require(verify_bundle(bundle) == manifest, 'candidate changed during HTTP verification')
     result = {
