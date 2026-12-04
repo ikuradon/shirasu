@@ -82,6 +82,18 @@ def png_response(data=PNG):
     }
 
 
+class ShownTagTests(unittest.TestCase):
+    def test_machine_tags_after_the_shown_ones_are_set_aside(self):
+        shown = [['t', 'qzss'], ['imeta', 'url u', 'm image/png', 'alt a']]
+        machine = [['shirasu', '1'], ['L', 'shirasu.type'], ['l', 'marine', 'shirasu.type']]
+        self.assertEqual(check.shown_tags(shown + machine), shown)
+        self.assertEqual(check.shown_tags(shown), shown)
+        self.assertEqual(check.shown_tags(None), [])
+        # Anything else stays, so the comparison with posting_tags() fails.
+        self.assertEqual(check.shown_tags([*shown, ['x', '1']]), [*shown, ['x', '1']])
+        self.assertEqual(check.shown_tags(machine + shown), machine + shown)
+
+
 class ReleaseImageTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='shirasu-http-release-')
