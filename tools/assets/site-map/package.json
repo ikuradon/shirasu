@@ -3,7 +3,7 @@
   "private": true,
   "description": "Development-only tools for tools/assets/prepare_site_map.py (install with: npm ci --prefix tools/assets/site-map)",
   "dependencies": {
-    "mapshaper": "0.6.121"
+    "mapshaper": "0.8.18"
   },
   "engines": {
     "node": ">=22"
