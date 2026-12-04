@@ -67,6 +67,7 @@
       <div class="activity-head"><span>直近72時間の投稿</span><span id="activity-total" class="muted"></span></div>
       <div class="bars" id="bars"></div>
       <div class="activity-axis"><span>72時間前</span><span>48</span><span>24</span><span>いま</span></div>
+      <p class="activity-note muted" id="activity-note" hidden></p>
     </div>
     <div class="filters">
       <div class="chips" id="chips" role="group" aria-label="種別で絞り込み"></div>
@@ -74,7 +75,7 @@
         <label class="search"><span class="sr">検索</span>
           <input type="search" id="q" placeholder="地域名・本文で検索" autocomplete="off">
         </label>
-        <div class="seg" role="radiogroup" aria-label="訓練・試験">
+        <div class="seg" role="group" aria-label="訓練・試験の表示">
           <button type="button" data-training="all" aria-pressed="true">すべて</button>
           <button type="button" data-training="real" aria-pressed="false">訓練を除く</button>
           <button type="button" data-training="only" aria-pressed="false">訓練のみ</button>
@@ -114,7 +115,7 @@
   </div>
 </footer>
 
-<dialog id="detail" class="detail">
+<dialog id="detail" class="detail" aria-labelledby="detail-title">
   <form method="dialog" class="detail-close"><button aria-label="閉じる">✕</button></form>
   <div id="detail-body"></div>
 </dialog>

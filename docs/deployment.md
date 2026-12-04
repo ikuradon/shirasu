@@ -217,7 +217,8 @@ curl -sS -o /dev/null -D - https://<新しいドメイン>/<保存済みの画�
 ## サイト（shirasu.yabu.me）
 
 紹介・最近の通報・稼働状況・出典と利用条件のページです（[site/](../site/README.md)）。
-静的ファイルだけで、通報と稼働状況はブラウザが`wss://yabu.me`から直接読みます。サーバー側に状態や鍵はありません。
+静的ファイルだけで、通報と稼働状況はブラウザが`wss://yabu.me`から直接読み、ID と署名をブラウザで確かめてから表示します。
+サーバー側に状態や鍵はありません。
 イメージは非rootのnginx（UID 101、ポート8080）で、読み取り専用で動きます。CIはこの条件で起動とヘッダーを確かめます。
 
 GHCRには公開していないので、置き場所で取得したcheckoutからビルドします。
@@ -228,7 +229,7 @@ python3 <checkout>/site/build.py          # licenses/README.md を site/data/lic
 docker build -t shirasu-site:<commit> <checkout>/site
 ```
 
-`/opt/shirasu-site/compose.yaml`の例です。entrypoint・certresolver・networkは既存のTraefikの設定に合わせます。
+`/opt/shirasu-site/compose.yaml`の例です。`<…>`は既存のTraefikの設定（画像サービスのラベル）に合わせます。
 
 ```yaml
 services:
@@ -246,11 +247,14 @@ services:
       traefik.http.routers.shirasu-site.rule: Host(`shirasu.yabu.me`)
       traefik.http.routers.shirasu-site.entrypoints: <websecure>
       traefik.http.routers.shirasu-site.tls: 'true'
+      traefik.http.routers.shirasu-site.tls.certresolver: <certresolver>   # *.yabu.me の証明書を使う既存の設定に合わせる
+      traefik.http.routers.shirasu-site.service: shirasu-site
       traefik.http.services.shirasu-site.loadbalancer.server.port: '8080'
       # 稼働状況のページが読む /healthz/images を、画像サービスの /healthz につなぐ（同じオリジンなのでCORSは不要）
       traefik.http.routers.shirasu-site-images-health.rule: Host(`shirasu.yabu.me`) && Path(`/healthz/images`)
       traefik.http.routers.shirasu-site-images-health.entrypoints: <websecure>
       traefik.http.routers.shirasu-site-images-health.tls: 'true'
+      traefik.http.routers.shirasu-site-images-health.tls.certresolver: <certresolver>
       traefik.http.routers.shirasu-site-images-health.middlewares: shirasu-images-healthz
       traefik.http.middlewares.shirasu-images-healthz.replacepath.path: /healthz
       traefik.http.routers.shirasu-site-images-health.service: <画像サービスのTraefikサービス名>@docker
@@ -263,8 +267,9 @@ networks:
   ほかのパスは画像サービスへ届きません。
 - ヘッダーはイメージ（`site/nginx.conf`）が付けます。Traefik側で重ねる必要はありません。
   - `Cache-Control: public, max-age=300`（全ファイル）。画像サービスの`/healthz`は自分で`no-store`を返します。
-  - `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://shirasu-images.yabu.me https://shirasu-images.vercel.app; connect-src 'self' wss://yabu.me; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
-    （インラインのscript・style属性は使わない。旧画像URLの`shirasu-images.vercel.app`も許可）
+  - `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://shirasu-images.yabu.me https://shirasu-images.vercel.app; connect-src 'self' wss://yabu.me; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+    （インラインのscript・style属性は使わない。`worker-src`は署名検証のWorker。旧画像URLの`shirasu-images.vercel.app`も許可。
+    CIは配信されたヘッダーとこの記載が一致することを確かめます）
   - `X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`
 - Cloudflareのキャッシュ（Cache Rules、ホスト`shirasu.yabu.me`）:
   1. `/healthz/images`は「Bypass cache」。

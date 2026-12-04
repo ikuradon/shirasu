@@ -1,33 +1,32 @@
 import { Relay, bech32, nevent } from './js/relay.js';
-import { renderMarkdown } from './js/markdown.js';
+import { createVerifier } from './js/verifier.js';
+import { wellFormed } from './js/verify.js';
+import {
+  BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets,
+} from './js/model.js';
+import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 
 // ---- settings -------------------------------------------------------------
 const RELAY = 'wss://yabu.me';
-// shirasu@yabu.me (public key only; npub1qzqsm64…)
-const BOT = '00810deaa0cbe5c3aacdf9adae77f44d3c3c3526596c82e7467acf69090bf8b5';
-const REPO = 'https://github.com/ikuradon/shirasu';
 const WEB = 'https://yabu.me';                  // web viewer for "Nostr で開く"
-const STATUS_KIND = 30078;                       // receiver status, see site/README.md
-const STATUS_D = 'shirasu/status';
+const REPO = 'https://github.com/ikuradon/shirasu';
 const IMAGES_HEALTH_URL = '/healthz/images';     // same-origin route to the image service's /healthz
 const PAGE = 30;
 const HOURS = 72;
-const STALE_STATUS_SECONDS = 15 * 60;
-
-// Report families, in the order shown. Keys are the lowercase `t` tag values.
-const TYPES = ['地震', '津波', '南海トラフ', '気象情報', '洪水', '台風', '火山', '降灰', '海上警報',
-  'jアラート', 'lアラート', '自治体情報', '海外災害情報'];
-const TYPE_LABEL = { 'jアラート': 'Jアラート', 'lアラート': 'Lアラート' };
-const label = (t) => TYPE_LABEL[t] || t || 'その他';
+const HISTORY_LIMIT = 1500;
+const HISTORY_TIMEOUT_MS = 15000;
+const LIVE_OVERLAP_SECONDS = 120;                // re-read this much before the newest post on reconnect
 
 // ---- helpers --------------------------------------------------------------
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const now = () => Math.floor(Date.now() / 1000);
 const jst = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const jstTime = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
 const jstFull = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'long', timeStyle: 'medium' });
 function ago(sec) {
-  const d = Math.max(0, now() - sec);
+  const d = now() - sec;
+  if (d < 0) return '端末の時計より先';
   if (d < 60) return 'たった今';
   if (d < 3600) return `${Math.floor(d / 60)}分前`;
   if (d < 86400) return `${Math.floor(d / 3600)}時間前`;
@@ -44,50 +43,39 @@ async function copy(text, msg) {
 }
 const typeColor = (t) => `var(--t-${TYPES.includes(t) ? t : 'other'})`;
 
-// ---- parsing a bot post ---------------------------------------------------
-const LEGACY_ATTRIBUTION = /^出典・利用条件：/;
-function parse(e) {
-  const ts = e.tags.filter((t) => t[0] === 't').map((t) => t[1]);
-  const type = ts.find((t) => t !== 'qzss' && t !== '訓練') || '';
-  const imeta = e.tags.find((t) => t[0] === 'imeta');
-  const im = {};
-  if (imeta) for (const part of imeta.slice(1)) { const i = part.indexOf(' '); im[part.slice(0, i)] = part.slice(i + 1); }
-
-  let text = e.content;
-  let nmea = [];
-  const sep = text.lastIndexOf('\n---\n');
-  if (sep >= 0) {
-    nmea = text.slice(sep + 5).match(/\$QZQSM,[0-9A-Fa-f,]+\*[0-9A-Fa-f]{2}/g) || [];
-    text = text.slice(0, sep);
+/** Re-render a container and give focus back to the element with the same data key. */
+function keepFocus(container, key, fn) {
+  const active = document.activeElement;
+  const value = container.contains(active) ? active.dataset[key] : undefined;
+  fn();
+  if (value !== undefined) {
+    const el = [...container.querySelectorAll(`[data-${key}]`)].find((x) => x.dataset[key] === value);
+    if (el) el.focus({ preventScroll: true });
   }
-  let lines = text.split('\n');
-  if (im.url && lines[0].trim() === im.url) lines = lines.slice(1);
-  lines = lines.filter((l) => !/^(#\S+\s*)+$/.test(l.trim()) && !LEGACY_ATTRIBUTION.test(l.trim()));
-  const body = lines.join('\n').trim();
-  const bodyLines = body.split('\n').filter((l) => l.trim());
-  return {
-    id: e.id, created_at: e.created_at, type, training: ts.includes('訓練'),
-    image: im.url || '', alt: im.alt || '', body,
-    title: bodyLines[0] || '(本文なし)',
-    rest: body.slice(body.indexOf(bodyLines[0] || '') + (bodyLines[0] || '').length).trim(),
-    snippet: bodyLines.slice(1).join(' ').replace(/\s+/g, ' ').slice(0, 160),
-    nmea, search: (body + ' ' + label(type)).toLowerCase(),
-  };
 }
 
 // ---- state ----------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 const state = {
-  events: new Map(),
+  events: new Map(),       // verified posts by id
+  checking: new Map(),     // id -> event being verified now (an identical copy is not checked twice)
+  rejected: 0,
   types: new Set((params.get('type') || '').split(',').filter(Boolean)),
-  training: params.get('training') || 'all',
+  training: ['all', 'real', 'only'].includes(params.get('training')) ? params.get('training') : 'all',
   q: params.get('q') || '',
-  hour: null,         // index into the activity bars, or null
+  bucket: null,            // index into the activity bars, or null
+  bucketSize: 1,           // hours per bar (3 on narrow screens)
   shown: PAGE,
   oldest: Infinity,
-  loading: false,
+  newest: 0,
+  history: 'loading',      // loading | done | timeout | closed
+  historyCount: 0,
+  truncated: false,        // the relay's limit cut the 72-hour history
+  olderLoading: false,
+  olderError: '',
   exhausted: false,
 };
+const freshIds = new Set();
 
 function saveUrl() {
   const p = new URLSearchParams(location.search);
@@ -98,17 +86,18 @@ function saveUrl() {
   history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash);
 }
 
-const sorted = () => [...state.events.values()].sort((a, b) => b.created_at - a.created_at);
-function hourWindow(i) {
-  const end = Math.ceil(now() / 3600) * 3600 - (HOURS - 1 - i) * 3600;
-  return [end - 3600, end];
-}
-function matches(r, { ignoreType = false, ignoreHour = false } = {}) {
+const sorted = () => [...state.events.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
+const bars = () => buckets([...state.events.values()].filter((r) => matches(r, { ignoreBucket: true })).map((r) => r.created_at), now(),
+  { hours: HOURS, size: state.bucketSize, coveredSince: state.truncated ? state.oldest : null });
+function matches(r, { ignoreType = false, ignoreBucket = false } = {}) {
   if (!ignoreType && state.types.size && !state.types.has(r.type)) return false;
   if (state.training === 'real' && r.training) return false;
   if (state.training === 'only' && !r.training) return false;
   if (state.q && !state.q.toLowerCase().split(/\s+/).every((w) => r.search.includes(w))) return false;
-  if (!ignoreHour && state.hour !== null) { const [a, b] = hourWindow(state.hour); if (r.created_at < a || r.created_at >= b) return false; }
+  if (!ignoreBucket && state.bucket !== null) {
+    const b = bars()[state.bucket];
+    if (!b || r.created_at < b.from || r.created_at >= b.to) return false;
+  }
   return true;
 }
 
@@ -119,21 +108,25 @@ function renderChips() {
   const present = TYPES.filter((t) => counts[t] || state.types.has(t));
   const extra = Object.keys(counts).filter((t) => !TYPES.includes(t));
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  $('#chips').innerHTML =
-    `<button type="button" class="chip all" data-type="" aria-pressed="${!state.types.size}">すべて <span class="n">${total}</span></button>` +
-    [...present, ...extra].map((t) => `<button type="button" class="chip" data-type="${esc(t)}" aria-pressed="${state.types.has(t)}">${esc(label(t))} <span class="n">${counts[t] || 0}</span></button>`).join('');
-  // Colors go through CSSOM: the CSP has no 'unsafe-inline' for style attributes.
-  for (const b of $('#chips').querySelectorAll('.chip[data-type]:not(.all)')) b.style.setProperty('--c', typeColor(b.dataset.type));
+  const el = $('#chips');
+  keepFocus(el, 'type', () => {
+    el.innerHTML =
+      `<button type="button" class="chip all" data-type="" aria-pressed="${!state.types.size}">すべて <span class="n">${total}</span></button>` +
+      [...present, ...extra].map((t) => `<button type="button" class="chip" data-type="${esc(t)}" aria-pressed="${state.types.has(t)}">${esc(label(t))} <span class="n">${counts[t] || 0}</span></button>`).join('');
+    // Colors go through CSSOM: the CSP has no 'unsafe-inline' for style attributes.
+    for (const b of el.querySelectorAll('.chip:not(.all)')) b.style.setProperty('--c', typeColor(b.dataset.type));
+  });
 }
 
-function card(r, isNew) {
+function card(r) {
   const li = document.createElement('li');
-  li.className = 'card' + (isNew ? ' new' : '');
+  li.className = 'card' + (freshIds.has(r.id) ? ' new' : '');
   li.style.setProperty('--c', typeColor(r.type));
   li.tabIndex = 0;
   li.dataset.id = r.id;
+  li.setAttribute('aria-label', `${label(r.type)} ${r.title}`);
   li.innerHTML = `
-    <div class="thumb">${r.image ? `<img loading="lazy" decoding="async" alt="${esc(r.alt)}" src="${esc(r.image)}">` : '<span class="noimg">画像なし</span>'}</div>
+    <div class="thumb">${r.image ? `<img loading="lazy" decoding="async" alt="" src="${esc(r.image)}">` : '<span class="noimg">画像なし</span>'}</div>
     <div class="card-body">
       <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}
         <time class="time" datetime="${new Date(r.created_at * 1000).toISOString()}" title="${esc(jstFull.format(r.created_at * 1000))}">${jst.format(r.created_at * 1000)}・${ago(r.created_at)}</time></div>
@@ -148,39 +141,65 @@ function card(r, isNew) {
   return li;
 }
 
-let freshIds = new Set();
+const skeletons = () => Array.from({ length: 6 }, () => '<li class="skeleton" aria-hidden="true"></li>').join('');
+const HISTORY_ERROR = {
+  timeout: 'リレーから応答がありません。接続が戻ると自動で読み込みます。',
+  closed: 'リレーが読み込みを断りました。しばらくしてから再読み込みしてください。',
+};
+
 function renderList() {
   const all = sorted().filter((r) => matches(r));
   const list = $('#cards');
-  list.replaceChildren(...all.slice(0, state.shown).map((r) => card(r, freshIds.has(r.id))));
-  freshIds = new Set();
-  if (!all.length) list.innerHTML = state.loading ? skeletons() : '<li class="empty">条件に合う通報はありません</li>';
-  const hourNote = state.hour !== null ? `（${jst.format(hourWindow(state.hour)[0] * 1000)}台）` : '';
+  keepFocus(list, 'id', () => {
+    list.replaceChildren(...all.slice(0, state.shown).map(card));
+    if (!all.length) {
+      list.innerHTML = state.history === 'loading' ? skeletons()
+        : `<li class="empty">${esc(HISTORY_ERROR[state.history] && !state.events.size ? HISTORY_ERROR[state.history] : '条件に合う通報はありません')}</li>`;
+    }
+  });
+  freshIds.clear();
+  const b = state.bucket !== null ? bars()[state.bucket] : null;
+  const bucketNote = b ? `（${jst.format(b.from * 1000)}〜${jstTime.format(b.to * 1000)}）` : '';
+  const rejected = state.rejected ? ` ・ 署名を確認できず除外 ${state.rejected}件` : '';
   $('#result-count').textContent = state.events.size
-    ? `${all.length}件${hourNote}を表示中 ・ 読み込み済み ${state.events.size}件（${jst.format(state.oldest * 1000)}以降）` : '';
-  $('#more').hidden = state.exhausted && all.length <= state.shown;
+    ? `${all.length}件${bucketNote}を表示中 ・ 読み込み済み ${state.events.size}件（${jst.format(state.oldest * 1000)}以降）${rejected}` : rejected.replace(' ・ ', '');
+  const more = $('#more');
+  more.hidden = state.exhausted && all.length <= state.shown;
+  more.disabled = state.olderLoading;
+  more.textContent = state.olderLoading ? '読み込み中…' : state.olderError ? `${state.olderError}もう一度読み込む` : 'さらに読み込む';
   renderChips();
 }
-const skeletons = () => Array.from({ length: 6 }, () => '<li class="skeleton"></li>').join('');
 
 function renderActivity() {
-  const buckets = new Array(HOURS).fill(0);
-  const [start] = hourWindow(0);
-  for (const r of state.events.values()) {
-    const i = Math.floor((r.created_at - start) / 3600);
-    if (i >= 0 && i < HOURS && matches(r, { ignoreHour: true })) buckets[i] += 1;
-  }
-  const max = Math.max(1, ...buckets);
-  $('#bars').innerHTML = buckets.map((n, i) => {
-    const [a] = hourWindow(i);
-    const h = n ? Math.max(8, Math.round((n / max) * 100)) : 4;
-    return `<button type="button" class="${n ? 'has' : ''}" data-h="${h}" data-hour="${i}" aria-pressed="${state.hour === i}" title="${jst.format(a * 1000)}台: ${n}件" aria-label="${jst.format(a * 1000)}台 ${n}件"></button>`;
-  }).join('');
-  for (const b of $('#bars').children) b.style.height = `${b.dataset.h}%`;
-  $('#activity-total').textContent = `${buckets.reduce((a, b) => a + b, 0)}件・棒を押すとその時間だけ表示`;
+  const bs = bars();
+  if (state.bucket !== null && (state.bucket >= bs.length || bs[state.bucket].gap)) state.bucket = null;
+  const max = Math.max(1, ...bs.map((b) => b.count));
+  const el = $('#bars');
+  keepFocus(el, 'b', () => {
+    el.innerHTML = bs.map((b, i) => {
+      const when = `${jst.format(b.from * 1000)}〜${jstTime.format(b.to * 1000)}`;
+      const text = b.gap ? `${when}: 未取得` : `${when}: ${b.count}件`;
+      return `<button type="button" class="${b.count ? 'has' : ''}${b.gap ? ' gap' : ''}" data-b="${i}" aria-pressed="${state.bucket === i}"${b.gap ? ' disabled' : ''} title="${text}" aria-label="${text}"><span></span></button>`;
+    }).join('');
+    // Bar heights through CSSOM (CSP). The button is the full height, so the tap target is too.
+    el.querySelectorAll('button').forEach((btn, i) => {
+      const n = bs[i].count;
+      btn.firstChild.style.height = `${bs[i].gap ? 100 : n ? Math.max(8, Math.round((n / max) * 100)) : 4}%`;
+    });
+  });
+  const total = bs.reduce((a, b) => a + b.count, 0);
+  $('#activity-total').textContent = `${total}件・棒で${state.bucketSize}時間ごとに絞り込み`;
+  const note = $('#activity-note');
+  note.hidden = !state.truncated;
+  if (state.truncated) note.textContent = `件数が多いため、${jst.format(state.oldest * 1000)}より前は読み込んでいません（斜線の棒）。`;
 }
 
-const render = () => { renderList(); renderActivity(); };
+let renderQueued = false;
+function render() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; renderList(); renderActivity(); renderStatus(); });
+}
 
 // ---- detail dialog ---------------------------------------------------------
 function openDetail(id) {
@@ -190,12 +209,13 @@ function openDetail(id) {
   const ne = nevent(r.id, RELAY, BOT);
   const d = $('#detail');
   d.style.setProperty('--c', typeColor(r.type));
+  // r.image is already limited to https URLs of the image service (model.safeImage).
   $('#detail-body').innerHTML = `
-    ${r.image ? `<a class="detail-img" href="${esc(r.image)}" target="_blank" rel="noopener"><img src="${esc(r.image)}" alt="${esc(r.alt)}"></a>` : ''}
+    ${r.image ? `<a class="detail-img" href="${esc(r.image)}" target="_blank" rel="noopener noreferrer"><img src="${esc(r.image)}" alt="${esc(r.alt)}"></a>` : ''}
     <div class="detail-main">
       <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}
         <span class="time at">投稿 ${esc(jstFull.format(r.created_at * 1000))}（${ago(r.created_at)}）</span></div>
-      <h3>${esc(r.title)}</h3>
+      <h3 id="detail-title">${esc(r.title)}</h3>
       ${r.rest ? `<pre>${esc(r.rest)}</pre>` : ''}
       ${r.nmea.length ? `<details class="nmea"><summary>受信した電文（NMEA ${r.nmea.length}件）</summary>${r.nmea.map(esc).join('<br>')}</details>` : ''}
       <div class="detail-actions">
@@ -203,7 +223,7 @@ function openDetail(id) {
         <a class="btn" href="nostr:${ne}">アプリで開く</a>
         <button class="btn" type="button" data-copy="${esc(r.body)}">本文をコピー</button>
         ${r.nmea.length ? `<button class="btn" type="button" data-copy="${esc(r.nmea.join('\n'))}">NMEA をコピー</button>` : ''}
-        <button class="btn ghost" type="button" data-copy="${location.origin + location.pathname}#${note}">リンクをコピー</button>
+        <button class="btn ghost" type="button" data-copy="${esc(location.origin + location.pathname)}#${note}">リンクをコピー</button>
       </div>
     </div>`;
   if (location.hash !== '#' + note) history.replaceState(null, '', location.pathname + location.search + '#' + note);
@@ -217,55 +237,121 @@ $('#detail').addEventListener('click', (ev) => {
   const c = ev.target.closest('[data-copy]');
   if (c) copy(c.dataset.copy, 'コピーしました');
 });
+let deepLink = location.hash.startsWith('#note1') ? location.hash.slice(1) : '';
+function openDeepLink() {
+  if (!deepLink) return;
+  const r = [...state.events.values()].find((x) => bech32('note', x.id) === deepLink);
+  if (r) { deepLink = ''; openDetail(r.id); }
+}
 
 // ---- loading from the relay -------------------------------------------------
-const relay = new Relay(RELAY, {
-  onState(s) {
-    const el = $('#live');
-    el.dataset.state = s;
-    el.lastElementChild.textContent = { connecting: '接続中…', live: `${RELAY.replace('wss://', '')} からライブ受信中`, error: '再接続しています…' }[s];
-  },
-});
+const verify = createVerifier();
+let liveNote = '';
+const LIVE_TEXT = { connecting: '接続中…', live: `${RELAY.replace('wss://', '')} からライブ受信中`, error: '再接続しています…' };
+let relayState = 'connecting';
+function renderLive() {
+  const el = $('#live');
+  el.dataset.state = liveNote ? 'error' : relayState;
+  el.lastElementChild.textContent = liveNote || LIVE_TEXT[relayState];
+}
+const relay = new Relay(RELAY, { onState(s) { relayState = s; renderLive(); } });
 
-function add(events, { fresh = false } = {}) {
-  let added = 0;
-  for (const e of events) {
-    if (e.pubkey !== BOT || e.kind !== 1 || state.events.has(e.id)) continue;
-    const r = parse(e);
-    state.events.set(e.id, r);
-    state.oldest = Math.min(state.oldest, e.created_at);
-    if (fresh) freshIds.add(e.id);
-    added += 1;
+const sameEvent = (a, b) => a.sig === b.sig && a.content === b.content && a.created_at === b.created_at;
+const inFlight = new Set();
+/** Promise that settles when every post received so far has been checked. */
+const settled = () => Promise.all([...inFlight]);
+
+/**
+ * Verify and add one post. Only a verified post claims its id: a forged copy that reuses
+ * a real id is rejected without hiding the real one, which may arrive later.
+ */
+function ingest(e, opts) {
+  const p = ingestOne(e, opts);
+  inFlight.add(p);
+  p.finally(() => inFlight.delete(p));
+  return p;
+}
+async function ingestOne(e, { live = false } = {}) {
+  if (!wellFormed(e) || e.pubkey !== BOT || e.kind !== 1 || state.events.has(e.id)) return false;
+  const other = state.checking.get(e.id);
+  if (other && sameEvent(other, e)) return false;
+  state.checking.set(e.id, e);
+  const ok = await verify(e);
+  if (state.checking.get(e.id) === e) state.checking.delete(e.id);
+  if (!ok) { state.rejected += 1; render(); return false; }
+  if (state.events.has(e.id)) return false;
+  const r = parse(e);
+  state.events.set(r.id, r);
+  state.oldest = Math.min(state.oldest, r.created_at);
+  state.newest = Math.max(state.newest, r.created_at);
+  if (live) { freshIds.add(r.id); toast(`新しい通報: ${label(r.type)}`); }
+  render();
+  openDeepLink();
+  return true;
+}
+
+// One subscription for history and live posts, so nothing published while the history
+// loads is missed. After the first EOSE (and on every reconnect) the filter starts
+// a little before the newest post seen, and duplicates are dropped by id.
+function postsFilter() {
+  if (state.history !== 'done') {
+    return [{ kinds: [1], authors: [BOT], since: now() - HOURS * 3600, limit: HISTORY_LIMIT }];
   }
-  return added;
+  const since = Math.max(now() - HOURS * 3600, (state.newest || now()) - LIVE_OVERLAP_SECONDS);
+  return [{ kinds: [1], authors: [BOT], since }];
+}
+let historyTimer;
+function startPosts() {
+  state.historyCount = 0;
+  if (state.history !== 'done') state.history = 'loading';
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(() => { if (state.history === 'loading') { state.history = 'timeout'; render(); } }, HISTORY_TIMEOUT_MS);
+  relay.sub(postsFilter, {
+    onEvent(e) {
+      const live = state.history === 'done';
+      if (!live) state.historyCount += 1;
+      ingest(e, { live });
+    },
+    async onEose() {
+      if (state.history === 'done') return;
+      clearTimeout(historyTimer);
+      await settled();                       // decide on the checked history, not on what is still being verified
+      if (state.history === 'done') return;
+      state.truncated = state.historyCount >= HISTORY_LIMIT;
+      state.history = 'done';
+      liveNote = '';
+      renderLive();
+      render();
+      if (state.events.size < PAGE) loadOlder(PAGE);
+    },
+    onClosed(reason) {
+      // The relay ended the subscription: say so, and ask again later.
+      liveNote = `リレーが購読を終了しました${reason ? `（${reason}）` : ''}。再試行します…`;
+      if (state.history !== 'done') state.history = 'closed';
+      clearTimeout(historyTimer);
+      renderLive();
+      render();
+      setTimeout(() => { liveNote = ''; renderLive(); startPosts(); }, 30000);
+    },
+    onDisconnect() { if (state.history !== 'done') state.historyCount = 0; },
+  });
 }
 
 async function loadOlder(limit = 100) {
-  if (state.loading || state.exhausted) return;
-  state.loading = true;
-  const until = Number.isFinite(state.oldest) ? state.oldest - 1 : undefined;
-  const got = await relay.fetch([{ kinds: [1], authors: [BOT], limit, ...(until ? { until } : {}) }]);
-  if (!add(got)) state.exhausted = true;
-  state.loading = false;
-}
-
-async function start() {
-  state.loading = true;
-  renderList();
-  const since = now() - HOURS * 3600;
-  const got = await relay.fetch([{ kinds: [1], authors: [BOT], since, limit: 1500 }], 12000);
-  add(got);
-  state.loading = false;
-  if (state.events.size < PAGE) await loadOlder(PAGE);
+  if (state.olderLoading || state.exhausted) return;
+  state.olderLoading = true;
+  state.olderError = '';
   render();
-  renderStatus();
-  if (location.hash.startsWith('#note1')) {
-    const r = [...state.events.values()].find((x) => bech32('note', x.id) === location.hash.slice(1));
-    if (r) openDetail(r.id);
-  }
-  relay.sub([{ kinds: [1], authors: [BOT], since: now() }], {
-    onEvent(e) { if (add([e], { fresh: true })) { render(); renderStatus(); toast(`新しい通報: ${label(parse(e).type)}`); } },
-  });
+  // until is inclusive: posts sharing the oldest second are fetched again and dropped by id.
+  const until = Number.isFinite(state.oldest) ? state.oldest : now();
+  const { events, end } = await relay.fetch([{ kinds: [1], authors: [BOT], limit, until }]);
+  const results = await Promise.all(events.map((e) => ingest(e)));
+  await settled();
+  const added = results.filter(Boolean).length;
+  if (end !== 'eose') state.olderError = '読み込めませんでした。';
+  else if (!added) state.exhausted = true;
+  state.olderLoading = false;
+  render();
 }
 
 // ---- interactions -----------------------------------------------------------
@@ -279,9 +365,9 @@ $('#chips').addEventListener('click', (ev) => {
 });
 $('#bars').addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
-  if (!b) return;
-  const i = Number(b.dataset.hour);
-  state.hour = state.hour === i ? null : i;
+  if (!b || b.disabled) return;
+  const i = Number(b.dataset.b);
+  state.bucket = state.bucket === i ? null : i;
   state.shown = PAGE; render();
 });
 document.querySelectorAll('[data-training]').forEach((b) => {
@@ -302,15 +388,14 @@ $('#cards').addEventListener('keydown', (ev) => {
 });
 $('#more').addEventListener('click', async () => {
   state.shown += PAGE;
-  if (sorted().filter((r) => matches(r)).length < state.shown) {
-    $('#more').textContent = '読み込み中…';
-    await loadOlder();
-    $('#more').textContent = 'さらに読み込む';
-  }
+  if (sorted().filter((r) => matches(r)).length < state.shown) await loadOlder();
   render();
 });
 $('#copy-npub').addEventListener('click', () => copy(bech32('npub', BOT), '公開鍵（npub）をコピーしました'));
-setInterval(() => { renderActivity(); renderStatus(); }, 60000);
+// Narrow screens get 3-hour bars, so each one is wide enough to tap.
+const narrow = matchMedia('(max-width: 600px)');
+narrow.addEventListener('change', () => { state.bucketSize = narrow.matches ? 3 : 1; state.bucket = null; render(); });
+setInterval(render, 60000);
 
 // ---- theme ------------------------------------------------------------------
 const THEMES = ['auto', 'light', 'dark'];
@@ -327,67 +412,63 @@ $('#theme-btn').addEventListener('click', () => {
 });
 
 // ---- status -----------------------------------------------------------------
-// The receiver publishes a replaceable event every 5 minutes (kind 30078,
-// d=shirasu/status). Its content is only: state, the last receipt (unix seconds,
-// whole minutes), the number of signed posts waiting, and the version.
-let status = null;        // { state, last_received_at, pending, version, updated_at, sample }
-let imagesOk = null;
-const STATES = ['ok', 'degraded', 'down'];
+// The receiver publishes a replaceable event every 5 minutes (kind 30078, d=shirasu/status);
+// see site/README.md. Only verified events count, and none dated too far ahead of this device.
+let status = null;
+let images = { state: 'unknown', checked: 0 };
 
-function takeStatus(e) {
-  if (e.pubkey !== BOT || e.kind !== STATUS_KIND) return;
-  if (!e.tags.some((t) => t[0] === 'd' && t[1] === STATUS_D)) return;
-  if (status && !status.sample && status.updated_at >= e.created_at) return;
-  let c;
-  try { c = JSON.parse(e.content); } catch { return; }
-  if (!c || !STATES.includes(c.state)) return;
-  status = {
-    state: c.state,
-    last_received_at: Number.isFinite(c.last_received_at) ? c.last_received_at : null,
-    pending: Number.isInteger(c.pending) ? c.pending : null,
-    version: typeof c.version === 'string' ? c.version.slice(0, 32) : '',
-    updated_at: e.created_at,
-  };
-  renderStatus();
+async function takeStatus(e) {
+  if (!wellFormed(e)) return;
+  const s = statusFrom(e, now());
+  if (!s || (status && !status.sample && status.updated_at >= s.updated_at)) return;
+  if (!(await verify(e))) return;
+  if (!status || status.sample || s.updated_at > status.updated_at) { status = s; render(); }
 }
 
-function loadStatus() {
+async function checkImages() {
+  // 200 ok, 503 down (the image service's own answer); anything else means the route is missing: unknown.
+  try {
+    const res = await fetch(IMAGES_HEALTH_URL, { cache: 'no-store' });
+    images = { state: res.ok ? 'ok' : res.status === 503 ? 'down' : 'unknown', checked: now() };
+  } catch {
+    images = { state: 'unknown', checked: now() };
+  }
+  render();
+}
+
+function startStatus() {
   if (params.get('status') === 'sample') {
     // Preview only (?status=sample): what the section looks like once the receiver publishes.
     const t = now() - 120;
     status = { state: 'ok', last_received_at: t - (t % 60), pending: 0, version: 'r8', updated_at: t, sample: true };
-  } else {
-    relay.sub([{ kinds: [STATUS_KIND], authors: [BOT], '#d': [STATUS_D], limit: 1 }], { onEvent: takeStatus });
+    images = { state: 'ok', checked: now() };
+    return;
   }
-  // 200 ok, 503 down (the image service's own answer); anything else means the route is missing: unknown.
-  if (status?.sample) imagesOk = true;
-  else fetch(IMAGES_HEALTH_URL, { cache: 'no-store' })
-    .then((res) => { imagesOk = res.ok ? true : res.status === 503 ? false : null; }, () => { imagesOk = null; })
-    .finally(renderStatus);
-  renderStatus();
+  relay.sub([{ kinds: [STATUS_KIND], authors: [BOT], '#d': [STATUS_D], limit: 1 }], {
+    onEvent: takeStatus,
+    onClosed: () => setTimeout(subscribeStatus, 60000),
+  });
 }
+function subscribeStatus() { startStatus(); }
 
 const STATE_LABEL = { ok: '正常', degraded: '一部に問題', down: '停止中', unknown: '不明' };
 function renderStatus() {
-  const stale = !status || now() - status.updated_at > STALE_STATUS_SECONDS;
-  const overall = stale ? 'unknown' : status.state;
+  const overall = overallState(status, now());
+  const fresh = overall !== 'unknown';
   const last = sorted()[0];
-  const badge = $('#status-badge');
-  badge.hidden = !status?.sample;
-  badge.textContent = '見本データ';
+  $('#status-badge').hidden = !status?.sample;
+  $('#status-badge').textContent = '見本データ';
   const note = !status ? '受信機からの状態はまだ届いていません'
-    : stale ? '受信機からの状態が15分以上届いていません'
+    : !fresh ? '受信機からの状態が15分以上届いていません（この端末の時計で判定）'
     : { ok: 'みちびきの電文を受信し、Nostr へ配信しています', degraded: '受信または配信に遅れが出ています', down: '受信または配信が止まっています' }[overall];
   $('#status-overall').className = `status-overall st-${overall}`;
   $('#status-overall').innerHTML = `<span class="dot"></span><div><b>${STATE_LABEL[overall]}</b>
       <div class="muted note">${esc(note)}</div></div>
     <div class="sub">状態の更新: ${status ? ago(status.updated_at) : '—'}${status?.sample ? '（見本）' : ''}<br>版: ${esc(status?.version || '—')}</div>`;
-  const images = imagesOk === null ? 'unknown' : imagesOk ? 'ok' : 'down';
-  const s = stale ? 'unknown' : status.state;
   const items = [
-    ['受信機', s, status?.last_received_at ? `最終受信 ${ago(status.last_received_at)}` : '—', 'みちびきの電文を最後に受信した時刻'],
-    ['配信待ち', stale ? 'unknown' : status.pending ? 'degraded' : 'ok', status?.pending ?? '—', '署名済みで未送信の投稿（件）'],
-    ['画像サービス', images, STATE_LABEL[images], 'shirasu-images.yabu.me'],
+    ['受信機', overall, fresh && status.last_received_at ? `最終受信 ${ago(status.last_received_at)}` : '—', 'みちびきの電文を最後に受信した時刻'],
+    ['配信待ち', !fresh || status.pending === null ? 'unknown' : status.pending ? 'degraded' : 'ok', fresh && status.pending !== null ? status.pending : '—', '署名済みで未送信の投稿（件）'],
+    ['画像サービス', images.state, STATE_LABEL[images.state], images.checked ? `確認 ${jstTime.format(images.checked * 1000)}・1分ごと` : 'shirasu-images.yabu.me'],
     ['最終投稿', last ? 'ok' : 'unknown', last ? ago(last.created_at) : '—', last ? `${label(last.type)}・リレーから取得` : 'リレーから取得'],
   ];
   $('#status-grid').innerHTML = items.map(([k, st, v, h]) =>
@@ -400,8 +481,7 @@ async function loadLicenses() {
     const res = await fetch('data/licenses.md');
     if (!res.ok) throw new Error(res.status);
     const { html, headings } = renderMarkdown(await res.text(), {
-      // Relative links in licenses/README.md point inside the repository.
-      resolveLink: (u) => /^(https?:|#|mailto:)/.test(u) ? u : `${REPO}/blob/main/${new URL(u, 'https://x/licenses/').pathname.slice(1)}`,
+      resolveLink: repoLinkResolver(REPO),
     });
     $('#lic-body').innerHTML = html;
     $('#lic-toc').innerHTML = headings.filter((h) => h.level === 2).map((h) => `<a href="#${h.id}">${esc(h.text)}</a>`).join('');
@@ -410,6 +490,9 @@ async function loadLicenses() {
   }
 }
 
+state.bucketSize = narrow.matches ? 3 : 1;
 loadLicenses();
-loadStatus();
-start();
+startStatus();
+if (params.get('status') !== 'sample') { checkImages(); setInterval(checkImages, 60000); }
+startPosts();
+render();

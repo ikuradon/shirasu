@@ -1,5 +1,8 @@
-// Small Markdown renderer for licenses/README.md: headings, paragraphs,
+// Small Markdown renderer for licenses/README.md only: headings, paragraphs,
 // lists, GFM tables, links, inline code and bold. Everything is escaped first.
+// It is not a general Markdown parser on purpose (no HTML, images or nesting);
+// site/tests checks that the real licenses/README.md renders fully. If that file
+// starts to need more, extend the tests first, or render it at build time instead.
 
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -54,4 +57,9 @@ export function renderMarkdown(src, { resolveLink = (u) => u } = {}) {
   }
   flush();
   return { html: out.join('\n'), headings };
+}
+
+/** Link resolver for licenses/README.md: relative links point into the repository on GitHub. */
+export function repoLinkResolver(repo) {
+  return (u) => /^(https?:|#)/.test(u) ? u : `${repo}/blob/main/${new URL(u, 'https://x/licenses/').pathname.slice(1)}`;
 }
