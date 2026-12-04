@@ -16,6 +16,8 @@ PIXEL_TOLERANCE = 2
 def frames(path: Path) -> list[Image.Image]:
     with Image.open(path) as image:
         if path.suffix == '.ico':
+            if set(image.ico.sizes()) != {(s, s) for s in brand.ICO_SIZES}:
+                raise AssertionError(f'{path.name}: frame sizes {sorted(image.ico.sizes())}')
             return [image.ico.getimage((s, s)).convert('RGBA') for s in brand.ICO_SIZES]
         return [image.convert('RGBA')]
 
@@ -40,7 +42,7 @@ class BrandAssetsTests(unittest.TestCase):
     def test_svg_files_match_byte_for_byte(self):
         for path in sorted(self.built.glob('*.svg')):
             with self.subTest(path.name):
-                self.assertEqual((brand.OUTPUT / path.name).read_text(), path.read_text())
+                self.assertEqual((brand.OUTPUT / path.name).read_bytes(), path.read_bytes())
 
     def test_raster_files_match_pixel_for_pixel(self):
         for path in sorted([*self.built.glob('*.png'), *self.built.glob('*.ico')]):

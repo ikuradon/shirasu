@@ -13,6 +13,7 @@ and compares.
 import argparse
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import partial
 import math
 from pathlib import Path
 
@@ -199,21 +200,23 @@ class Variant:
 
 DARK = {'main': IVORY, 'accent': AMBER, 'bg': NAVY}
 LIGHT = {'main': NAVY, 'accent': AMBER_ON_LIGHT}
+FIT_LOGO = partial(fit_box, size=512, margin=0.04)
+FIT_ROUND = partial(fit_circle, size=512, radius=0.86)
 
 VARIANTS = {
     v.name: v
     for v in (
-        Variant('logo', mark_full, {'main': IVORY, 'accent': AMBER}, lambda s: fit_box(s, 512, 0.04)),
-        Variant('logo-on-light', mark_full, LIGHT, lambda s: fit_box(s, 512, 0.04)),
-        Variant('logo-mono', mark_full, {'main': BLACK, 'accent': BLACK}, lambda s: fit_box(s, 512, 0.04)),
-        Variant('logo-mono-white', mark_full, {'main': WHITE, 'accent': WHITE}, lambda s: fit_box(s, 512, 0.04)),
-        Variant('icon', mark_full, DARK, lambda s: fit_circle(s, 512, 0.86), background='square'),
-        Variant('logo-small', mark_small, DARK, lambda s: fit_box(s, 512, 0.10), background='rounded'),
+        Variant('logo', mark_full, {'main': IVORY, 'accent': AMBER}, FIT_LOGO),
+        Variant('logo-on-light', mark_full, LIGHT, FIT_LOGO),
+        Variant('logo-mono', mark_full, {'main': BLACK, 'accent': BLACK}, FIT_LOGO),
+        Variant('logo-mono-white', mark_full, {'main': WHITE, 'accent': WHITE}, FIT_LOGO),
+        Variant('icon', mark_full, DARK, FIT_ROUND, background='square'),
+        Variant('logo-small', mark_small, DARK, partial(fit_box, size=512, margin=0.10), background='rounded'),
         Variant(
             'watermark',
             mark_full,
             DARK,
-            lambda s: fit_circle(s, 512, 0.86),
+            FIT_ROUND,
             background='disc',
             opacity=WATERMARK_OPACITY,
         ),
@@ -313,7 +316,7 @@ def build(output: Path) -> list[Path]:
     written = []
     for name, variant in VARIANTS.items():
         path = output / f'{name}.svg'
-        path.write_text(svg(variant))
+        path.write_text(svg(variant), encoding='utf-8', newline='\n')
         written.append(path)
     images = {}
     for name, (variant, size) in PNGS.items():
@@ -325,7 +328,7 @@ def build(output: Path) -> list[Path]:
         written.append(output / name)
     frames = [raster(VARIANTS['logo-small'], s) for s in ICO_SIZES]
     frames[-1].save(output / 'favicon.ico', sizes=[(s, s) for s in ICO_SIZES], append_images=frames[:-1])
-    (output / 'favicon.svg').write_text(svg(VARIANTS['logo-small']))
+    (output / 'favicon.svg').write_text(svg(VARIANTS['logo-small']), encoding='utf-8', newline='\n')
     overview(images).save(output / 'overview.png', optimize=True)
     written += [output / 'favicon.ico', output / 'favicon.svg', output / 'overview.png']
     return written
