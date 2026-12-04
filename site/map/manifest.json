@@ -9,11 +9,11 @@
       "city": 7,
       "weather": 6,
       "flood": 12
-    }
+    },
+    "flood": false
   },
   "sources": {
     "vendor/jma/preview/dcx_wards.geojson.zlib": "0f84cbb014b3a9585c898c86be72505c0d2b29191b6647a19ffefc3c0285388b",
-    "vendor/jma/preview/flood.geojson.zlib": "f7035fe8489e5d0b68baeb2ba3add5562d351413af8c5fdf436ef45c8fb55718",
     "vendor/jma/preview/municipalities.geojson.zlib": "5cdbc80c6a72a38472458a9b5c9da80583e6fe13512e90bf648f2ef7fe8a0f60",
     "vendor/jma/v2/groups.json": "c3ac70f722e296f7d0d16f1d252048f444314f3a47e5fdf249d86cc3adb89100",
     "vendor/jma/v2/marine.geojson": "e1822013968c537f09b368fad2cbee4bf569c03be30e8d5b3a8de441805310e7",
@@ -42,7 +42,6 @@
     "weather": 67,
     "marine": 37,
     "tsunami": 66,
-    "flood": 338,
     "municipalities": 1745,
     "wards": 171
   },
@@ -238,10 +237,6 @@
     "city/47.json": {
       "sha256": "61e827388020120b6b1c82fde448cc81ddbf5d33ac8a526ac0d460f5fe137cdc",
       "bytes": 11350
-    },
-    "flood.json": {
-      "sha256": "b6d4705b720e64a328a5811acc2c523aeed3178349aa9307bb463161ed594c0a",
-      "bytes": 98452
     },
     "groups.json": {
       "sha256": "208cc0ded4e347809d91a7c62e534ead61e94fe0393ea457c415b6560f88cc53",
