@@ -449,3 +449,31 @@ test('older pages: only a short EOSE page is the end', () => {
     assert.deepEqual(nextPage({ until, limit: 3, end, times: [] }), { until, done: false, error: true });
   }
 });
+
+test('paging back through a relay that caps limit at 500 (strfry) reads every post', () => {
+  // 1700 posts, newest first; 300 of them share one second across a page boundary.
+  const posts = [];
+  let t = 2_000_000;
+  for (let i = 0; i < 1700; i++) {
+    if (i < 400 || i >= 700) t -= 7;
+    posts.push({ id: `p${i}`, created_at: t });
+  }
+  const strfry = ({ until, limit }) => posts.filter((p) => p.created_at <= until).slice(0, Math.min(limit, 500));
+  const seen = new Set();
+  let until = posts[0].created_at;
+  let pages = 0;
+  for (;;) {
+    const got = strfry({ until, limit: 500 });
+    got.forEach((p) => seen.add(p.id));
+    const page = nextPage({ until, limit: 500, end: 'eose', times: got.map((p) => p.created_at) });
+    pages += 1;
+    if (page.done) break;
+    until = page.until;
+    assert.ok(pages < 20, 'paging makes progress');
+  }
+  assert.equal(seen.size, posts.length);
+  // Why the page asks for at most 500: asking 1500 and getting the capped 500 would look like the end.
+  const capped = strfry({ until: posts[0].created_at, limit: 1500 });
+  assert.equal(capped.length, 500);
+  assert.equal(nextPage({ until: posts[0].created_at, limit: 1500, end: 'eose', times: capped.map((p) => p.created_at) }).done, true);
+});
