@@ -37,3 +37,6 @@ htmlcov/
 image_service/assets/**/*
 !image_service/assets/v1/
 !image_service/assets/v1/manifest.json
+
+# Development-only node tools (npm ci --prefix tools/assets/site-map)
+node_modules/

@@ -56,7 +56,7 @@ jobs:
           .venv-coverage/bin/python -B -m coverage run -m unittest discover -s tests/receiver
           .venv-coverage/bin/python -B -m coverage run -m unittest discover -s tests/integration
           .venv-coverage/bin/python -B -m coverage run -m unittest \
-            tests.images.test_image_app tests.images.test_webp_http
+            tests.images.test_image_app tests.images.test_webp_http tests.assets.test_site_map_assets
       - name: Report coverage
         run: |
           .venv-coverage/bin/coverage combine
@@ -162,9 +162,15 @@ jobs:
           if grep -n '<script>' site/index.html || grep -rn 'style="' site/index.html site/app.js site/js; then
             echo '::error::inline script or style attribute (blocked by the CSP)'; exit 1
           fi
+      - name: Rebuild the map data and compare it with the committed files
+        # mapshaper and its dependencies as package-lock.json pins them; the generator uses only the standard library.
+        run: |
+          npm ci --prefix tools/assets/site-map --ignore-scripts --no-audit --no-fund
+          python3 tools/assets/prepare_site_map.py --check
       - name: Test the site logic with fixed data
         # Signatures and ids of real posts, image URL rules, status time limits,
-        # 72-hour buckets, relay reconnects/CLOSED/timeouts, the vendored library's hashes.
+        # 72-hour buckets, relay reconnects/CLOSED/timeouts, the vendored library's hashes,
+        # the map data (v1 codes, hashes) and reading the receiver's tags.
         run: node --test site/tests/*.test.mjs
       - name: Serve the site image read-only and check it
         run: |
@@ -183,9 +189,16 @@ jobs:
           grep -qi '^x-content-type-options: nosniff' "$RUNNER_TEMP/headers"
           curl -fsS http://127.0.0.1:8080/data/licenses.md | cmp - licenses/README.md
           for p in app.js style.css theme-init.js logo.svg js/relay.js js/markdown.js js/model.js \
-            js/verify.js js/verifier.js js/verify-worker.js js/feed.js vendor/noble-secp256k1-3.2.0/index.js; do
+            js/verify.js js/verifier.js js/verify-worker.js js/feed.js js/map.js js/map-model.js js/topo.js \
+            vendor/noble-secp256k1-3.2.0/index.js map/base.json map/marine.json map/tsunami.json map/land.json \
+            map/flood.json map/groups.json map/volcano.json map/city/01.json map/city/47.json; do
             curl -fsS -o /dev/null "http://127.0.0.1:8080/$p"
           done
+          # The map data is served compressed as JSON.
+          curl -fsS -D "$RUNNER_TEMP/map" -o /dev/null -H 'Accept-Encoding: gzip' http://127.0.0.1:8080/map/base.json
+          grep -qi '^content-type: application/json' "$RUNNER_TEMP/map"
+          grep -qi '^content-encoding: gzip' "$RUNNER_TEMP/map"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/tests/site.test.mjs)" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/tests/fixtures/map-sample.json)" = 404
           test "$(docker exec site id -u)" = 101
           docker logs site 2>&1 | tail -5

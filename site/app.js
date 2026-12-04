@@ -6,6 +6,8 @@ import {
   BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets,
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
+import { ReportMap } from './js/map.js';
+import { inWindow, levelText } from './js/map-model.js';
 
 // ---- settings -------------------------------------------------------------
 const RELAY = 'wss://yabu.me';
@@ -79,7 +81,11 @@ const state = {
   olderLoading: false,
   olderError: '',
   exhausted: false,
+  skipped: new Set(),      // seconds with more posts than one page holds: not all loaded (feed.nextPage)
+  mapHours: 72,            // the map's window
+  mapEnd: 0,               // hours before now the window ends (the slider; 0 = now)
 };
+const SAMPLE_MAP = params.get('map') === 'sample';   // local preview: tests/fixtures/map-sample.json
 const freshIds = new Set();
 
 function saveUrl() {
@@ -93,7 +99,7 @@ function saveUrl() {
 
 const sorted = () => [...state.events.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
 const bars = () => buckets([...state.events.values()].filter((r) => matches(r, { ignoreBucket: true })).map((r) => r.created_at), now(),
-  { hours: HOURS, size: state.bucketSize, coveredSince: state.truncated ? state.oldest : null });
+  { hours: HOURS, size: state.bucketSize, coveredSince: state.truncated ? state.oldest : null, skipped: [...state.skipped] });
 function matches(r, { ignoreType = false, ignoreBucket = false } = {}) {
   if (!ignoreType && state.types.size && !state.types.has(r.type)) return false;
   if (state.training === 'real' && r.training) return false;
@@ -183,8 +189,8 @@ function renderActivity() {
   keepFocus(el, 'b', () => {
     el.innerHTML = bs.map((b, i) => {
       const when = `${jst.format(b.from * 1000)}〜${jstTime.format(b.to * 1000)}`;
-      const text = b.gap ? `${when}: 未取得` : `${when}: ${b.count}件`;
-      return `<button type="button" class="${b.count ? 'has' : ''}${b.gap ? ' gap' : ''}" data-b="${i}" aria-pressed="${state.bucket === i}"${b.gap ? ' disabled' : ''} title="${text}" aria-label="${text}"><span></span></button>`;
+      const text = b.gap ? `${when}: 未取得` : `${when}: ${b.count}件${b.partial ? '（一部未取得の可能性）' : ''}`;
+      return `<button type="button" class="${b.count ? 'has' : ''}${b.gap ? ' gap' : ''}${b.partial ? ' partial' : ''}" data-b="${i}" aria-pressed="${state.bucket === i}"${b.gap ? ' disabled' : ''} title="${text}" aria-label="${text}"><span></span></button>`;
     }).join('');
     // Bar heights through CSSOM (CSP). The button is the full height, so the tap target is too.
     el.querySelectorAll('button').forEach((btn, i) => {
@@ -195,16 +201,152 @@ function renderActivity() {
   const total = bs.reduce((a, b) => a + b.count, 0);
   $('#activity-total').textContent = `${total}件・棒で${state.bucketSize}時間ごとに絞り込み`;
   const note = $('#activity-note');
-  note.hidden = !state.truncated;
-  if (state.truncated) note.textContent = `件数が多いため、${jst.format(state.oldest * 1000)}より前は読み込んでいません（斜線の棒）。`;
+  const notes = [];
+  if (state.truncated) notes.push(`件数が多いため、${jst.format(state.oldest * 1000)}より前は読み込んでいません（斜線の棒）。`);
+  if (state.skipped.size) {
+    const seconds = [...state.skipped].sort((a, b) => a - b).map((t) => jstFull.format(t * 1000)).join('、');
+    notes.push(`${seconds} の1秒だけでリレーの上限（${RELAY_MAX_LIMIT}件）が埋まりました。その秒は一部未取得の可能性があります（点線の棒）。`);
+  }
+  note.hidden = !notes.length;
+  note.textContent = notes.join(' ');
 }
 
 let renderQueued = false;
 function render() {
   if (renderQueued) return;
   renderQueued = true;
-  requestAnimationFrame(() => { renderQueued = false; renderList(); renderActivity(); renderStatus(); });
+  requestAnimationFrame(() => { renderQueued = false; renderList(); renderActivity(); renderStatus(); renderMap(); });
 }
+
+// ---- map --------------------------------------------------------------------
+const FLAG_LABEL = { cancel: '取消', correction: '訂正', 'all-clear': '解除', update: '更新', test: '試験', training: '訓練' };
+let mapShown = [];           // posts in the map's window (with tags or without)
+let mapDrawn = null;         // the last drawing: {choices, drawn, failed}
+let mapState = 'idle';
+let mapLastChoice = null;    // the list item chosen last, to return focus to when the list comes back
+
+const reportMap = new ReportMap({
+  svg: $('#map'),
+  color: (family) => typeColor(family),
+  onSelect: renderMapSide,
+  onState(s) { mapState = s; renderMapNote(); },
+  onDrawn(result) { mapDrawn = result; renderMapNote(); if (!reportMap.selected) renderMapSide(null); },
+});
+
+function mapWindow() {
+  const t = now();
+  const end = state.mapEnd ? t + state.mapEnd * 3600 : null;
+  const all = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true }));
+  return inWindow(all, { end, hours: state.mapHours, now: t });
+}
+
+/** Redraw the map only (its own controls change nothing else on the page). */
+function renderMap() {
+  mapShown = mapWindow();
+  const tagged = mapShown.filter((r) => r.map);
+  const end = state.mapEnd ? (now() + state.mapEnd * 3600) * 1000 : null;
+  const when = end ? jst.format(end) : 'いま';
+  $('#map-time-label').textContent = when;
+  $('#map-time').setAttribute('aria-valuetext', end ? `${jstFull.format(end)}まで` : 'いままで');
+  reportMap.show(tagged);
+  renderMapNote();
+}
+
+/** The legend: the families actually drawn, then the marks. */
+function renderLegend(tagged) {
+  const families = [...new Set(tagged.filter((r) => mapDrawn?.drawn.has(r.id)).map((r) => r.map.family).filter(Boolean))];
+  const legend = $('#map-legend');
+  legend.innerHTML = families.map((f) => `<span class="lg" data-f="${esc(f)}"><i></i>${esc(label(f))}</span>`).join('') +
+    '<span class="lg mark">× 震源</span><span class="lg mark">● 台風（実況）○ 予報</span><span class="lg mark">▲ 火山</span>' +
+    '<span class="lg mark">⬭ 対象範囲</span><span class="lg cleared"><i></i>取消・解除</span><span class="lg approx"><i></i>区域の一部を省略</span>';
+  for (const sp of legend.querySelectorAll('[data-f]')) sp.style.setProperty('--c', typeColor(sp.dataset.f));
+}
+
+/** The notes under the map, from what was actually drawn. */
+function renderMapNote() {
+  const st = $('#map-state');
+  st.hidden = mapState === 'ready' && !mapDrawn?.failed.length;
+  if (mapState === 'error' || mapDrawn?.failed.length) {
+    const failed = mapDrawn?.failed || [];
+    const what = [failed.some((f) => f.startsWith('city/')) && '市町村', failed.includes('flood.json') && '洪水予報河川']
+      .filter(Boolean).join('と') || '一部の区域';
+    st.innerHTML = `${mapState === 'error' ? '地図のデータを読み込めませんでした。' : `${esc(what)}の形を読み込めませんでした（その区域は描いていません）。`}` +
+      '<button type="button" class="btn map-retry">再試行</button>';
+  } else {
+    st.textContent = '地図を読み込み中…';
+  }
+  const tagged = mapShown.filter((r) => r.map);
+  renderLegend(tagged);
+  const old = mapShown.length - tagged.length;
+  const drawn = mapDrawn ? tagged.filter((r) => mapDrawn.drawn.has(r.id)).length : 0;
+  const notes = [`${state.mapHours}時間の対象 ${mapShown.length}件のうち、地図に描いたもの ${drawn}件（上の絞り込みを反映）`];
+  if (old) notes.push(`地図用のタグがない以前の投稿 ${old}件は下の一覧にだけ出ます`);
+  if (mapDrawn && tagged.length > drawn) {
+    notes.push(`形や位置を描けない通報 ${tagged.length - drawn}件（南海トラフ・北西太平洋の津波・地図の範囲外など）は一覧で`);
+  }
+  const truncated = tagged.filter((r) => r.map.truncated).length;
+  if (truncated) notes.push(`区域の一部を省略した投稿 ${truncated}件は残った区域だけを描きます（府県だけなら破線）`);
+  $('#map-note').textContent = notes.join('。') + '。';
+}
+
+function renderMapSide(selection) {
+  const side = $('#map-side');
+  keepFocus(side, 'key', () => {
+    if (!selection) {
+      // Every area and mark drawn, as buttons: the keyboard's way to choose one.
+      const choices = mapDrawn?.choices || [];
+      side.innerHTML = `<p class="map-hint">地図の区域・印、または下の一覧から選ぶと、その通報が出ます。</p>` +
+        (choices.length ? `<ul class="map-choices" aria-label="地図に描いた区域と印">${choices.map((c) =>
+          `<li><button type="button" data-key="${esc(c.key)}" data-f="${esc(c.family)}"><i></i><span>${esc(c.name)}</span><b>${c.count}件</b></button></li>`).join('')}</ul>`
+          : '<p class="muted">この期間に地図に描ける通報はありません。</p>');
+      return;
+    }
+    const { key, title, items } = selection;
+    mapLastChoice = key;   // chosen on the map or from the list
+    side.innerHTML = `<div class="map-side-head"><b>${esc(title || label(items[0].record.map.family))}</b><span class="muted">${items.length}件</span>
+        <button type="button" class="map-close" data-key="close" aria-label="選択を解除して一覧に戻る">✕</button></div>
+      <ul class="map-items">${items.map(({ record: r, area }) => {
+        const flags = r.map.flags.map((f) => FLAG_LABEL[f]).filter(Boolean);
+        const level = area ? levelText(r.map.type, area.system, area.level) : '';
+        const via = area?.via ? `広域 ${area.via} として` : '';
+        return `<li><button type="button" data-key="id:${esc(r.id)}" data-id="${esc(r.id)}" data-f="${esc(r.map.family || r.type)}"><i></i><span class="when">${jst.format(r.created_at * 1000)}</span>
+          <span class="t">${esc(r.title)}</span><span class="sub">${esc([label(r.map.family || r.type), level, via, ...flags, r.map.truncated ? '区域の一部を省略' : ''].filter(Boolean).join('・'))}</span></button></li>`;
+      }).join('')}</ul>`;
+  });
+  for (const b of side.querySelectorAll('[data-f]')) b.style.setProperty('--c', typeColor(b.dataset.f));
+}
+
+$('#map-side').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  if (b.classList.contains('map-close')) {
+    // Back to the list: focus the item chosen before, or the first one if it is gone.
+    const last = mapLastChoice;
+    reportMap.select(null);
+    const again = [...$('#map-side').querySelectorAll('.map-choices [data-key]')].find((x) => x.dataset.key === last);
+    (again || $('#map-side .map-choices button') || $('#map-side button'))?.focus();
+    return;
+  }
+  if (b.dataset.id) { openDetail(b.dataset.id); return; }
+  if (b.dataset.key) { mapLastChoice = b.dataset.key; reportMap.select(b.dataset.key); $('#map-side .map-close')?.focus(); }
+});
+$('#map-state').addEventListener('click', (ev) => {
+  if (ev.target.closest('.map-retry')) reportMap.retry();
+});
+document.querySelectorAll('[data-hours]').forEach((b) => b.addEventListener('click', () => {
+  state.mapHours = Number(b.dataset.hours);
+  document.querySelectorAll('[data-hours]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+  renderMap();
+}));
+$('#map-time').addEventListener('input', (ev) => { state.mapEnd = Number(ev.target.value); renderMap(); });
+document.querySelectorAll('[data-zoom]').forEach((b) => b.addEventListener('click', () => {
+  const z = b.dataset.zoom;
+  if (z === 'reset') reportMap.reset(); else reportMap.zoom(z === 'in' ? 0.6 : 1 / 0.6);
+}));
+// The map data is read when the map comes into view, so the rest of the page is not slowed down.
+new IntersectionObserver((entries, observer) => {
+  if (entries.some((e) => e.isIntersecting)) { observer.disconnect(); reportMap.start().catch(() => {}); }
+}, { rootMargin: '200px' }).observe($('#map-panel'));
 
 // ---- detail dialog ---------------------------------------------------------
 function openDetail(id) {
@@ -355,11 +497,19 @@ async function loadOlder(limit = 100) {
   render();
   // until is inclusive: posts sharing the oldest second are fetched again and dropped by id.
   const until = state.olderUntil ?? (Number.isFinite(state.oldest) ? state.oldest : now());
-  const { events, end } = await relay.fetch([{ kinds: [1], authors: [BOT], limit, until }]);
-  await Promise.all(events.map((e) => ingest(e)));
-  await feed.settled();
-  const times = events.filter((e) => e && Number.isSafeInteger(e.created_at)).map((e) => e.created_at);
-  const page = nextPage({ until, limit, end, times });
+  let page;
+  for (;;) {
+    const { events, end } = await relay.fetch([{ kinds: [1], authors: [BOT], limit, until }]);
+    await Promise.all(events.map((e) => ingest(e)));
+    await feed.settled();
+    // Only verified posts move the cursor: a relay's unverified created_at could skip real posts.
+    const times = events.filter((e) => e && state.events.get(e.id)?.created_at === e.created_at).map((e) => e.created_at);
+    page = nextPage({ until, limit, end, times, count: events.length, maxLimit: RELAY_MAX_LIMIT });
+    // A small page filled by one second: ask again from the same second with the relay's full page.
+    if (page.retry === null) break;
+    limit = page.retry;
+  }
+  if (page.skipped !== null) state.skipped.add(page.skipped);
   if (page.error) state.olderError = '読み込めませんでした。';
   else { state.olderUntil = Math.min(page.until, Number.isFinite(state.oldest) ? state.oldest : page.until); state.exhausted = page.done; }
   updateCoverage();
@@ -503,8 +653,29 @@ async function loadLicenses() {
 }
 
 state.bucketSize = narrow.matches ? 3 : 1;
+async function loadSampleMap() {
+  // Unsigned sample posts made from the public recordings (tools/preview/site_map_sample.py); never in production.
+  $('#map-sample').hidden = false;
+  try {
+    const res = await fetch('tests/fixtures/map-sample.json');
+    if (!res.ok) throw new Error(res.status);
+    const t = now();
+    for (const { age, event } of await res.json()) {
+      const r = parse({ ...event, created_at: t - age });
+      state.events.set(r.id, r);
+      state.oldest = Math.min(state.oldest, r.created_at);
+      state.newest = Math.max(state.newest, r.created_at);
+    }
+  } catch {
+    toast('見本データを読み込めませんでした');
+  }
+  state.history = 'done';
+  state.exhausted = true;
+  render();
+}
+
 loadLicenses();
 startStatus();
 if (params.get('status') !== 'sample') { checkImages(); setInterval(checkImages, 60000); }
-startPosts();
+if (SAMPLE_MAP) loadSampleMap(); else startPosts();
 render();

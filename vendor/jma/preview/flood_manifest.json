@@ -1,12 +1,12 @@
 {
   "FLOOD_NOTICE.txt": {
-    "bytes": 2733,
-    "sha256": "730034340b6d5c50c2cefcfaa5ab1013566314e3cc4772fe270087ace042a726"
+    "bytes": 3528,
+    "sha256": "a212fc99076ab184e262769930bb5ddf3c39ac729a6e484593250ba2d04b360b"
   },
   "flood.geojson.zlib": {
     "bytes": 285685,
     "compression": "zlib; level=9",
-    "distribution_policy": "Project decision on 2026-11-12: retain this attributed geometry with FLOOD_NOTICE.txt in vendor/jma/preview in the public repository and include the fixed data and attribution in the renderer image.",
+    "distribution_policy": "Project decision on 2026-11-12: retain this attributed geometry with FLOOD_NOTICE.txt in vendor/jma/preview in the public repository and include the fixed data and attribution in the renderer image. Owner decision on 2026-12-04: also distribute a simplified TopoJSON on the site (site/map/flood.json) with the same attribution, although the redistribution licence is still unconfirmed.",
     "excluded_non_specific_codes": [
       "019999999999",
       "029999999999",
