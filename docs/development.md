@@ -13,7 +13,7 @@
 | 画像URL・ALT | `shirasu/images/protocol.py`、`publication.py`、`alt.py` |
 | 状態CLI・監視・バックアップ・稼働状況の公開 | `shirasu/inspection.py`、`health.py`、`metrics.py`、`backup*.py`、`status_event.py` |
 | 画像HTTP API | `image_service/app.py` |
-| 既存版の描画 | `image_service/render.py`、`render_v2.py`〜`render_v4.py` |
+| 既存版の描画 | `image_service/render.py`、`render_v2.py`〜`render_v4.py`、`render_v6.py`（v5にロゴ） |
 | 次の画像デザイン | `image_service/render_preview.py`、`preview_wide_*.py` |
 | 縮尺・地名・ミニマップ | `image_service/preview_scale.py`、`preview_place_labels.py`、`preview_context.py` |
 | 固定データの配置・再加工 | `tools/assets/`、`vendor/` |
@@ -77,7 +77,7 @@ python3.12 -m venv .venv-coverage
 .venv-coverage/bin/coverage report
 ```
 
-`tests/images/test_image_bytes.py`は、公開済みのv1〜v5（PNG）とv5のw1が、ギャラリーの代表ケースで
+`tests/images/test_image_bytes.py`は、公開済みのv1〜v5（PNG）とv5のw1、加えてv6（PNG・w1）が、ギャラリーの代表ケースで
 `tests/images/image_bytes_amd64.json`のSHA-256と同じバイトを返すことを確かめます。
 基準は本番の画像サービスと同じamd64で持ちます。arm64では一部の画像のバイトが変わるため、
 CIのamd64ジョブだけが比較を必須にし（`check-images`の`compare-image-bytes`）、arm64の公開ジョブは比較しません。
@@ -101,6 +101,21 @@ v1〜v4の描画コードは、公開済みURLの画像を変えないために�
 **改訂リスト（ファイルと新しいSHA-256）と画像の基準（`image_bytes_amd64.json`）の追加・変更は、
 オーナーの承認が要ります。** 承認を受けるときは、変えたファイル、変えない理由（画像のバイトが変わらないこと）、
 改訂前のコードで基準を作ったことを示します。基準は改訂前のコード（`main`）で書き、改訂後のコードで比べます。
+
+v6（`render_v6.py`）はv5の描画を呼び、仕上げの前にロゴを重ねます。描く間だけ右下の角を予約し
+（`preview_wide_layout.RESERVED_CORNER`）、取消カードのミニマップを上げ、凡例をロゴの上で終えます。v5では予約しないので、
+v5の画像は変わりません（バイトの基準で確かめます）。リリース検証は、候補の投稿の画像をv6でも描き、すべての画像にロゴが
+同じ位置にあることと、ロゴの範囲の外がv5と同じ画素であることを確かめます。ミニマップなどを動かした画像は、
+v6のロゴなしの描画（`render_scene`）と比べ、ロゴの範囲の外が同じであることを確かめます（地図を背景にした取消を必ず含めます）。
+v6・w1を設定した受信機の投稿（南海トラフ1件）も、署名URL・imetaのMIMEからHTTPの画像まで通します。
+PRごとのCIは、v6のバイト比較とHTTPの検証を代表のケース（種別ごとに1件、長い凡例、地図を背景にした取消、合成の端）で行い、
+正式公開のworkflowは全件で行います
+（`check-images`の`full-v6`、テストでは`SHIRASU_ALL_V6_IMAGE_BYTES=1`）。
+
+リリース候補のファイル一覧（`tools/release/layout.py`、`prepare_release_candidate.py`の`MANIFEST_SCHEMA`）は、
+そのschemaで正式版を一度公開したら固定します（`SCHEMA5_*`はimages-v5-r8）。公開済みのschemaの一覧・版の設定を
+書き換えると、その正式版の検証と復元が通らなくなります。候補のファイルを足すときは、mainのschemaが
+まだ公開されていなければそのschemaに足し、公開済みなら番号を上げて前の一覧を`SCHEMA<n>_*`として残します。
 
 全体の検証手順は`.github/actions/check-receiver/`と`check-images/`が基準です。
 公開サンプルは`tests/fixtures/qzqsm/`、合成例は`image_service/examples/`と

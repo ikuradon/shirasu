@@ -375,6 +375,8 @@ async def run_checks(modules, manifest):
     profile = modules['image_versions']
     require(profile.CANDIDATE_VERSION == candidate, 'candidate generation differs from the bundle')
     require(publisher(modules, candidate).supports_nankai_topic is True, 'candidate topic capability disabled')
+    # v6 is v5 with the logo: the same topic images, selected by SHIRASU_IMAGE_VERSION.
+    require(publisher(modules, 'v6').supports_nankai_topic is True, 'v6 topic capability disabled')
     require(
         all(publisher(modules, version).supports_nankai_topic is False for version in ('v1', 'v2', 'v3', 'v4')),
         'a published generation enabled a Nankai topic',

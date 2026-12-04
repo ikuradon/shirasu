@@ -4,6 +4,9 @@ inputs:
   compare-image-bytes:
     description: Fail unless published images match the amd64 SHA-256 baseline. Only 'false', set by arm64 runners, turns it off.
     default: 'true'
+  full-v6:
+    description: Check every v6 image (byte baseline and release rehearsal), set by the release workflow. Pull requests check a sample.
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -33,11 +36,12 @@ runs:
       shell: bash
       run: |
         require_bytes=${{ inputs.compare-image-bytes == 'false' && '0' || '1' }}
+        all_v6=${{ inputs.full-v6 == 'true' && '1' || '0' }}
         # As deployed: non-root, read-only root filesystem, no capabilities.
         for group in images assets release; do
           docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
             --volume "$PWD:/source:ro" --workdir /source \
-            --env SHIRASU_REQUIRE_IMAGE_BYTES="$require_bytes" \
+            --env SHIRASU_REQUIRE_IMAGE_BYTES="$require_bytes" --env SHIRASU_ALL_V6_IMAGE_BYTES="$all_v6" \
             shirasu-images:preview python -B -m unittest discover -s "tests/$group" -v
         done
         docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
@@ -98,7 +102,7 @@ runs:
           --workdir /candidate/images --env PYTHONPATH=/candidate/images:/checks \
           shirasu-images:rehearsal python -B -m tools.release.check_release_images \
           --bundle /candidate --events /output/posts.json --legacy-result /output/legacy.json \
-          --output /output/images.json
+          --output /output/images.json ${{ inputs.full-v6 == 'true' && '--all-v6' || '' }}
         python3 -B -m tools.release.prepare_release_candidate --verify dist/release-check/candidate
     - name: Verify fixed WebP profile from signed posts to HTTP
       shell: bash
@@ -120,7 +124,7 @@ runs:
           --workdir /candidate/images --env PYTHONPATH=/candidate/images:/checks \
           shirasu-images:rehearsal python -B -m tools.release.check_webp_release images \
           --bundle /candidate --events /output/webp-posts.json --gallery /output/png-gallery \
-          --output /output/webp-http.json
+          --output /output/webp-http.json ${{ inputs.full-v6 == 'true' && '--all-v6' || '' }}
         python3 -B -m tools.release.prepare_release_candidate --verify dist/release-check/candidate
     - name: Prepare public verification artifact
       shell: bash

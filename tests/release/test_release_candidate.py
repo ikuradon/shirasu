@@ -27,6 +27,8 @@ PUBLISHED_PATHS_SHA256 = {
     4: '8ae4987a31bf31b9a9828885d5bf8967f85f58c27705da2e8af0b78c63dc3948',
     5: 'e0f57b4c42009feaa3eee1b4b54221c95a2bcf59331d7c07f8fef9214b8b66e2',
 }
+# The generation profile of every published release (schemas 1 to 5).
+PUBLISHED_PROFILE_SHA256 = '318bf4f070ca5e4eeb016592e1d7e5a7bde592c47b4e4e468d731474f448c305'
 
 
 def paths_sha256(names):
@@ -142,7 +144,7 @@ class ReleaseCandidateTests(unittest.TestCase):
                     target = output / name
                     target.parent.mkdir(parents=True, exist_ok=True)
                     content = (
-                        candidate.CANDIDATE_PROFILE.encode()
+                        candidate.SCHEMA5_PROFILE.encode()
                         if name.endswith(('/image_versions.py', '/shirasu/images/versions.py'))
                         else ('retained: ' + name).encode()
                     )
@@ -235,7 +237,7 @@ print(json.dumps(message_hashtags(text)))
             path.write_bytes(original)
             self.write_manifest(manifest)
 
-    def test_normal_package_stays_v1_to_v4_and_candidate_registers_v5_in_both_artifacts(self):
+    def test_normal_package_stays_v1_to_v4_and_candidate_registers_v5_and_v6_in_both_artifacts(self):
         self.make()
         production = images.prepare(self.root / 'production')
         code = """import json
@@ -251,9 +253,11 @@ print(json.dumps({'versions': image_protocol.SUPPORTED_VERSIONS, 'routes': RENDE
         self.assertEqual(regular['versions'], ['v1', 'v2', 'v3', 'v4'])
         self.assertIsNone(regular['candidate'])
         self.assertEqual(regular['webp'], [])
-        self.assertEqual(future['webp'], ['v5'])
-        self.assertEqual(future['versions'], ['v1', 'v2', 'v3', 'v4', 'v5'])
+        self.assertEqual(future['webp'], ['v5', 'v6'])
+        self.assertEqual(future['versions'], ['v1', 'v2', 'v3', 'v4', 'v5', 'v6'])
         self.assertEqual(future['routes']['v5'], 'image_service.render_preview')
+        self.assertEqual(future['routes']['v6'], 'image_service.render_v6')
+        self.assertEqual(future['candidate'], 'v5')
         for version in regular['versions']:
             self.assertEqual(regular['routes'][version], future['routes'][version])
         self.assertEqual((regular['default'], future['default']), ('v1', 'v1'))
@@ -269,24 +273,43 @@ entries = """
             + """
 key = bytes(range(32))
 publishers = [ImagePublisher('https://images.example.test', 'test', key, version=v)
-              for v in ('v1', 'v2', 'v3', 'v4', 'v5')]
+              for v in ('v1', 'v2', 'v3', 'v4', 'v5', 'v6')]
 assert all(parse_path(urlsplit(p.url(entries)).path, {'test': key}) == entries for p in publishers)
 webp = ImagePublisher('https://images.example.test', 'test', key, version='v5', encoding='w1')
 assert parse_path(urlsplit(webp.url(entries)).path, {'test': key}) == entries
 assert webp.url(entries).endswith('.w1.webp')
 print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
                   'webp_mime': webp.mime,
-                  'v5': urlsplit(publishers[-1].url(entries)).path.split('/')[1]}))
+                  'v6': urlsplit(publishers[-1].url(entries)).path.split('/')[1]}))
 """,
         )
         self.assertEqual(
-            receiver, {'topics': [False, False, False, False, True], 'v5': 'v5', 'webp_mime': 'image/webp'}
+            receiver, {'topics': [False, False, False, False, True, True], 'v6': 'v6', 'webp_mime': 'image/webp'}
         )
         self.assertEqual(
             (self.source / 'shirasu/images/versions.py').read_bytes(),
             (ROOT / 'shirasu/images/versions.py').read_bytes(),
         )
         candidate.verify_bundle(self.output)  # Isolated imports created no bytecode or mutable state.
+
+    def test_v6_and_its_logo_are_packaged_and_published_releases_keep_their_profile(self):
+        self.make()
+        for name in ('image_service/render_v6.py', 'assets/brand/watermark-80.png'):
+            self.assertIn('images/' + name, self.manifest()['files'])
+            self.assertNotIn('receiver/' + name, self.manifest()['files'])
+        self.assertEqual(hashlib.sha256(candidate.SCHEMA5_PROFILE.encode()).hexdigest(), PUBLISHED_PROFILE_SHA256)
+        self.assertEqual(candidate.candidate_profile(5), candidate.SCHEMA5_PROFILE)
+        self.assertEqual(candidate.candidate_profile(6), candidate.CANDIDATE_PROFILE)
+        # A new bundle cannot pass with the old profile, which has no v6.
+        for package in ('images', 'receiver'):
+            (self.output / package / 'shirasu/images/versions.py').write_text(candidate.SCHEMA5_PROFILE)
+        manifest = self.manifest()
+        for package in ('images', 'receiver'):
+            name = package + '/shirasu/images/versions.py'
+            manifest['files'][name] = hashlib.sha256(candidate.SCHEMA5_PROFILE.encode()).hexdigest()
+        self.write_manifest(manifest)
+        with self.assertRaisesRegex(ValueError, 'profile'):
+            candidate.verify_bundle(self.output)
 
     def test_both_images_include_the_complete_upstream_pyserial_license(self):
         # Exact v3.5 LICENSE.txt, upstream Git blob:
@@ -395,6 +418,7 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
             {'schema_version': True},
             {'schema_version': 7},
             {'schema_version': 5},
+            {'schema_version': 4},
             {'candidate_version': 'v6'},
             {'rollback_version': 'v5'},
             {'files': []},
