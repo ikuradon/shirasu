@@ -3,6 +3,30 @@ import { machineTags } from './map-model.js';
 
 export const BOT = '00810deaa0cbe5c3aacdf9adae77f44d3c3c3526596c82e7467acf69090bf8b5';
 export const STATUS_KIND = 30078;
+/**
+ * The bot's NIP-28 channel: the id of its kind 40 event, or null before it exists
+ * (docs/design/nip28-channel.md). The receiver posts normal reports to kind 1 and the
+ * channel (kind 42), test and training reports to the channel only.
+ */
+export const CHANNEL = null;
+export const CHANNEL_MESSAGE_KIND = 42;
+
+/** The kinds the page reads: kind 1, and the channel's kind 42 once there is a channel. */
+export const postKinds = (channel = CHANNEL) => (channel ? [1, CHANNEL_MESSAGE_KIND] : [1]);
+
+/**
+ * Whether a bot event is a post the page shows: every kind 1, and a kind 42 of the channel
+ * (its first `e` tag is the channel's root) that is a test or training post (`#訓練`). A normal
+ * report's kind 42 is the copy of its kind 1, which the page already has: it is left out, so
+ * nothing is counted twice.
+ */
+export function isPost(e, channel = CHANNEL) {
+  if (e.kind === 1) return true;
+  if (!channel || e.kind !== CHANNEL_MESSAGE_KIND) return false;
+  const root = e.tags.find((t) => t[0] === 'e');
+  return Boolean(root) && root[1] === channel && root[3] === 'root'
+    && e.tags.some((t) => t[0] === 't' && t[1] === '訓練');
+}
 export const STATUS_D = 'shirasu/status';
 export const STALE_STATUS_SECONDS = 15 * 60;
 /** How far ahead of this device's clock an event may be and still count (device clocks drift). */
@@ -29,7 +53,7 @@ export function safeImage(value) {
 
 const LEGACY_ATTRIBUTION = /^出典・利用条件：/;
 
-/** A bot post (kind 1, already verified) as the page shows it. */
+/** A bot post (kind 1, or a training post of the channel: isPost; already verified) as the page shows it. */
 export function parse(e) {
   const ts = e.tags.filter((t) => t[0] === 't').map((t) => String(t[1] ?? ''));
   const type = ts.find((t) => t !== 'qzss' && t !== '訓練') || '';

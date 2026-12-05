@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import { Relay, bech32, nevent } from '../js/relay.js';
 import { renderMarkdown, repoLinkResolver } from '../js/markdown.js';
 import {
-  BOT, CLOCK_SKEW_SECONDS, STALE_STATUS_SECONDS, STATUS_D, STATUS_KIND,
-  buckets, overallState, parse, safeImage, statusFrom,
+  BOT, CHANNEL, CLOCK_SKEW_SECONDS, STALE_STATUS_SECONDS, STATUS_D, STATUS_KIND,
+  buckets, isPost, overallState, parse, postKinds, safeImage, statusFrom,
 } from '../js/model.js';
 import { eventId, verifyEvent, wellFormed } from '../js/verify.js';
 import { schnorr } from '../vendor/noble-secp256k1-3.2.0/index.js';
@@ -115,6 +115,33 @@ test('posts parse into title, body, type and NMEA', () => {
   }
   assert.equal(parse(events[0]).training, true);
   assert.equal(parse(events[1]).training, false);
+});
+
+// ---- the NIP-28 channel -------------------------------------------------------------
+
+const CHANNEL_ID = 'ab'.repeat(32);
+const copy = (e, channel = CHANNEL_ID) => ({ ...e, kind: 42, tags: [['e', channel, 'wss://yabu.me', 'root'], ...e.tags] });
+
+test('without a channel the page reads kind 1 only, as before', () => {
+  assert.equal(CHANNEL, null);
+  assert.deepEqual(postKinds(), [1]);
+  assert.equal(isPost(events[1]), true);
+  assert.equal(isPost(copy(events[0])), false);
+});
+
+test('with a channel only its training posts are taken from kind 42, so nothing counts twice', () => {
+  const [drill, normal] = events;
+  assert.deepEqual(postKinds(CHANNEL_ID), [1, 42]);
+  assert.equal(isPost(normal, CHANNEL_ID), true);
+  assert.equal(isPost(copy(drill), CHANNEL_ID), true);
+  assert.equal(parse(copy(drill)).training, true);
+  assert.deepEqual(parse(copy(drill)).map, parse(drill).map);
+  assert.equal(isPost(copy(normal), CHANNEL_ID), false);           // the copy of a kind 1 post
+  assert.equal(isPost(copy(drill, 'cd'.repeat(32)), CHANNEL_ID), false);   // another channel
+  const reply = { ...copy(drill), tags: copy(drill).tags.map((t) => (t[0] === 'e' ? [...t.slice(0, 3), 'reply'] : t)) };
+  assert.equal(isPost(reply, CHANNEL_ID), false);
+  assert.equal(isPost({ ...drill, kind: 42 }, CHANNEL_ID), false); // no channel tag
+  assert.equal(isPost({ ...drill, kind: 40 }, CHANNEL_ID), false);
 });
 
 // ---- status -----------------------------------------------------------------------

@@ -3,7 +3,7 @@ import { createVerifier } from './js/verifier.js';
 import { Feed, nextPage } from './js/feed.js';
 import { wellFormed } from './js/verify.js';
 import {
-  BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared,
+  BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared, isPost, postKinds,
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
@@ -844,7 +844,7 @@ const relay = new Relay(RELAY, { onState(s) { relayState = s; renderLive(); } })
 // Only a verified post claims its id (js/feed.js), so an invalid copy cannot hide the real one.
 const feed = new Feed({
   verify,
-  accept: (e) => wellFormed(e) && e.pubkey === BOT && e.kind === 1,
+  accept: (e) => wellFormed(e) && e.pubkey === BOT && isPost(e),
   parse,
 });
 state.events = feed.events;
@@ -868,11 +868,11 @@ async function ingest(e, { live = false } = {}) {
 // a little before the newest post seen, and duplicates are dropped by id.
 function postsFilter() {
   if (state.history !== 'done') {
-    return [{ kinds: [1], authors: [BOT], since: now() - HOURS * 3600, limit: HISTORY_LIMIT }];
+    return [{ kinds: postKinds(), authors: [BOT], since: now() - HOURS * 3600, limit: HISTORY_LIMIT }];
   }
   const since = Math.max(now() - HOURS * 3600, (state.newest || now()) - LIVE_OVERLAP_SECONDS);
   if (state.liveLost !== null) state.catchUp = new CatchUp({ lost: state.liveLost, since });
-  return [{ kinds: [1], authors: [BOT], since }];
+  return [{ kinds: postKinds(), authors: [BOT], since }];
 }
 let historyTimer;
 function startPosts() {
@@ -975,7 +975,7 @@ async function loadOlderPage(limit) {
   const until = state.olderUntil ?? (Number.isFinite(state.oldest) ? state.oldest : now());
   let page;
   for (;;) {
-    const { events, end } = await relay.fetch([{ kinds: [1], authors: [BOT], limit, until }]);
+    const { events, end } = await relay.fetch([{ kinds: postKinds(), authors: [BOT], limit, until }]);
     await Promise.all(events.map((e) => ingest(e)));
     await feed.settled();
     // Only verified posts move the cursor: a relay's unverified created_at could skip real posts.
