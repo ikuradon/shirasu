@@ -1,0 +1,172 @@
+// The period shown on the map and in the list, its two-thumb slider, the time-lapse
+// and how the view is written into the URL. Pure: no DOM, no network (tested in tests/period.test.mjs).
+//
+// A period is one of
+//   {kind: 'all'}                      everything loaded
+//   {kind: 'last', seconds}            the last `seconds`, ending now (follows the clock)
+//   {kind: 'fixed', from, to}          a fixed window in Unix seconds (from exclusive, to inclusive)
+
+/** The slider moves in 10 minutes; the presets are whole hours. */
+export const STEP = 600;
+/** The slider always spans at least the 72 hours the page loads first. */
+export const SPAN = 72 * 3600;
+export const PRESETS = [1, 6, 24, 72];
+export const ALL = { kind: 'all' };
+
+const floorStep = (s) => Math.floor(s / STEP) * STEP;
+/** Fixed windows sit on whole steps of the clock (12:30, not 12:31:07), counted from the last one. */
+const anchor = (now) => floorStep(now);
+
+/** The slider's left end in seconds before now (negative): 72 hours, or further back to the oldest post loaded. */
+export function sliderMin(now, oldest) {
+  const back = Number.isFinite(oldest) ? Math.ceil((now - oldest) / STEP) * STEP : 0;
+  return -Math.max(SPAN, back);
+}
+
+/** The window of a period as absolute seconds: posts with from < created_at <= to. */
+export function resolve(period, now) {
+  if (period.kind === 'last') return { from: now - period.seconds, to: Infinity };
+  if (period.kind === 'fixed') return { from: period.from, to: period.to };
+  return { from: -Infinity, to: Infinity };
+}
+
+export const within = (r, { from, to }) => r.created_at > from && r.created_at <= to;
+
+/** The two thumbs (seconds before now, multiples of STEP) for a period. */
+export function thumbs(period, now, min) {
+  if (period.kind === 'all') return { from: min, to: 0 };
+  if (period.kind === 'last') return { from: Math.max(min, -Math.round(period.seconds / STEP) * STEP), to: 0 };
+  const a = anchor(now);
+  const to = Math.min(0, Math.max(min + STEP, -floorStep(a - period.to)));
+  const from = Math.min(to - STEP, Math.max(min, -Math.ceil((a - period.from) / STEP) * STEP));
+  return { from, to };
+}
+
+/**
+ * The period after a thumb moved to `value` (seconds before now). A thumb cannot pass the other one
+ * (they stay a step apart); the left end means everything loaded, the right end means now.
+ */
+export function moveThumb(current, which, value, min, now) {
+  let { from, to } = current;
+  value = Math.min(0, Math.max(min, Math.round(value / STEP) * STEP));
+  if (which === 'from') from = Math.min(value, to - STEP);
+  else to = Math.max(value, from + STEP);
+  return fromThumbs({ from, to }, min, now);
+}
+
+export function fromThumbs({ from, to }, min, now) {
+  if (to === 0) return from <= min ? ALL : { kind: 'last', seconds: -from };
+  return { kind: 'fixed', from: anchor(now) + from, to: anchor(now) + to };
+}
+
+/** The period a preset button sets: hours, or 'all'. */
+export const preset = (p) => (p === 'all' ? ALL : { kind: 'last', seconds: p * 3600 });
+
+/** Which preset button is pressed for a period ('all', hours, or null). */
+export function presetOf(period) {
+  if (period.kind === 'all') return 'all';
+  if (period.kind === 'last' && PRESETS.includes(period.seconds / 3600)) return period.seconds / 3600;
+  return null;
+}
+
+// ---- time-lapse ------------------------------------------------------------------
+
+/** One full play of the period takes this long at 1x. */
+export const PLAY_MS = 20000;
+export const SPEEDS = [1, 2, 4];
+
+/**
+ * The posts of a time-lapse in the order they appear: oldest first, ties by id (the list's
+ * order reversed), and the times the play runs between. An open start begins at the first post,
+ * an open end finishes at now.
+ */
+export function playPlan(records, period, now) {
+  const w = resolve(period, now);
+  const posts = records.filter((r) => within(r, w))
+    .sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const end = Number.isFinite(w.to) ? w.to : Math.max(now, posts.at(-1)?.created_at ?? now);
+  let start = Number.isFinite(w.from) ? w.from : (posts[0]?.created_at ?? end - STEP) - 1;
+  if (start >= end) start = end - STEP;
+  return { posts, start, end };
+}
+
+/** The play head `ms` later at `speed` (Unix seconds, never past the end): a full play is PLAY_MS / speed. */
+export function advance(plan, at, ms, speed = 1) {
+  return Math.min(plan.end, at + ((plan.end - plan.start) * ms * speed) / PLAY_MS);
+}
+
+/** How many of the plan's posts have appeared by the play head `t` (posts at t are shown). */
+export function shownBy(plan, t) {
+  let lo = 0;
+  let hi = plan.posts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (plan.posts[mid].created_at <= t) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+// ---- the view in the URL -----------------------------------------------------------
+// ?type=地震,津波&training=real&q=…&period=24h&area=pref:13
+//   period: 1h | 6h | 24h | 72h | all | <minutes>m (the last N minutes) | <from>-<to> (Unix seconds)
+// Anything that does not parse, or names something the page does not have, is ignored.
+
+const TYPE_MAX = 32;
+const Q_MAX = 200;
+const AREA = /^(?:post:[0-9a-f]{64}|[a-z]{2,12}:[0-9A-Za-z._-]{1,40})$/;
+
+/** A period from its URL form, or null. Fixed windows must end by now and not wholly before `oldestAllowed`. */
+export function parsePeriod(value, { now, oldestAllowed = now - SPAN } = {}) {
+  if (typeof value !== 'string') return null;
+  if (value === 'all') return ALL;
+  let m = /^(1|6|24|72)h$/.exec(value);
+  if (m) return preset(Number(m[1]));
+  m = /^([1-9]\d{0,5})m$/.exec(value);
+  if (m) {
+    const seconds = Number(m[1]) * 60;
+    return seconds % STEP === 0 ? { kind: 'last', seconds } : null;
+  }
+  m = /^(\d{9,11})-(\d{9,11})$/.exec(value);
+  if (m) {
+    const from = Number(m[1]);
+    const to = Number(m[2]);
+    if (!(from < to) || to > now + STEP || to <= oldestAllowed) return null;
+    return { kind: 'fixed', from, to };
+  }
+  return null;
+}
+
+export function formatPeriod(period) {
+  if (period.kind === 'all') return 'all';
+  if (period.kind === 'last') {
+    const h = period.seconds / 3600;
+    return PRESETS.includes(h) ? `${h}h` : `${Math.round(period.seconds / 60)}m`;
+  }
+  return `${Math.floor(period.from)}-${Math.floor(period.to)}`;
+}
+
+/**
+ * The view from a query string. `types` is the known vocabulary; unknown values are dropped.
+ * Returns {types: string[], training, q, period: object|null, area: string|null}.
+ */
+export function readView(search, { types, now }) {
+  const p = new URLSearchParams(search);
+  const known = new Set(types);
+  const typeList = (p.get('type') || '').split(',').filter((t) => t.length <= TYPE_MAX && known.has(t));
+  const training = ['all', 'real', 'only'].includes(p.get('training')) ? p.get('training') : 'all';
+  const q = (p.get('q') || '').slice(0, Q_MAX);
+  const area = AREA.test(p.get('area') || '') ? p.get('area') : null;
+  return { types: [...new Set(typeList)], training, q, period: parsePeriod(p.get('period'), { now }), area };
+}
+
+/** The query string for a view (keeps other parameters of `search`, such as ?theme= or ?map=sample). */
+export function writeView(search, { types, training, q, period, area }) {
+  const p = new URLSearchParams(search);
+  const set = (k, v) => (v ? p.set(k, v) : p.delete(k));
+  set('type', [...types].join(','));
+  set('training', training !== 'all' ? training : '');
+  set('q', q);
+  set('period', period && period.kind !== 'all' ? formatPeriod(period) : '');
+  set('area', area || '');
+  return p.toString();
+}
