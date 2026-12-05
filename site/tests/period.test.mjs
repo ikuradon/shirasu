@@ -193,6 +193,19 @@ test('the slider\'s furthest window comes back from the URL until the next step,
   }
   // Wholly before the reach: ignored.
   assert.equal(parsePeriod(`${NOW - REACH - 2 * H}-${NOW - REACH}`, { now: NOW }), null);
+  // Moving the start in would leave nothing: the cut-off rounds up to the step the window ends on.
+  const opened = NOW + 60;                                   // now - REACH is a minute past a step
+  const end = Math.ceil((opened - REACH) / STEP) * STEP;     // ...and the window ends on the next step
+  assert.equal(parsePeriod(`${end - 2 * H}-${end}`, { now: opened }), null);
+  // A window still ending a step after that keeps one step.
+  assert.deepEqual(parsePeriod(`${end - 2 * H}-${end + STEP}`, { now: opened }), { kind: 'fixed', from: end, to: end + STEP });
+  // Whatever parses is never empty.
+  for (let t = NOW; t < NOW + 2 * STEP; t += 37) {
+    for (const back of [REACH - 3 * STEP, REACH - STEP, REACH, REACH + STEP]) {
+      const p = parsePeriod(`${t - back - 2 * H}-${t - back + STEP}`, { now: t });
+      if (p) assert.ok(p.from < p.to, `${t} ${back}`);
+    }
+  }
 });
 
 test('reading older posts for a period waits for a read already under way and looks at the period again', async () => {

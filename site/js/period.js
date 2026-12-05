@@ -180,8 +180,10 @@ export function parsePeriod(value, { now }) {
     // The slider's left end is REACH before the last whole step, so up to a step before now - REACH;
     // a link opened within another step keeps it as it is. A start further back (a link opened later)
     // is moved in to the furthest the page reaches.
+    // If moving it in leaves nothing (the start would reach the end), the link is ignored.
     const furthest = now - REACH - 2 * STEP;
-    return { kind: 'fixed', from: from >= furthest ? from : Math.ceil((now - REACH) / STEP) * STEP, to };
+    const start = from >= furthest ? from : Math.ceil((now - REACH) / STEP) * STEP;
+    return start < to ? { kind: 'fixed', from: start, to } : null;
   }
   return null;
 }
