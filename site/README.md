@@ -28,6 +28,16 @@ SHA-256 に WebCrypto を使うので、https か `localhost` / `127.0.0.1` で�
 （アイコンのパスへの応答は、ファイルが無い 404 を除いて1日。Range 付きの 206・304・範囲外の Range の 416 も含みます。
 404 は5分なので、出し忘れが1日残ることはありません）。
 
+ヘッダーのロゴとファビコンも `assets/brand/` から `build.py` が `data/` に写し、イメージでは同じ名前で配信します
+（キャッシュは5分。サイトに独自のロゴは置きません）。ロゴを直すときは `assets/brand/` を作り直すだけです。
+
+| 配信するパス | 原本（`assets/brand/`） | 使うところ |
+| --- | --- | --- |
+| `/icon.svg` | `icon.svg` | ヘッダーのロゴ（44px）。Nostr のプロフィール画像と同じ絵を CSS で円く切り抜き、投稿画像の隅の透かし（`watermark.svg`）と同じ形（濃紺の円に吹き出し・しらす・衛星の電波）にする。濃紺の地を持つので明暗どちらのテーマでも読める（円の縁に `--line` の細い線を引き、暗いテーマでも輪郭が見える）。38px では衛星が小さいので 44px。`watermark.svg` は全体が半透明なのでヘッダーには使わない |
+| `/favicon.ico` | `favicon.ico` | ファビコン（16・32・48px）。`<link rel="icon">` の無いクライアントも `/favicon.ico` を取りに来る |
+| `/favicon.svg`・`/favicon-32.png`・`/favicon-16.png` | 同じ名前 | ファビコン（`<link rel="icon">`） |
+| `/apple-touch-icon.png` | `apple-touch-icon.png` | iOS のホーム画面（180px、`<link rel="apple-touch-icon">`） |
+
 - 同じ URL のまま絵を差し替えても、ブラウザ・CDN の HTTP キャッシュで最大1日、さらに Nostr クライアントが独自に持つ
   画像のキャッシュでそれ以上、古い絵が見え得ます。すぐ替えたいときは Cloudflare でその URL を purge します
   （クライアント側のキャッシュは消せません）。
@@ -39,7 +49,6 @@ SHA-256 に WebCrypto を使うので、https か `localhost` / `127.0.0.1` で�
 | --- | --- |
 | `index.html` / `style.css` | 1ページ。明暗テーマ（自動・ライト・ダーク）、スマホ幅対応 |
 | `theme-init.js` | 描画前にテーマを当てる（CSP のためインラインにしない） |
-| `logo.svg` | 仮のロゴ。ヘッダーとファビコンが使う。正式ロゴはこのファイルだけを差し替える |
 | `app.js` | 画面: 取得・表示、絞り込み、詳細、稼働状況、出典の描画 |
 | `js/model.js` | 画面に依存しない処理: 投稿の解析、画像 URL の制限、稼働状況の判定、72時間の集計 |
 | `js/verify.js` / `js/verifier.js` / `js/verify-worker.js` | イベントの形・ID・署名の検証（Web Worker で並列。Worker ごとに見張り、5秒答えない・壊れた Worker の分は本体で） |
@@ -224,4 +233,3 @@ npm の `@noble/secp256k1@3.2.0` の tarball（integrity `sha512-Z3ZAWOTxJ0EuTuZ
 
 ## 今後の課題
 
-- 正式ロゴへの差し替え（`logo.svg`）。
