@@ -1,5 +1,11 @@
 # Copied from licenses/README.md by build.py
 data/licenses.md
-# Copied from assets/brand by build.py (the bot's Nostr profile picture)
+# Copied from assets/brand by build.py (the bot's Nostr profile picture, the header logo, the favicons)
 data/icon-512.png
 data/icon-1024.png
+data/logo-small.svg
+data/favicon.svg
+data/favicon.ico
+data/favicon-32.png
+data/favicon-16.png
+data/apple-touch-icon.png

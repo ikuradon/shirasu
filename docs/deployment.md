@@ -227,7 +227,7 @@ GHCRには公開していないので、置き場所で取得したcheckoutか�
 
 ```sh
 git -C <checkout> checkout <commit>
-python3 <checkout>/site/build.py          # licenses/README.md と assets/brand のアイコンを site/data/ へ写す
+python3 <checkout>/site/build.py          # licenses/README.md と assets/brand のアイコン・ロゴ・ファビコンを site/data/ へ写す
 docker build -t shirasu-site:<commit> <checkout>/site
 ```
 
