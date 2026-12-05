@@ -121,6 +121,36 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
+  test('the newest post says where it comes from, that the sample is one, and keeps the focus when replaced', async () => {
+    const page = await open('');
+    assert.match(await page.eval(text('#now .now-head')), /最新の受信通報.*しらす（非公式）.*見本・署名なし/s);
+    assert.match(await page.eval(attr('#now button', 'aria-label')), /^見本（署名なしの手元のデータ）・しらすが受信した最新の通報（非公式）/);
+    await page.eval(`document.querySelector('#now button').focus()`);
+    const id = await page.eval(`window.shirasuPreview.add(${JSON.stringify({ ...sample[0].event, id: 'e'.repeat(64) })})`);
+    await page.until(`document.querySelector('#now button').dataset.id === '${id}'`);
+    assert.equal(await page.eval(`document.activeElement === document.querySelector('#now button')`), true);
+    await page.close();
+  });
+
+  test('a post dated ahead of the clock is counted today once its time comes', async () => {
+    const page = await open('');
+    const today = `Number(document.querySelector('#stats-today .stats-title .muted').textContent.match(/^(\\d+)件/)[1])`;
+    const before = await page.eval(today);
+    await page.eval(`window.shirasuPreview.add(${JSON.stringify({ ...sample[0].event, id: 'd'.repeat(64) })}, { age: -2 })`);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(await page.eval(today), before);
+    await new Promise((r) => setTimeout(r, 2500));
+    await page.eval(`document.querySelector('[data-preset="72"]').click()`);   // any redraw
+    await page.until(`${today} === ${before + 1}`);
+    await page.close();
+  });
+
+  test('the sample status beats on this machine', async () => {
+    const local = await open('');
+    await local.until(`document.querySelector('#beat').classList.contains('pulse')`, 4000);
+    await local.close();
+  });
+
   test('the samples work only on this machine: elsewhere the page ignores them and reads the relay', async () => {
     const page = await browser.page();
     await page.goto(`${server.origin.replace('127.0.0.1', 'shirasu.test')}/?map=sample&status=sample`);
@@ -129,6 +159,7 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     assert.equal(await page.eval(`document.querySelector('#map-sample').hidden`), true);
     assert.equal(await page.eval(`document.querySelector('#status-badge').hidden`), true);
     assert.doesNotMatch(await page.eval(text('#status-overall')), /見本/);
+    assert.equal(await page.eval(`document.querySelector('#beat').dataset.state`), 'unknown');
     // The relay is being read (connecting or live), not the sample file.
     assert.notEqual(await page.eval(`document.querySelector('#live').dataset.state`), undefined);
     await page.close();

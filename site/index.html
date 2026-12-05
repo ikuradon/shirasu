@@ -26,6 +26,7 @@
     <nav class="nav" aria-label="ページ内">
       <a href="#about">紹介</a>
       <a href="#reports">通報</a>
+      <a href="#stats">統計</a>
       <a href="#status">稼働状況</a>
       <a href="#licenses">出典</a>
     </nav>
@@ -67,6 +68,7 @@
       <h2>最近の通報</h2>
       <span class="live" id="live" data-state="connecting"><i></i><span>接続中…</span></span>
     </div>
+    <div class="now" id="now" hidden></div>
     <div class="activity" id="activity" aria-label="直近72時間の投稿数">
       <div class="activity-head"><span>直近72時間の投稿</span><span id="activity-total" class="muted"></span></div>
       <div class="bars" id="bars"></div>
@@ -143,9 +145,33 @@
     <div class="more"><button class="btn" type="button" id="more">さらに読み込む</button></div>
   </section>
 
+  <section id="stats" class="wrap section">
+    <div class="section-head">
+      <h2>統計</h2>
+    </div>
+    <p class="fine stats-scope" id="stats-scope"></p>
+    <div class="stats-counts">
+      <div class="stats-card" id="stats-today"></div>
+      <div class="stats-card" id="stats-week"></div>
+    </div>
+    <div class="stats-card heat-card">
+      <h3 class="stats-title">日ごとの件数</h3>
+      <div class="heat-wrap" id="heat"></div>
+      <div class="heat-legend" aria-hidden="true">
+        <span>少</span><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><span>多</span>
+        <span class="heat-key"><i class="missing"></i>読み込んでいない日</span>
+        <span class="heat-key"><i class="partial"></i>一部だけ（今日・読み込みの境目）</span>
+      </div>
+    </div>
+  </section>
+
   <section id="status" class="wrap section">
     <div class="section-head">
       <h2>稼働状況</h2>
+      <span class="beat" id="beat" data-state="unknown" title="受信機からの状態（約5分ごと）を受け取るたびに脈打ちます">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><g transform="rotate(-35 15 17)"><rect x="12" y="13" width="6" height="8" rx="1.2"/><path d="M3 14h7v6H3zM20 14h7v6h-7zM6.5 14v6M23.5 14v6M10 17h2M18 17h2M15 21v2.5M12 26a4 4 0 0 0 6 0"/></g><path class="wave" d="M22.5 4.5a5 5 0 0 1 5 5M22.5 1a8.5 8.5 0 0 1 8.5 8.5"/></svg>
+        <span class="sr" id="beat-text">受信機の状態: 不明</span>
+      </span>
       <span class="badge" id="status-badge" hidden></span>
     </div>
     <div class="status-overall" id="status-overall"></div>
