@@ -128,6 +128,28 @@ export function shownBy(plan, t) {
   return lo;
 }
 
+// ---- reading older posts for a period -------------------------------------------------
+
+/**
+ * Read older pages until the period's start is loaded (`need()`, Unix seconds, read again each time so
+ * a period changed meanwhile counts), the relay has no more, a read failed, or `pages` were read.
+ * A read already under way (`busy()`: its promise, or null; such as the user's "さらに読み込む") is
+ * waited for and not counted, so it cannot use up the pages without reading anything.
+ * Resolves to the number of pages this call read.
+ */
+export async function cover({ need, loaded, busy, load, pages = 10 }) {
+  let read = 0;
+  for (;;) {
+    const running = busy();
+    if (running) { await running; continue; }
+    const from = need();
+    const { oldest, exhausted, error } = loaded();
+    if (!Number.isFinite(from) || exhausted || error || oldest <= from || read >= pages) return read;
+    await load();
+    read += 1;
+  }
+}
+
 // ---- the view in the URL -----------------------------------------------------------
 // ?type=地震,津波&training=real&q=…&period=24h&area=pref:13
 //   period: 1h | 6h | 24h | 72h | all | <minutes>m (the last N minutes) | <from>-<to> (Unix seconds)
@@ -154,8 +176,12 @@ export function parsePeriod(value, { now }) {
   if (m) {
     const from = Number(m[1]);
     const to = Number(m[2]);
-    if (!(from < to) || to > now || from < now - REACH) return null;
-    return { kind: 'fixed', from, to };
+    if (!(from < to) || to > now || to <= now - REACH) return null;
+    // The slider's left end is REACH before the last whole step, so up to a step before now - REACH;
+    // a link opened within another step keeps it as it is. A start further back (a link opened later)
+    // is moved in to the furthest the page reaches.
+    const furthest = now - REACH - 2 * STEP;
+    return { kind: 'fixed', from: from >= furthest ? from : Math.ceil((now - REACH) / STEP) * STEP, to };
   }
   return null;
 }
