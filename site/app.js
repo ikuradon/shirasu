@@ -10,7 +10,7 @@ import { ReportMap } from './js/map.js';
 import { levelText } from './js/map-model.js';
 import { calendar, countSince, coveredSince, dayStart, weekStart } from './js/stats.js';
 import {
-  ALL, STEP, advance, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
+  ALL, Q_MAX, REACH, advance, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from './js/period.js';
 
 // ---- settings -------------------------------------------------------------
@@ -25,6 +25,7 @@ const HOURS = 72;
 const RELAY_MAX_LIMIT = 500;
 const HISTORY_LIMIT = RELAY_MAX_LIMIT;
 const BACKFILL_PAGES = 4;                        // up to 500 + 4 × 500 posts to cover the 72 hours
+const COVER_PAGES = 10;                          // a period from a link may read this many more pages back
 const HISTORY_TIMEOUT_MS = 15000;
 const LIVE_OVERLAP_SECONDS = 120;                // re-read this much before the newest post on reconnect
 
@@ -77,7 +78,7 @@ const state = {
   q: view.q,
   period: view.period || ALL,   // the map's and the list's period (js/period.js)
   area: view.area,         // the area or mark chosen on the map (its key), kept in the URL
-  play: null,              // the time-lapse: {plan, at, speed, running}
+  play: null,              // the time-lapse: {plan, at, speed, running, count, shown: Set of the ids played so far}
   bucket: null,            // index into the activity bars, or null
   bucketSize: 1,           // hours per bar (3 on narrow screens)
   shown: PAGE,
@@ -101,20 +102,25 @@ const GLOW_MS = 2600;
 
 function saveUrl() {
   const s = writeView(location.search, state);
-  history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash);
+  const url = location.pathname + (s ? '?' + s : '') + location.hash;
+  if (url !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
 }
+saveUrl();   // the link as read: what did not parse is gone, the search is cut to what the box takes
 
 const sorted = () => [...state.events.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
 const bars = () => buckets([...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true })).map((r) => r.created_at), now(),
   { hours: HOURS, size: state.bucketSize, coveredSince: state.truncated ? state.oldest : null, skipped: [...state.skipped] });
-/** The period's window, or during a time-lapse the part of it played so far. */
-function periodWindow() {
-  const w = resolve(state.period, now());
-  return state.play ? { from: w.from, to: Math.min(w.to, state.play.at) } : w;
+/**
+ * Whether a post is in the period. During a time-lapse only the posts the play has reached count:
+ * the play works on the posts it started with, so posts verified later or loaded from older pages,
+ * and the clock moving the period on, change nothing until it stops.
+ */
+function inPeriod(r) {
+  return state.play ? state.play.shown.has(r.id) : within(r, resolve(state.period, now()));
 }
 function matches(r, { ignoreType = false, ignoreBucket = false, ignorePeriod = false } = {}) {
   if (!ignoreType && state.types.size && !state.types.has(r.type)) return false;
-  if (!ignorePeriod && !within(r, periodWindow())) return false;
+  if (!ignorePeriod && !inPeriod(r)) return false;
   if (state.training === 'real' && r.training) return false;
   if (state.training === 'only' && !r.training) return false;
   if (state.q && !state.q.toLowerCase().split(/\s+/).every((w) => r.search.includes(w))) return false;
@@ -129,7 +135,9 @@ function matches(r, { ignoreType = false, ignoreBucket = false, ignorePeriod = f
 function renderChips() {
   const counts = {};
   for (const r of state.events.values()) if (matches(r, { ignoreType: true })) counts[r.type] = (counts[r.type] || 0) + 1;
-  const present = TYPES.filter((t) => counts[t] || state.types.has(t));
+  // During a time-lapse the counts grow with the play, but every type of the period keeps its chip.
+  const inWindow = new Set(state.play ? state.play.plan.posts.map((r) => r.type) : []);
+  const present = TYPES.filter((t) => counts[t] || state.types.has(t) || inWindow.has(t));
   const extra = Object.keys(counts).filter((t) => !TYPES.includes(t));
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   const el = $('#chips');
@@ -411,10 +419,14 @@ function renderPeriod() {
   for (const input of [fromInput, toInput]) input.min = String(min);
   fromInput.value = String(th.from);
   toInput.value = String(th.to);
-  // Each thumb says the time it stands for (seconds before now are not useful to hear).
-  const at = (offset) => jstMinute.format((state.period.kind === 'fixed' ? Math.floor(t / STEP) * STEP + offset : t + offset) * 1000);
-  fromInput.setAttribute('aria-valuetext', state.period.kind === 'all' ? `読み込んだ最も古い通報から（${at(th.from)}）` : `${at(th.from)}から`);
-  toInput.setAttribute('aria-valuetext', th.to === 0 ? 'いままで' : `${at(th.to)}まで`);
+  // Each thumb reads out the period's own time (seconds before now are not useful to hear),
+  // and both say how far they can move.
+  const e = ends(state.period, t);
+  fromInput.setAttribute('aria-valuetext', e.from === null
+    ? `読み込んだ最も古い通報から（${jstMinute.format((t + min) * 1000)}）` : `${jstMinute.format(e.from * 1000)}から`);
+  toInput.setAttribute('aria-valuetext', e.to === null ? 'いままで' : `${jstMinute.format(e.to * 1000)}まで`);
+  $('#period-range').textContent = `つまみは${jstMinute.format((t + min) * 1000)}からいままで、10分ごとに動きます` +
+    '（Page Up・Page Down で1時間）。始まりは終わりより前に、左端は読み込んだすべて、右端はいまです。';
   // The thumb near the right end goes on top, so the start can still be dragged when both are there.
   fromInput.classList.toggle('front', th.from > min / 2);
   const span = -min;
@@ -426,18 +438,23 @@ function renderPeriod() {
   renderPlay();
 }
 
+/** The label under the slider: the period, or where the time-lapse is. */
+function periodLabel() {
+  const play = state.play;
+  if (play) {
+    const done = play.at >= play.plan.end;
+    return `${done ? '再生終了' : play.running ? '再生中' : '一時停止'} ${jst.format(Math.floor(play.at) * 1000)}` +
+      `（${play.count}/${play.plan.posts.length}件）${done ? '・■ 停止でいまの表示に戻ります' : ''}`;
+  }
+  const t = now();
+  const e = ends(state.period, t);
+  if (e.to !== null) return periodText();
+  return `${periodText()}（${whenText(e.from ?? t + periodMin())}〜いま）`;
+}
+
 function renderPlay() {
   const play = state.play;
-  const label = $('#period-label');
-  if (play) {
-    const n = shownBy(play.plan, play.at);
-    const done = play.at >= play.plan.end;
-    label.textContent = `${done ? '再生終了' : play.running ? '再生中' : '一時停止'} ${jst.format(Math.floor(play.at) * 1000)}（${n}/${play.plan.posts.length}件）`;
-  } else {
-    const th = thumbs(state.period, now(), periodMin());
-    label.textContent = state.period.kind === 'all' ? `${periodText()}（${whenText(now() + th.from)}〜いま）`
-      : th.to === 0 ? `${periodText()}（${whenText(now() + th.from)}〜いま）` : periodText();
-  }
+  $('#period-label').textContent = periodLabel();
   const btn = $('#play');
   const done = play && play.at >= play.plan.end;
   btn.textContent = play?.running ? '❚❚ 一時停止' : done ? '▶ もう一度' : play ? '▶ 続きから' : '▶ 再生';
@@ -461,6 +478,27 @@ function setPeriod(period) {
   state.shown = PAGE;
   saveUrl();
   render();
+  coverPeriod();
+}
+
+/**
+ * A period reaching before the posts loaded (from a link, or the slider after reading older pages)
+ * makes the page read older pages until it is covered, the relay has no more, or a bound is hit.
+ */
+let covering = false;
+async function coverPeriod() {
+  if (covering || state.history !== 'done') return;
+  covering = true;
+  try {
+    for (let i = 0; i < COVER_PAGES; i++) {
+      const { from } = resolve(state.period, now());
+      const need = Math.max(from, now() - REACH);
+      if (!Number.isFinite(need) || state.exhausted || state.olderError || state.oldest <= need) break;
+      await loadOlder(RELAY_MAX_LIMIT);
+    }
+  } finally {
+    covering = false;
+  }
 }
 
 document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
@@ -497,7 +535,7 @@ function startPlay() {
   const records = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true }));
   const plan = playPlan(records, state.period, now());
   if (!plan.posts.length) { $('#play-status').textContent = 'この期間に再生できる通報はありません。'; toast('この期間の通報はありません'); return; }
-  state.play = { plan, at: plan.start, speed: playSpeed, running: false, count: 0 };
+  state.play = { plan, at: plan.start, speed: playSpeed, running: false, count: 0, shown: new Set() };
   $('#play-status').textContent = `${plan.posts.length}件の通報をタイムラプスで再生します。`;
   resumePlay();
   render();
@@ -506,7 +544,7 @@ function startPlay() {
 function resumePlay() {
   const play = state.play;
   if (!play || play.running) return;
-  if (play.at >= play.plan.end) { play.at = play.plan.start; play.count = 0; render(); }
+  if (play.at >= play.plan.end) { play.at = play.plan.start; play.count = 0; play.shown.clear(); render(); }
   play.running = true;
   playLast = performance.now();
   clearTimeout(playTimer);
@@ -522,12 +560,14 @@ function pausePlay() {
   renderPlay();
 }
 
-function stopPlay({ quiet = false } = {}) {
+function stopPlay({ quiet = false, why = '' } = {}) {
   if (!state.play) return;
   clearTimeout(playTimer);
   state.play = null;
-  if (!quiet) { $('#play-status').textContent = 'タイムラプスを止めました。期間の全部を表示しています。'; render(); }
+  if (!quiet) { $('#play-status').textContent = `${why}タイムラプスを止めました。期間の全部を表示しています。`; render(); }
 }
+/** Changing what is shown ends a time-lapse: it played the posts the old filters picked. */
+const filtersChanged = () => stopPlay({ why: '絞り込みが変わったので' });
 
 function tickPlay() {
   const play = state.play;
@@ -539,7 +579,7 @@ function tickPlay() {
   play.at = advance(play.plan, play.at, ms, play.speed);
   const count = shownBy(play.plan, play.at);
   if (count !== play.count) {
-    for (const r of play.plan.posts.slice(play.count, count)) { freshIds.add(r.id); markArrived(r.id); }
+    for (const r of play.plan.posts.slice(play.count, count)) { freshIds.add(r.id); play.shown.add(r.id); markArrived(r.id); }
     play.count = count;
     render();
   } else {
@@ -754,8 +794,10 @@ function startPosts() {
       liveNote = '';
       renderLive();
       render();
-      if (state.historyFull) backfill();
-      else if (state.events.size < PAGE) loadOlder(PAGE);
+      // Then whatever older posts the period needs (a link may name an older one).
+      if (state.historyFull) backfill().then(coverPeriod);
+      else if (state.events.size < PAGE) loadOlder(PAGE).then(coverPeriod);
+      else coverPeriod();
     },
     onClosed(reason) {
       // The relay ended the subscription: say so, and ask again later.
@@ -821,7 +863,7 @@ $('#chips').addEventListener('click', (ev) => {
   const t = b.dataset.type;
   if (!t) state.types.clear();
   else state.types.has(t) ? state.types.delete(t) : state.types.add(t);
-  state.shown = PAGE; saveUrl(); render();
+  filtersChanged(); state.shown = PAGE; saveUrl(); render();
 });
 $('#bars').addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
@@ -835,13 +877,21 @@ document.querySelectorAll('[data-training]').forEach((b) => {
   b.addEventListener('click', () => {
     state.training = b.dataset.training;
     document.querySelectorAll('[data-training]').forEach((x) => x.setAttribute('aria-pressed', x === b));
-    state.shown = PAGE; saveUrl(); render();
+    filtersChanged(); state.shown = PAGE; saveUrl(); render();
   });
 });
 const q = $('#q');
 q.value = state.q;
 let qTimer;
-q.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.q = q.value.trim(); state.shown = PAGE; saveUrl(); render(); }, 150); });
+q.maxLength = Q_MAX;
+q.addEventListener('input', () => {
+  clearTimeout(qTimer);
+  qTimer = setTimeout(() => {
+    const value = q.value.trim().slice(0, Q_MAX);
+    if (value === state.q) return;
+    state.q = value; filtersChanged(); state.shown = PAGE; saveUrl(); render();
+  }, 150);
+});
 $('#cards').addEventListener('click', (ev) => { const c = ev.target.closest('.card'); if (c) openDetail(c.dataset.id); });
 $('#cards').addEventListener('keydown', (ev) => {
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList.contains('card')) { ev.preventDefault(); openDetail(ev.target.dataset.id); }
@@ -985,6 +1035,19 @@ async function loadSampleMap() {
   state.history = 'done';
   state.exhausted = true;
   render();
+  // Local preview only (the sample file is not in the image): add a post later, as a relay would,
+  // so tests/page.test.mjs can check late posts against the time-lapse.
+  window.shirasuPreview = {
+    add(event, { age = 0 } = {}) {
+      const r = parse({ ...event, created_at: now() - age });
+      state.events.set(r.id, r);
+      state.oldest = Math.min(state.oldest, r.created_at);
+      state.newest = Math.max(state.newest, r.created_at);
+      freshIds.add(r.id);
+      render();
+      return r.id;
+    },
+  };
 }
 
 loadLicenses();
