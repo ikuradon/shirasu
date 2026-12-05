@@ -121,6 +121,19 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
+  test('the samples work only on this machine: elsewhere the page ignores them and reads the relay', async () => {
+    const page = await browser.page();
+    await page.goto(`${server.origin.replace('127.0.0.1', 'shirasu.test')}/?map=sample&status=sample`);
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.equal(await page.eval(`typeof window.shirasuPreview`), 'undefined');
+    assert.equal(await page.eval(`document.querySelector('#map-sample').hidden`), true);
+    assert.equal(await page.eval(`document.querySelector('#status-badge').hidden`), true);
+    assert.doesNotMatch(await page.eval(text('#status-overall')), /見本/);
+    // The relay is being read (connecting or live), not the sample file.
+    assert.notEqual(await page.eval(`document.querySelector('#live').dataset.state`), undefined);
+    await page.close();
+  });
+
   test('the URL is not rewritten when nothing changed, and the search keeps to 200 characters', async () => {
     const page = await open('&q=' + 'あ'.repeat(300), { ready: `/^0件|^$/.test(document.querySelector('#result-count').textContent) || document.querySelector('#result-count').textContent.includes('の0件')` });
     assert.equal(await page.eval(`document.querySelector('#q').maxLength`), 200);

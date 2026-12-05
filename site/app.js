@@ -9,7 +9,7 @@ import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
 import { levelText } from './js/map-model.js';
 import {
-  ALL, Q_MAX, REACH, advance, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
+  ALL, Q_MAX, REACH, advance, cover, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from './js/period.js';
 
 // ---- settings -------------------------------------------------------------
@@ -93,7 +93,12 @@ const state = {
   exhausted: false,
   skipped: new Set(),      // seconds with more posts than one page holds: not all loaded (feed.nextPage)
 };
-const SAMPLE_MAP = params.get('map') === 'sample';   // local preview: tests/fixtures/map-sample.json
+/** Served from this machine (a local preview or the page tests), not from the site. */
+const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+// The samples (unsigned posts from tests/fixtures/map-sample.json, a made-up status) work only there:
+// on the site ?map=sample and ?status=sample are ignored and the page reads the relay as usual.
+const SAMPLE_MAP = LOCAL && params.get('map') === 'sample';
+const SAMPLE_STATUS = LOCAL && params.get('status') === 'sample';
 const freshIds = new Set();
 
 function saveUrl() {
@@ -465,20 +470,21 @@ function setPeriod(period) {
  * A period reaching before the posts loaded (from a link, or the slider after reading older pages)
  * makes the page read older pages until it is covered, the relay has no more, or a bound is hit.
  */
-let covering = false;
+let covering = null;
+let coverAgain = false;
 async function coverPeriod() {
-  if (covering || state.history !== 'done') return;
-  covering = true;
-  try {
-    for (let i = 0; i < COVER_PAGES; i++) {
-      const { from } = resolve(state.period, now());
-      const need = Math.max(from, now() - REACH);
-      if (!Number.isFinite(need) || state.exhausted || state.olderError || state.oldest <= need) break;
-      await loadOlder(RELAY_MAX_LIMIT);
-    }
-  } finally {
-    covering = false;
-  }
+  if (state.history !== 'done') return;
+  // One at a time; a period chosen meanwhile is looked at again when this one ends.
+  if (covering) { coverAgain = true; return; }
+  covering = cover({
+    need: () => Math.max(resolve(state.period, now()).from, now() - REACH),
+    loaded: () => ({ oldest: state.oldest, exhausted: state.exhausted, error: state.olderError }),
+    busy: () => olderRun,
+    load: () => loadOlder(RELAY_MAX_LIMIT),
+    pages: COVER_PAGES,
+  });
+  try { await covering; } finally { covering = null; }
+  if (coverAgain) { coverAgain = false; coverPeriod(); }
 }
 
 document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
@@ -727,9 +733,17 @@ async function backfill() {
   render();
 }
 
-async function loadOlder(limit = 100) {
+/** Read one older page; while one is being read, the same promise (so callers can wait for it). */
+let olderRun = null;
+function loadOlder(limit = 100) {
+  if (olderRun) return olderRun;
+  if (state.exhausted) return Promise.resolve();
+  olderRun = loadOlderPage(limit).finally(() => { olderRun = null; });
+  return olderRun;
+}
+
+async function loadOlderPage(limit) {
   limit = Math.min(limit, RELAY_MAX_LIMIT);
-  if (state.olderLoading || state.exhausted) return;
   state.olderLoading = true;
   state.olderError = '';
   render();
@@ -846,7 +860,7 @@ async function checkImages() {
 }
 
 function startStatus() {
-  if (params.get('status') === 'sample') {
+  if (SAMPLE_STATUS) {
     // Preview only (?status=sample): what the section looks like once the receiver publishes.
     const t = now() - 120;
     status = { state: 'ok', last_received_at: t - (t % 60), pending: 0, version: 'r8', updated_at: t, sample: true };
@@ -935,6 +949,6 @@ async function loadSampleMap() {
 
 loadLicenses();
 startStatus();
-if (params.get('status') !== 'sample') { checkImages(); setInterval(checkImages, 60000); }
+if (!SAMPLE_STATUS) { checkImages(); setInterval(checkImages, 60000); }
 if (SAMPLE_MAP) loadSampleMap(); else startPosts();
 render();

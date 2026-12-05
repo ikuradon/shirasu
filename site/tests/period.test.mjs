@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  ALL, PLAY_MS, REACH, SPAN, STEP, advance, ends, formatPeriod, moveThumb, parsePeriod, playPlan, preset, presetOf,
+  ALL, PLAY_MS, REACH, SPAN, STEP, advance, cover, ends, formatPeriod, moveThumb, parsePeriod, playPlan, preset, presetOf,
   readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from '../js/period.js';
 import { TYPES } from '../js/model.js';
@@ -132,7 +132,7 @@ test('periods round-trip through the URL', () => {
 test('periods that do not parse, or that the page cannot show, are ignored', () => {
   for (const bad of [null, '', '2h', '0m', '15m', '-6h', '24H', ' 24h', '6h ', 'all ', '1e3m', '10m10m',
     `${NOW}-${NOW - H}`, `${NOW - H}-${NOW - H}`, `${NOW}-${NOW + 2 * H}`, `${NOW - H}-${NOW + 60}`,
-    `${NOW - REACH - STEP}-${NOW - H}`, `${REACH / 60 + 10}m`, '999990m',
+    `${NOW - REACH - H}-${NOW - REACH}`, `${REACH / 60 + 10}m`, '999990m',
     '12-34', `${NOW - H}-`, 'javascript:alert(1)']) {
     assert.equal(parsePeriod(bad, { now: NOW }), null, String(bad));
   }
@@ -175,4 +175,43 @@ test('the view is written into the query, keeping other parameters and leaving d
   assert.deepEqual(readView('?' + s, { types: TYPES, now: NOW }), { ...view, types: ['地震'] });
   const defaults = writeView('?type=地震&period=6h&area=pref:13', { types: new Set(), training: 'all', q: '', period: ALL, area: null });
   assert.equal(defaults, '');
+});
+
+test('the slider\'s furthest window comes back from the URL until the next step, then moves in', () => {
+  const min = sliderMin(NOW, NOW - 90 * 86400);
+  for (const made of [NOW, NOW + 1, NOW + STEP - 1]) {
+    const p = moveThumb({ from: -2 * H, to: -H }, 'from', min, min, made);
+    assert.equal(p.from, Math.floor(made / STEP) * STEP - REACH);
+    // Opened at once, or up to a step later, the link is the same window.
+    for (const opened of [made, made + 1, made + STEP - 1]) {
+      assert.deepEqual(parsePeriod(formatPeriod(p), { now: opened }), p, `made ${made - NOW} opened ${opened - NOW}`);
+    }
+    // Opened much later, its start is moved in to the furthest the page reaches, the end kept.
+    const later = parsePeriod(formatPeriod(p), { now: made + 5 * H });
+    assert.equal(later.to, p.to);
+    assert.equal(later.from, Math.ceil((made + 5 * H - REACH) / STEP) * STEP);
+  }
+  // Wholly before the reach: ignored.
+  assert.equal(parsePeriod(`${NOW - REACH - 2 * H}-${NOW - REACH}`, { now: NOW }), null);
+});
+
+test('reading older posts for a period waits for a read already under way and looks at the period again', async () => {
+  const loaded = { oldest: NOW - 72 * H, exhausted: false, error: '' };
+  let running = null;
+  let reads = 0;
+  const load = () => new Promise((resolve) => setTimeout(() => { reads += 1; loaded.oldest -= 24 * H; resolve(); }, 5));
+  // The user's own read is under way: it is waited for and does not use up the pages.
+  running = load().then(() => { running = null; });
+  let need = NOW - 150 * H;
+  const done = cover({ need: () => need, loaded: () => loaded, busy: () => running, load, pages: 2 });
+  // The period changes while reading: the new start is what is read to.
+  setTimeout(() => { need = NOW - 170 * H; }, 1);
+  assert.equal(await done, 2);
+  assert.equal(reads, 3);
+  assert.equal(loaded.oldest, NOW - 144 * H);   // the page bound stopped it before 170 hours
+  // Nothing to do once covered, when the relay has no more, or after a failed read.
+  assert.equal(await cover({ need: () => NOW - H, loaded: () => loaded, busy: () => null, load }), 0);
+  assert.equal(await cover({ need: () => NOW - 900 * H, loaded: () => ({ ...loaded, exhausted: true }), busy: () => null, load }), 0);
+  assert.equal(await cover({ need: () => NOW - 900 * H, loaded: () => ({ ...loaded, error: 'x' }), busy: () => null, load }), 0);
+  assert.equal(await cover({ need: () => -Infinity, loaded: () => loaded, busy: () => null, load }), 0);
 });
