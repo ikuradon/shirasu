@@ -156,12 +156,12 @@ jobs:
           cmp licenses/README.md site/data/licenses.md
           cmp assets/brand/icon-512.png site/data/icon-512.png
           cmp assets/brand/icon-1024.png site/data/icon-1024.png
-          # The header logo and the favicons are the brand files, byte for byte; the site keeps no logo of its own.
-          for f in logo-small.svg favicon.svg favicon.ico favicon-32.png favicon-16.png apple-touch-icon.png; do
+          # The header logo (icon.svg, the profile picture's drawing) and the favicons are the brand files, byte for byte.
+          for f in icon.svg favicon.svg favicon.ico favicon-32.png favicon-16.png apple-touch-icon.png; do
             cmp "assets/brand/$f" "site/data/$f"
           done
           test ! -e site/logo.svg
-          grep -qF '<img class="logo" src="logo-small.svg" alt="" width="38" height="38">' site/index.html
+          grep -qF '<img class="logo" src="icon.svg" alt="" width="44" height="44">' site/index.html
           grep -qF '<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">' site/index.html
           grep -qF '<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">' site/index.html
           grep -qF '<link rel="icon" href="favicon-16.png" sizes="16x16" type="image/png">' site/index.html
@@ -228,7 +228,7 @@ jobs:
             cmp "$RUNNER_TEMP/icon.png" "assets/brand/icon-$size.png"
           done
           # The header logo and the favicons: served as the brand files, byte for byte, with the page's headers.
-          for f in logo-small.svg:image/svg+xml favicon.svg:image/svg+xml favicon.ico:image/x-icon \
+          for f in icon.svg:image/svg+xml favicon.svg:image/svg+xml favicon.ico:image/x-icon \
             favicon-32.png:image/png favicon-16.png:image/png apple-touch-icon.png:image/png; do
             name=${f%%:*} type=${f#*:}
             curl -fsS -D "$RUNNER_TEMP/brand" -o "$RUNNER_TEMP/brand.bin" "http://127.0.0.1:8080/$name"

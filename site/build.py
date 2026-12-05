@@ -4,9 +4,9 @@ Run from anywhere: python3 site/build.py
 The page renders data/licenses.md in the browser and points its relative
 links at the repository on GitHub. The icons (assets/brand/icon-512.png and
 icon-1024.png) are served at /icon-512.png and /icon-1024.png for the bot's
-Nostr profile picture. The header logo (logo-small.svg, the version drawn for
-16-48px, on its own navy tile so it reads on both themes) and the favicons are
-served under their names in assets/brand; the site keeps no logo of its own.
+Nostr profile picture. The header logo (icon.svg, the profile picture's
+drawing, cut to a circle like the image watermark) and the favicons are served
+under their names in assets/brand; the site keeps no logo of its own.
 """
 
 import pathlib
@@ -20,7 +20,7 @@ print('wrote', ROOT / 'data' / 'licenses.md')
 BRAND = (
     'icon-512.png',
     'icon-1024.png',
-    'logo-small.svg',
+    'icon.svg',
     'favicon.svg',
     'favicon.ico',
     'favicon-32.png',
