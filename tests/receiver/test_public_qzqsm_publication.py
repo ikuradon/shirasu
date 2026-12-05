@@ -13,6 +13,7 @@ from azarashi.reports import dcr
 from shirasu import service as main
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
 from shirasu.outbox import Outbox, report_key
+from shirasu.reports.dcx_text import dcx_text
 from shirasu.reports.format import report_message
 from tests.posting_helpers import display_tags, hashtag_tags, machine_tags, post_footer
 from tests.qzqsm_samples import decode_reports, expected_nankai_text
@@ -149,7 +150,9 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.service.accept(report), 'queued')
                 self.assertTrue(await self.service.publish_one())
                 event = self.nostr.send.await_args.args[0]
-                self.assertEqual(event.content(), f'{report}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
+                self.assertEqual(
+                    event.content(), f'{dcx_text(report)}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}'
+                )
                 self.assertTrue(event.verify())
                 self.assertEqual(display_tags(event), hashtag_tags(event))
         self.assertEqual(self.nostr.send.await_count, 211)

@@ -21,6 +21,8 @@ known-first-party = ["shirasu", "image_service", "tools", "tests"]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
+# A table of Japanese sentences (shirasu/reports/dcx_ja.py): a line is one transmitted instruction.
+"shirasu/reports/dcx_ja.py" = ["E501"]
 # Frozen renderers: the release check (tools/release/prepare_release_baseline.py) requires
 # their code to stay as published, so they are not linted. Same as the 43e0fa4 public files.
 "image_service/eew_map.py" = ["ALL"]

@@ -9,8 +9,10 @@ from azarashi.definitions.qzss.dcr.information_type import information_type
 from azarashi.definitions.qzss.dcr.marine_forecast_region import marine_forecast_region
 from azarashi.definitions.qzss.dcr.marine_warning_code import marine_warning_code
 from azarashi.definitions.qzss.dcr.report_classification import report_classification
-from azarashi.reports import dcr
+from azarashi.reports import dcr, dcx
 
+from shirasu.reports import dcx_ja as ja
+from shirasu.reports.dcx_text import dcx_text
 from shirasu.reports.format import post_message, report_message
 from shirasu.reports.publication import report_hashtags
 from tests.qzqsm_samples import decode_reports, manifest
@@ -170,21 +172,33 @@ class MessageFormatTests(unittest.TestCase):
                     report_message(self.report)
 
     def test_other_report_types_keep_their_existing_text_before_attribution(self):
-        for sentence in (DCR, DCX):
-            with self.subTest(sentence=sentence):
-                report = azarashi.decode(sentence, timestamp=RECEIVED_AT)
-                self.assertEqual(
-                    report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
-                )
+        report = azarashi.decode(DCR, timestamp=RECEIVED_AT)
+        self.assertEqual(
+            report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
+        )
+
+    def test_dcx_uses_the_japanese_post_text_not_the_decoder_text(self):
+        (report,) = [r for r in decode_reports('dcx_archive_20260917') if isinstance(r, dcx.LAlert)][:1]
+        self.assertEqual(
+            report_message(report), post_message(dcx_text(report), (report.nmea,), hashtags=report_hashtags(report))
+        )
+        self.assertNotIn('### DCX Message', report_message(report))
+
+    def test_a_dcx_null_message_keeps_the_decoder_text(self):
+        report = azarashi.decode(DCX, timestamp=RECEIVED_AT)
+        self.assertIsInstance(report, dcx.NullMsg)
+        self.assertEqual(
+            report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
+        )
 
 
 class DcxEvacuationMessageTests(unittest.TestCase):
     def test_new_and_updated_alerts_explain_the_default_for_people_in_the_main_area(self):
-        for state, marker in ((1, '【発表】'), (2, '【更新】')):
+        for state, marker in ((1, '【海外災害情報】発表'), (2, '【海外災害情報】更新')):
             with self.subTest(state=state):
                 report = evacuation_report((24, 2, state))
                 text = report_message(report)
-                self.assertTrue(text.startswith(marker + 'DCX／避難先の指定\n'))
+                self.assertTrue(text.startswith(marker + '\n避難先（第2楕円）の指定を含む通報です。\n'))
                 self.assertIn('主範囲内の人への既定指示（IC-A-03）：危険区域を直ちに離れ、', text)
                 self.assertIn('受信した第2楕円で指定された避難先へ移動し、', text)
                 self.assertIn('ラジオなどで案内・情報を確認する、という内容です。', text)
@@ -192,25 +206,29 @@ class DcxEvacuationMessageTests(unittest.TestCase):
                     'その範囲内への別の指示がないことと、主範囲内の人への既定指示がないことは異なります。', text
                 )
                 self.assertIn('重なる区域では、主範囲の指示が優先します。', text)
-                supplement = text.split('受信値の復号テキスト', 1)[0]
+                supplement = text.split('受信内容（', 1)[0]
                 for image_assumption in ('黄色', '添付', '画像', 'あなたは'):
                     self.assertNotIn(image_assumption, supplement)
 
     def test_training_is_labelled_before_any_instruction(self):
         text = report_message(evacuation_report((24, 2, 0)))
-        self.assertTrue(text.startswith('【訓練・試験】DCX／避難先の指定\n以下は訓練電文に含まれる指示の説明です。\n'))
-        self.assertIn('*** This is a test message ***', text)
+        self.assertTrue(
+            text.startswith(
+                '【訓練・試験】海外災害情報\n避難先（第2楕円）の指定を含む通報です。\n以下は訓練電文に含まれる指示の説明です。\n'
+            )
+        )
+        self.assertNotIn('This is a test message', text)
 
     def test_release_explains_the_setting_without_a_fresh_evacuation_instruction(self):
         text = report_message(evacuation_report((24, 2, 3)))
-        self.assertTrue(text.startswith('【解除】DCX／避難先の指定\n'))
-        supplement = text.split('受信値の復号テキスト', 1)[0]
+        self.assertTrue(text.startswith('【海外災害情報】解除\n避難先（第2楕円）の指定を含む通報です。\n'))
+        supplement = text.split('受信内容（', 1)[0]
         self.assertIn('既定指示（IC-A-03）の設定が含まれています。', supplement)
         self.assertIn('解除の通知であり、新たな避難行動を促すものとして扱いません。', supplement)
         self.assertNotIn('直ちに', supplement)
         self.assertNotIn('移動し、', supplement)
 
-    def test_explicit_a11_instructions_and_received_frame_are_preserved_verbatim(self):
+    def test_explicit_a11_instructions_are_shown_in_japanese_and_the_frame_is_preserved(self):
         # Nonempty A and B instructions are not replaced by the C10 default.
         report = evacuation_report((24, 2, 1), (70, 5, 3), (75, 5, 7))
         original_text = str(report)
@@ -218,11 +236,12 @@ class DcxEvacuationMessageTests(unittest.TestCase):
         original_camf = copy.deepcopy(report.camf.get_params())
         camf = report.camf
         text = report_message(report)
-        self.assertTrue(text.endswith(post_message(original_text, (report.nmea,), hashtags=report_hashtags(report))))
+        self.assertTrue(text.endswith(f'\n---\nNMEA: {report.nmea}'))
         for attribute in ('a11_international_library_a', 'a11_international_library_b'):
-            instruction = getattr(report, attribute)
-            self.assertTrue(instruction)
-            self.assertIn(instruction, text)
+            self.assertTrue(getattr(report, attribute))
+        for sentence in ja.INSTRUCTION['A'][4], ja.INSTRUCTION['B'][8]:
+            self.assertIn(sentence, text)
+        self.assertNotIn('Seek shelter in a building', text)
         self.assertEqual(str(report), original_text)
         self.assertEqual(
             {name: value for name, value in report.get_params().items() if name != 'camf'}, original_params
@@ -236,25 +255,32 @@ class DcxEvacuationMessageTests(unittest.TestCase):
                 report = evacuation_report(*fields)
                 self.assertIn('主範囲内の人への既定指示（IC-A-03）', report_message(report))
 
-    def test_unreviewed_libraries_and_other_secondary_configurations_preserve_received_text(self):
+    def test_unreviewed_libraries_and_other_secondary_configurations_get_no_default_instruction(self):
         for fields in (((66, 1, 1),), ((67, 3, 1),), ((141, 5, 1),), ((141, 5, 17),), ((141, 5, 31),), ((129, 2, 3),)):
             with self.subTest(fields=fields):
                 report = evacuation_report(*fields)
-                self.assertEqual(
-                    report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
-                )
+                text = report_message(report)
+                self.assertEqual(text, post_message(dcx_text(report), (report.nmea,), hashtags=report_hashtags(report)))
+                self.assertNotIn('IC-A-03', text)
+                self.assertNotIn('既定指示', text)
 
-    def test_public_recording_preserves_all_other_received_text(self):
+    def test_public_recording_keeps_the_decoder_text_of_other_dcr_and_writes_dcx_in_japanese(self):
         checked = 0
         for recording in manifest()['recordings']:
             for report in decode_reports(recording):
                 if isinstance(report, (dcr.Marine, dcr.NankaiTroughEarthquake)):
                     continue  # These already have separate formatters.
                 with self.subTest(recording=recording, nmea=report.nmea):
-                    self.assertEqual(
-                        report_message(report),
-                        post_message(str(report), (report.nmea,), hashtags=report_hashtags(report)),
-                    )
+                    if isinstance(report, dcx.AlertBase):
+                        text = report_message(report)
+                        self.assertTrue(text.startswith(('【訓練・試験】', '【')), text)
+                        for english in ('### DCX', 'A1 -', 'EX1 -', 'Hazard definition', 'Undefined', '(ja)'):
+                            self.assertNotIn(english, text)
+                    else:
+                        self.assertEqual(
+                            report_message(report),
+                            post_message(str(report), (report.nmea,), hashtags=report_hashtags(report)),
+                        )
                     checked += 1
         self.assertGreater(checked, 200)
 
@@ -262,42 +288,45 @@ class DcxEvacuationMessageTests(unittest.TestCase):
 class MtInfoEvacuationMessageTests(unittest.TestCase):
     def test_both_directions_include_the_received_range_without_assuming_an_image(self):
         for direction, action in ((0, '追加楕円の範囲から離れる'), (1, '追加楕円の範囲へ向かう')):
-            for state, marker in ((1, '【発表】'), (2, '【更新】')):
+            for state, marker in ((1, '【自治体情報】発表'), (2, '【自治体情報】更新')):
                 with self.subTest(direction=direction, state=state):
                     report = mtinfo_report((162, 1, direction), (24, 2, state))
                     text = report_message(report)
-                    self.assertTrue(text.startswith(marker + 'DCX／自治体の追加避難指示\n'))
+                    self.assertTrue(text.startswith(marker + '\n自治体の追加避難指示を含む通報です。\n'))
                     self.assertIn(f'通報対象者への追加指示：{action}、という内容です。', text)
                     self.assertIn('中心 北緯41.757292°・東経140.701261°', text)
                     self.assertIn('半長軸0.535km・半短軸0.535km、方位-37.96875°（東0°・北向き正）', text)
                     self.assertIn('A11の指示も送られている場合は、追加指示と併せて参照します。', text)
-                    supplement = text.split('受信値の復号テキスト', 1)[0]
+                    supplement = text.split('受信内容（', 1)[0]
                     for invented in ('IC-A-03', '優先', '画像', '添付', '安全区域', '安全な場所', '経路', 'あなた'):
                         self.assertNotIn(invented, supplement)
 
     def test_training_and_release_are_explained_before_any_received_instruction(self):
         training = report_message(mtinfo_report())
         self.assertTrue(
-            training.startswith('【訓練・試験】DCX／自治体の追加避難指示\n以下は訓練電文に含まれる指示の説明です。\n')
+            training.startswith(
+                '【訓練・試験】自治体情報\n自治体の追加避難指示を含む通報です。\n以下は訓練電文に含まれる指示の説明です。\n'
+            )
         )
         for direction in (0, 1):
             with self.subTest(direction=direction):
                 text = report_message(mtinfo_report((24, 2, 3), (162, 1, direction)))
-                self.assertTrue(text.startswith('【解除】DCX／自治体の追加避難指示\n'))
-                supplement = text.split('受信値の復号テキスト', 1)[0]
+                self.assertTrue(text.startswith('【自治体情報】解除\n自治体の追加避難指示を含む通報です。\n'))
+                supplement = text.split('受信内容（', 1)[0]
                 self.assertIn('追加指示の設定が含まれています。', supplement)
                 self.assertIn('解除の通知であり、新たな避難行動を促すものとして扱いません。', supplement)
                 self.assertNotIn('通報対象者への追加指示：', supplement)
 
-    def test_a11_original_text_frame_and_report_are_preserved(self):
+    def test_a11_japanese_text_frame_and_report_are_preserved(self):
         report = mtinfo_report((70, 10, (2 << 8) | 4))
         original_text = str(report)
         before = copy.deepcopy({k: v for k, v in report.get_params().items() if k != 'camf'})
         before_camf = copy.deepcopy(report.camf.get_params())
         text = report_message(report)
-        self.assertTrue(text.endswith(post_message(original_text, (report.nmea,), hashtags=report_hashtags(report))))
+        self.assertTrue(text.endswith(f'\n---\nNMEA: {report.nmea}'))
         self.assertTrue(report.a11_japanese_library)
-        self.assertIn(report.a11_japanese_library, text)
+        self.assertIn(report.a11_japanese_library_ja, text)
+        self.assertNotIn(report.a11_japanese_library, text)
         self.assertEqual({k: v for k, v in report.get_params().items() if k != 'camf'}, before)
         self.assertEqual(report.camf.get_params(), before_camf)
         self.assertEqual(str(report), original_text)
@@ -310,14 +339,14 @@ class MtInfoEvacuationMessageTests(unittest.TestCase):
         self.assertIn('追加楕円の範囲へ向かう', text)
         self.assertIn('中心 南緯90.000000°・東経45.000000°', text)
         self.assertIn('半長軸0.216km・半短軸0.216km、方位-90°', text)
-        self.assertTrue(text.endswith(post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))))
+        self.assertTrue(text.endswith(f'\n---\nNMEA: {report.nmea}'))
         extreme = report_message(
             mtinfo_report((163, 17, 131071), (180, 17, 131071), (197, 5, 31), (202, 5, 31), (207, 7, 127))
         )
         self.assertIn('中心 北緯90.000000°・西経135.000000°', extreme)
         self.assertIn('半長軸2500km・半短軸2500km、方位88.59375°', extreme)
 
-    def test_no_additional_instruction_or_unreviewed_fields_keep_existing_text(self):
+    def test_no_additional_instruction_or_unreviewed_fields_use_the_plain_dcx_text(self):
         for fields in (
             ((162, 52, 0),),
             ((214, 6, 0),),
@@ -329,13 +358,14 @@ class MtInfoEvacuationMessageTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 report = mtinfo_report(*fields)
                 self.assertEqual(
-                    report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
+                    report_message(report),
+                    post_message(dcx_text(report), (report.nmea,), hashtags=report_hashtags(report)),
                 )
         report = mtinfo_report()
         report.ex3_additional_ellipse_centre_latitude = float('nan')
-        self.assertEqual(
-            report_message(report), post_message(str(report), (report.nmea,), hashtags=report_hashtags(report))
-        )
+        text = report_message(report)
+        self.assertEqual(text, post_message(dcx_text(report), (report.nmea,), hashtags=report_hashtags(report)))
+        self.assertIn('追加楕円：受信値を確認できないため、本文には示していません', text)
 
 
 if __name__ == '__main__':
