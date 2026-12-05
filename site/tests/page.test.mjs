@@ -121,6 +121,33 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
+  test('the newest post says where it comes from, that the sample is one, and keeps the focus when replaced', async () => {
+    const page = await open('');
+    assert.match(await page.eval(text('#now .now-head')), /最新の受信通報.*しらす（非公式）.*見本・署名なし/s);
+    assert.match(await page.eval(attr('#now button', 'aria-label')), /^見本（署名なしの手元のデータ）・しらすが受信した最新の通報（非公式）/);
+    await page.eval(`document.querySelector('#now button').focus()`);
+    const id = await page.eval(`window.shirasuPreview.add(${JSON.stringify({ ...sample[0].event, id: 'e'.repeat(64) })})`);
+    await page.until(`document.querySelector('#now button').dataset.id === '${id}'`);
+    assert.equal(await page.eval(`document.activeElement === document.querySelector('#now button')`), true);
+    await page.close();
+  });
+
+  test('the sample status beats only on this machine, not when served from elsewhere', async () => {
+    const local = await open('');
+    await local.until(`document.querySelector('#beat').classList.contains('pulse')`, 4000);
+    await local.close();
+    const page = await browser.page();
+    await page.goto(`${server.origin.replace('127.0.0.1', 'shirasu.test')}/?map=sample&status=sample`);
+    await page.until(`document.querySelector('#beat').dataset.state === 'ok'`);
+    await page.eval(`window.__pulses = 0; new MutationObserver(() => {
+      if (document.querySelector('#beat').classList.contains('pulse')) window.__pulses += 1;
+    }).observe(document.querySelector('#beat'), { attributes: true })`);
+    await new Promise((r) => setTimeout(r, 7000));
+    assert.equal(await page.eval('window.__pulses'), 0);
+    assert.equal(await page.eval(`document.querySelector('#beat').classList.contains('pulse')`), false);
+    await page.close();
+  });
+
   test('the URL is not rewritten when nothing changed, and the search keeps to 200 characters', async () => {
     const page = await open('&q=' + 'あ'.repeat(300), { ready: `/^0件|^$/.test(document.querySelector('#result-count').textContent) || document.querySelector('#result-count').textContent.includes('の0件')` });
     assert.equal(await page.eval(`document.querySelector('#q').maxLength`), 200);

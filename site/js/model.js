@@ -66,6 +66,14 @@ export function parse(e) {
   };
 }
 
+/**
+ * Whether a post cancels or lifts something: the v1 tags say so (`cancel`, `all-clear`), or, for posts
+ * made before those tags, its title has 取消・取り消し・解除 (the receiver's titles, e.g. 「…(取消)」「…解除」).
+ */
+export function isCleared(r) {
+  return Boolean(r.map?.cleared) || /取消|取り消し|解除/.test(r.title || '');
+}
+
 const STATES = ['ok', 'degraded', 'down'];
 
 /**
