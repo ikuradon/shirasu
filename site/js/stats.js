@@ -20,9 +20,22 @@ export function dayKey(t) {
   return new Date((t + JST) * 1000).toISOString().slice(0, 10);
 }
 
-/** Whether the loaded posts are complete from `from` to `to`: the range is settled and has no gap in it. */
+/** Whether the loaded posts are complete from `from` to `to`: the range is settled and no gap overlaps it. */
 export function complete(coverage, from, to) {
-  return coverage.since !== null && coverage.since <= from && !coverage.gaps.some((t) => t >= from && t <= to);
+  return coverage.since !== null && coverage.since <= from && !coverage.gaps.some((g) => g.from <= to && g.to >= from);
+}
+
+/**
+ * What a live subscription missed while it was away. The connection was lost at `lost` (or the relay
+ * CLOSED it); on coming back it asked again from `since` (never more than 72 hours back) and got `count`
+ * posts, the oldest at `oldest`, before EOSE. The relay answers newest first and at most `limit` posts,
+ * so a full answer may have left out the posts from `since` up to its oldest one.
+ * Returns the gap {from, to} (Unix seconds, inclusive) or null when nothing can be missing.
+ */
+export function missedWhileAway({ lost, since, count, oldest, limit }) {
+  // Everything up to `lost` was received; after coming back, everything from `certain` on.
+  const certain = count >= limit ? Math.max(since, oldest) : since;
+  return certain > lost ? { from: lost, to: certain } : null;
 }
 
 /**
@@ -87,11 +100,13 @@ export function calendar(records, { now, since, coverage = { since: -Infinity, g
  * while that is not settled (the history has not ended with EOSE: still loading, timed out or
  * CLOSED; only the posts received so far are known). The first answer covers `windowStart`
  * (72 hours back) unless it was cut by the relay's limit (then from the oldest post); paging back
- * covers to the oldest post; when the relay has nothing older, everything is. `gaps` are seconds
- * with more posts than one page holds (js/feed.js nextPage): part of them may be missing.
+ * covers to the oldest post; when the relay has nothing older, everything is. `gaps` ({from, to},
+ * inclusive) are the seconds with more posts than one page holds (js/feed.js nextPage) and the spans
+ * the live subscription `missed` while it was away (missedWhileAway, or {from, to: Infinity} while it
+ * still is): part of them may be missing.
  */
-export function coverage({ history, oldest, windowStart, truncated, exhausted, skipped = [] }) {
-  const gaps = [...skipped].sort((a, b) => a - b);
+export function coverage({ history, oldest, windowStart, truncated, exhausted, skipped = [], missed = [] }) {
+  const gaps = [...[...skipped].map((t) => ({ from: t, to: t })), ...missed].sort((a, b) => a.from - b.from);
   if (history !== 'done') return { since: null, gaps };
   if (exhausted) return { since: -Infinity, gaps };
   if (!Number.isFinite(oldest)) return { since: windowStart, gaps };
