@@ -173,6 +173,7 @@ jobs:
         # Signatures and ids of real posts, image URL rules, status time limits,
         # 72-hour buckets, relay reconnects/CLOSED/timeouts, the vendored library's hashes,
         # the map data (v1 codes, hashes), reading the receiver's tags, the period, time-lapse and URL view, and the statistics.
+        # tests/page.test.mjs drives the page in the runner's Chrome (google-chrome) over the DevTools pipe.
         run: node --test site/tests/*.test.mjs
       - name: Serve the site image read-only and check it
         run: |

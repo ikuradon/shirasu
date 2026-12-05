@@ -10,6 +10,11 @@
 export const STEP = 600;
 /** The slider always spans at least the 72 hours the page loads first. */
 export const SPAN = 72 * 3600;
+/**
+ * The furthest back a period may reach (the slider, the URL and "last N minutes" alike). A period
+ * opened from a link that reaches before what is loaded makes the page read older posts (app.js).
+ */
+export const REACH = 31 * 86400;
 export const PRESETS = [1, 6, 24, 72];
 export const ALL = { kind: 'all' };
 
@@ -17,10 +22,24 @@ const floorStep = (s) => Math.floor(s / STEP) * STEP;
 /** Fixed windows sit on whole steps of the clock (12:30, not 12:31:07), counted from the last one. */
 const anchor = (now) => floorStep(now);
 
-/** The slider's left end in seconds before now (negative): 72 hours, or further back to the oldest post loaded. */
+/**
+ * The slider's left end in seconds before now (negative): 72 hours, or further back to the oldest
+ * post loaded, never past REACH.
+ */
 export function sliderMin(now, oldest) {
   const back = Number.isFinite(oldest) ? Math.ceil((now - oldest) / STEP) * STEP : 0;
-  return -Math.max(SPAN, back);
+  return -Math.min(REACH, Math.max(SPAN, back));
+}
+
+/**
+ * Where a period starts and ends, for the label and for reading out (Unix seconds).
+ * `from: null` means from the oldest post loaded, `to: null` means up to now.
+ * These are the period's own times; the thumbs only stand for them as well as the slider can.
+ */
+export function ends(period, now) {
+  if (period.kind === 'last') return { from: now - period.seconds, to: null };
+  if (period.kind === 'fixed') return { from: period.from, to: period.to };
+  return { from: null, to: null };
 }
 
 /** The window of a period as absolute seconds: posts with from < created_at <= to. */
@@ -32,12 +51,15 @@ export function resolve(period, now) {
 
 export const within = (r, { from, to }) => r.created_at > from && r.created_at <= to;
 
-/** The two thumbs (seconds before now, multiples of STEP) for a period. */
+/**
+ * The two thumbs (seconds before now, multiples of STEP) for a period. The right end stands for
+ * "now" only: a fixed window's end stays at least a step left of it, even when it is that recent.
+ */
 export function thumbs(period, now, min) {
   if (period.kind === 'all') return { from: min, to: 0 };
   if (period.kind === 'last') return { from: Math.max(min, -Math.round(period.seconds / STEP) * STEP), to: 0 };
   const a = anchor(now);
-  const to = Math.min(0, Math.max(min + STEP, -floorStep(a - period.to)));
+  const to = Math.min(-STEP, Math.max(min + STEP, -floorStep(a - period.to)));
   const from = Math.min(to - STEP, Math.max(min, -Math.ceil((a - period.from) / STEP) * STEP));
   return { from, to };
 }
@@ -112,11 +134,13 @@ export function shownBy(plan, t) {
 // Anything that does not parse, or names something the page does not have, is ignored.
 
 const TYPE_MAX = 32;
-const Q_MAX = 200;
+/** The search box takes this many characters (index.html maxlength), and so does the URL. */
+export const Q_MAX = 200;
+const TYPES_MAX = 1024;    // a longer type= is not split at all
 const AREA = /^(?:post:[0-9a-f]{64}|[a-z]{2,12}:[0-9A-Za-z._-]{1,40})$/;
 
-/** A period from its URL form, or null. Fixed windows must end by now and not wholly before `oldestAllowed`. */
-export function parsePeriod(value, { now, oldestAllowed = now - SPAN } = {}) {
+/** A period from its URL form, or null. It may reach back REACH at most, and a fixed window must end by now. */
+export function parsePeriod(value, { now }) {
   if (typeof value !== 'string') return null;
   if (value === 'all') return ALL;
   let m = /^(1|6|24|72)h$/.exec(value);
@@ -124,13 +148,13 @@ export function parsePeriod(value, { now, oldestAllowed = now - SPAN } = {}) {
   m = /^([1-9]\d{0,5})m$/.exec(value);
   if (m) {
     const seconds = Number(m[1]) * 60;
-    return seconds % STEP === 0 ? { kind: 'last', seconds } : null;
+    return seconds % STEP === 0 && seconds <= REACH ? { kind: 'last', seconds } : null;
   }
   m = /^(\d{9,11})-(\d{9,11})$/.exec(value);
   if (m) {
     const from = Number(m[1]);
     const to = Number(m[2]);
-    if (!(from < to) || to > now + STEP || to <= oldestAllowed) return null;
+    if (!(from < to) || to > now || from < now - REACH) return null;
     return { kind: 'fixed', from, to };
   }
   return null;
@@ -152,7 +176,8 @@ export function formatPeriod(period) {
 export function readView(search, { types, now }) {
   const p = new URLSearchParams(search);
   const known = new Set(types);
-  const typeList = (p.get('type') || '').split(',').filter((t) => t.length <= TYPE_MAX && known.has(t));
+  const raw = p.get('type') || '';
+  const typeList = raw.length > TYPES_MAX ? [] : raw.split(',').filter((t) => t.length <= TYPE_MAX && known.has(t));
   const training = ['all', 'real', 'only'].includes(p.get('training')) ? p.get('training') : 'all';
   const q = (p.get('q') || '').slice(0, Q_MAX);
   const area = AREA.test(p.get('area') || '') ? p.get('area') : null;
@@ -165,7 +190,7 @@ export function writeView(search, { types, training, q, period, area }) {
   const set = (k, v) => (v ? p.set(k, v) : p.delete(k));
   set('type', [...types].join(','));
   set('training', training !== 'all' ? training : '');
-  set('q', q);
+  set('q', q.slice(0, Q_MAX));
   set('period', period && period.kind !== 'all' ? formatPeriod(period) : '');
   set('area', area || '');
   return p.toString();
