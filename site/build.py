@@ -17,8 +17,16 @@ ROOT = pathlib.Path(__file__).resolve().parent
 (ROOT / 'data').mkdir(exist_ok=True)  # not in git: a fresh checkout has no data/
 shutil.copyfile(ROOT.parent / 'licenses' / 'README.md', ROOT / 'data' / 'licenses.md')
 print('wrote', ROOT / 'data' / 'licenses.md')
-BRAND = ('icon-512.png', 'icon-1024.png', 'logo-small.svg', 'favicon.svg', 'favicon.ico',
-         'favicon-32.png', 'favicon-16.png', 'apple-touch-icon.png')
+BRAND = (
+    'icon-512.png',
+    'icon-1024.png',
+    'logo-small.svg',
+    'favicon.svg',
+    'favicon.ico',
+    'favicon-32.png',
+    'favicon-16.png',
+    'apple-touch-icon.png',
+)
 for name in BRAND:
     shutil.copyfile(ROOT.parent / 'assets' / 'brand' / name, ROOT / 'data' / name)
     print('wrote', ROOT / 'data' / name)
