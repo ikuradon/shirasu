@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { calendar, countSince, coverage, dayKey, dayStart, weekStart } from '../js/stats.js';
+import { calendar, countSince, coverage, dayKey, dayStart, missedWhileAway, weekStart } from '../js/stats.js';
 import { TYPES, isCleared } from '../js/model.js';
 
 const H = 3600;
@@ -25,7 +25,7 @@ test('days and weeks are Japan days, weeks from Monday', () => {
 });
 
 const ALL_LOADED = { since: -Infinity, gaps: [] };
-const loadedSince = (since, gaps = []) => ({ since, gaps });
+const loadedSince = (since, gaps = []) => ({ since, gaps: gaps.map((t) => (typeof t === 'number' ? { from: t, to: t } : t)) });
 const posts = [
   { id: '1', type: '地震', created_at: jst(2026, 12, 5, 9), training: false },
   { id: '2', type: '地震', created_at: jst(2026, 12, 5, 0, 0), training: true },
@@ -111,7 +111,35 @@ test('what has been loaded: settled only after the history ended; 72 hours, cut,
   assert.equal(coverage({ ...base, oldest: NOW - H, truncated: true }).since, NOW - H);
   assert.equal(coverage({ ...base, oldest: NOW - 5 * D }).since, NOW - 5 * D);
   assert.equal(coverage({ ...base, oldest: NOW - 5 * D, exhausted: true }).since, -Infinity);
-  assert.deepEqual(coverage({ ...base, exhausted: true, skipped: new Set([NOW - 2, NOW - 9]) }).gaps, [NOW - 9, NOW - 2]);
+  assert.deepEqual(coverage({ ...base, exhausted: true, skipped: new Set([NOW - 2, NOW - 9]) }).gaps,
+    [{ from: NOW - 9, to: NOW - 9 }, { from: NOW - 2, to: NOW - 2 }]);
+  // Spans the live subscription missed are gaps too, in order with the seconds.
+  assert.deepEqual(coverage({ ...base, exhausted: true, skipped: [NOW - 2], missed: [{ from: NOW - 50, to: Infinity }] }).gaps,
+    [{ from: NOW - 50, to: Infinity }, { from: NOW - 2, to: NOW - 2 }]);
+});
+
+test('what the live subscription missed while away, and what that does to the counts', () => {
+  const limit = 500;
+  // Back soon: asked again from before the loss, a short answer: nothing missed.
+  assert.equal(missedWhileAway({ lost: NOW - H, since: NOW - H - 120, count: 3, oldest: NOW - H - 60, limit }), null);
+  // Away longer than 72 hours: asked only from 72 hours back, so the time before that is missed.
+  assert.deepEqual(missedWhileAway({ lost: NOW - 100 * H, since: NOW - 72 * H, count: 3, oldest: NOW - 70 * H, limit }),
+    { from: NOW - 100 * H, to: NOW - 72 * H });
+  // A full answer (newest first): the posts before its oldest one may be missing.
+  assert.deepEqual(missedWhileAway({ lost: NOW - 10 * H, since: NOW - 10 * H - 120, count: 500, oldest: NOW - 2 * H, limit }),
+    { from: NOW - 10 * H, to: NOW - 2 * H });
+  // Everything loaded but a span missed while away: not "everything", and the days in it are partial.
+  const cov = coverage({ history: 'done', oldest: NOW - 5 * D, windowStart: NOW - 72 * H, truncated: false, exhausted: true,
+    missed: [{ from: jst(2026, 12, 3, 12), to: jst(2026, 12, 3, 18) }] });
+  assert.equal(cov.since, -Infinity);
+  assert.equal(countSince(posts, weekStart(NOW), { now: NOW, coverage: cov }).covered, false);
+  assert.equal(countSince(posts, dayStart(NOW), { now: NOW, coverage: cov }).covered, true);
+  const days = Object.fromEntries(calendar(posts, { now: NOW, since: NOW - 72 * H, coverage: cov }).weeks.flat().map((d) => [d.key, d.state]));
+  assert.equal(days['2026-12-03'], 'partial');
+  assert.equal(days['2026-12-04'], 'full');
+  // Still away: everything from the loss on is partial, today too.
+  const away = { since: -Infinity, gaps: [{ from: jst(2026, 12, 4, 20), to: Infinity }] };
+  assert.equal(countSince(posts, dayStart(NOW), { now: NOW, coverage: away }).covered, false);
 });
 
 test('cancellations and all-clears are told apart, with or without the map tags', () => {

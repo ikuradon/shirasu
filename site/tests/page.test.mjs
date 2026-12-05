@@ -132,6 +132,19 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
+  test('a post dated ahead of the clock is counted today once its time comes', async () => {
+    const page = await open('');
+    const today = `Number(document.querySelector('#stats-today .stats-title .muted').textContent.match(/^(\\d+)件/)[1])`;
+    const before = await page.eval(today);
+    await page.eval(`window.shirasuPreview.add(${JSON.stringify({ ...sample[0].event, id: 'd'.repeat(64) })}, { age: -2 })`);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(await page.eval(today), before);
+    await new Promise((r) => setTimeout(r, 2500));
+    await page.eval(`document.querySelector('[data-preset="72"]').click()`);   // any redraw
+    await page.until(`${today} === ${before + 1}`);
+    await page.close();
+  });
+
   test('the sample status beats on this machine', async () => {
     const local = await open('');
     await local.until(`document.querySelector('#beat').classList.contains('pulse')`, 4000);

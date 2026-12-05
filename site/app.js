@@ -8,7 +8,7 @@ import {
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
 import { levelText } from './js/map-model.js';
-import { calendar, countSince, coverage, dayStart, weekStart } from './js/stats.js';
+import { calendar, countSince, coverage, dayStart, missedWhileAway, weekStart } from './js/stats.js';
 import {
   ALL, Q_MAX, REACH, advance, cover, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from './js/period.js';
@@ -93,6 +93,11 @@ const state = {
   olderError: '',
   exhausted: false,
   skipped: new Set(),      // seconds with more posts than one page holds: not all loaded (feed.nextPage)
+  // After the history: when the live subscription was lost (disconnected or CLOSED), what it asked for on
+  // coming back, and the spans it missed (stats.missedWhileAway).
+  liveLost: null,
+  catchUp: null,           // {lost, since, count, oldest} until the EOSE after coming back
+  missed: [],
 };
 /** Served from this machine (a local preview or the page tests), not from the site. */
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -238,9 +243,14 @@ function renderList() {
   renderChips();
 }
 
+let activityKey = '';
 function renderActivity() {
   const bs = bars();
   if (state.bucket !== null && (state.bucket >= bs.length || bs[state.bucket].gap)) state.bucket = null;
+  // The 72 bars change with the posts and the hour, not with a time-lapse step: skip a redraw that changes nothing.
+  const key = [state.bucket, state.bucketSize, state.truncated, state.oldest, state.skipped.size, ...bs.map((b) => `${b.from}:${b.count}:${+b.gap}:${+b.partial}`)].join('|');
+  if (key === activityKey) return;
+  activityKey = key;
   const max = Math.max(1, ...bs.map((b) => b.count));
   const el = $('#bars');
   keepFocus(el, 'b', () => {
@@ -310,9 +320,26 @@ const reportMap = new ReportMap({
 });
 
 /** Redraw the map only. It follows the filters and the period, but not the activity bars. */
+// The map is the slowest part of a redraw: it is drawn again only when its posts changed, and while a
+// time-lapse plays at most once a second (the list follows every step).
+const MAP_PLAY_MS = 1000;
+let mapKey = '';
+let mapDrawnAt = 0;
+let mapTimer = null;
 function renderMap() {
+  clearTimeout(mapTimer);
+  const wait = MAP_PLAY_MS - (performance.now() - mapDrawnAt);
+  if (state.play?.running && wait > 0) { mapTimer = setTimeout(renderMap, wait); return; }
   mapShown = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true }));
-  reportMap.show(mapShown.filter((r) => r.map), { glow: glowAges() });
+  const tagged = mapShown.filter((r) => r.map);
+  let sum = 0;
+  for (const r of tagged) sum += r.created_at;
+  const key = `${tagged.length}:${sum}:${tagged[0]?.id}:${tagged.at(-1)?.id}`;
+  if (key !== mapKey) {
+    mapKey = key;
+    mapDrawnAt = performance.now();
+    reportMap.show(tagged, { glow: glowAges() });
+  }
   renderMapNote();
 }
 
@@ -604,7 +631,12 @@ function stopPlay({ quiet = false, why = '' } = {}) {
   if (!state.play) return;
   clearTimeout(playTimer);
   state.play = null;
-  if (!quiet) { $('#play-status').textContent = `${why}タイムラプスを止めました。期間の全部を表示しています。`; render(); }
+  if (!quiet) {
+    $('#play-status').textContent = `${why}タイムラプスを止めました。期間の全部を表示しています。`;
+    // The buttons answer at once; the list and the map are drawn again after that frame.
+    renderPlay();
+    requestAnimationFrame(() => setTimeout(render));
+  }
 }
 /** Changing what is shown ends a time-lapse: it played the posts the old filters picked. */
 const filtersChanged = () => { barsCache = null; stopPlay({ why: '絞り込みが変わったので' }); };
@@ -699,7 +731,8 @@ let statsKey = '';
 
 function countCard(title, c, cov) {
   const why = cov.since === null ? '履歴をまだ読み終えていない（応答待ち・失敗を含む）ので、受け取った分だけです。'
-    : !Number.isFinite(cov.since) || cov.since <= c.from ? '一部の秒はリレーの上限で読み切れていないので、少ないかもしれません。'
+    : !Number.isFinite(cov.since) || cov.since <= c.from
+      ? 'リレーの上限で読み切れなかった秒や、リレーとの接続が切れていた間があるので、少ないかもしれません。'
       : `${jst.format(cov.since * 1000)}より前は読み込んでいないので、その分は入っていません。`;
   const max = Math.max(1, ...c.types.map((x) => x.count));
   const rows = c.types.map(({ type, count }) =>
@@ -714,12 +747,16 @@ function renderStats() {
   const cov = coverage({
     history: state.history, oldest: state.oldest, windowStart: t - HOURS * 3600,
     truncated: state.truncated, exhausted: state.exhausted, skipped: state.skipped,
+    missed: state.liveLost !== null ? [...state.missed, { from: state.liveLost, to: Infinity }] : state.missed,
   });
+  // Posts dated after this device's clock are left out until their time comes: count them in the key.
+  const records = sorted();
+  let ahead = 0;
+  while (ahead < records.length && records[ahead].created_at > t) ahead += 1;
   // Rebuild only when the numbers can have changed: the posts, what is loaded, or the day.
-  const key = [state.events.size, state.history, cov.since, cov.gaps.join(','), dayStart(t)].join(':');
+  const key = [state.events.size, ahead, state.history, cov.since, cov.gaps.map((g) => `${g.from}-${g.to}`).join(','), dayStart(t)].join(':');
   if (key === statsKey) return;
   statsKey = key;
-  const records = sorted();
   const today = countSince(records, dayStart(t), { order: TYPES, now: t, coverage: cov });
   const week = countSince(records, weekStart(t), { order: TYPES, now: t, coverage: cov });
   $('#stats-today').innerHTML = countCard('今日', today, cov);
@@ -730,7 +767,9 @@ function renderStats() {
     bar.style.setProperty('width', `${bar.dataset.w}%`);
   }
   const range = cov.since === null ? null : Number.isFinite(cov.since) ? `${jstMinute.format(cov.since * 1000)}以降` : 'ボットの投稿すべて';
-  const gaps = cov.gaps.length ? `。ただし ${cov.gaps.map((g) => jstFull.format(g * 1000)).join('、')} の秒は一部未取得の可能性があります` : '';
+  const span = (g) => (g.to === Infinity ? `${jstMinute.format(g.from * 1000)}から（リレーとの接続が切れています）`
+    : g.from === g.to ? `${jstFull.format(g.from * 1000)}の1秒` : `${jstMinute.format(g.from * 1000)}〜${jstMinute.format(g.to * 1000)}`);
+  const gaps = cov.gaps.length ? `。ただし ${cov.gaps.map(span).join('、')} は一部未取得の可能性があります` : '';
   $('#stats-scope').textContent = state.history === 'loading' ? '履歴を読み込み中です。いまは受け取った分だけを数えています。'
     : range === null ? `リレーから履歴を読み終えていません（${HISTORY_ERROR[state.history] || ''}）。受け取った分だけを数えています。`
       : `このページが読み込めた範囲（${range}${gaps}）の通報を、絞り込みに関係なく日本時間で数えています。` +
@@ -834,6 +873,7 @@ function postsFilter() {
     return [{ kinds: [1], authors: [BOT], since: now() - HOURS * 3600, limit: HISTORY_LIMIT }];
   }
   const since = Math.max(now() - HOURS * 3600, (state.newest || now()) - LIVE_OVERLAP_SECONDS);
+  if (state.liveLost !== null) state.catchUp = { lost: state.liveLost, since, count: 0, oldest: Infinity };
   return [{ kinds: [1], authors: [BOT], since }];
 }
 let historyTimer;
@@ -846,10 +886,25 @@ function startPosts() {
     onEvent(e) {
       const live = state.history === 'done';
       if (!live) state.historyCount += 1;
+      if (live && state.catchUp) {
+        state.catchUp.count += 1;
+        if (Number.isSafeInteger(e?.created_at)) state.catchUp.oldest = Math.min(state.catchUp.oldest, e.created_at);
+      }
       ingest(e, { live });
     },
     async onEose() {
-      if (state.history === 'done') return;
+      if (state.history === 'done') {
+        // Back after a break: whatever the answer could not hold is a gap in what was received.
+        const c = state.catchUp;
+        if (c) {
+          const gap = missedWhileAway({ ...c, limit: RELAY_MAX_LIMIT });
+          if (gap) state.missed.push(gap);
+          state.catchUp = null;
+          state.liveLost = null;
+          render();
+        }
+        return;
+      }
       clearTimeout(historyTimer);
       await feed.settled();                  // decide on the checked history, not on what is still being verified
       if (state.history === 'done') return;
@@ -867,13 +922,21 @@ function startPosts() {
       // The relay ended the subscription: say so, and ask again later.
       liveNote = `リレーが購読を終了しました${reason ? `（${reason}）` : ''}。再試行します…`;
       if (state.history !== 'done') state.history = 'closed';
+      else liveLost();
       clearTimeout(historyTimer);
       renderLive();
       render();
       setTimeout(() => { liveNote = ''; renderLive(); startPosts(); }, 30000);
     },
-    onDisconnect() { if (state.history !== 'done') state.historyCount = 0; },
+    onDisconnect() { if (state.history !== 'done') state.historyCount = 0; else liveLost(); },
   });
+}
+
+/** The live subscription is away from now: what arrives after this is unknown until it is back. */
+function liveLost() {
+  if (state.liveLost === null) state.liveLost = state.catchUp?.lost ?? now();
+  state.catchUp = null;
+  render();
 }
 
 /** Everything from the oldest loaded post onward is loaded (pages are contiguous). */
@@ -1046,6 +1109,7 @@ function beat() {
 $('#beat').addEventListener('animationend', (ev) => ev.currentTarget.classList.remove('pulse'));
 
 const STATE_LABEL = { ok: '正常', degraded: '一部に問題', down: '停止中', unknown: '不明' };
+let statusGrid = '';
 function renderStatus() {
   const overall = overallState(status, now());
   const fresh = overall !== 'unknown';
@@ -1069,8 +1133,9 @@ function renderStatus() {
     ['画像サービス', images.state, STATE_LABEL[images.state], images.checked ? `確認 ${jstTime.format(images.checked * 1000)}・1分ごと` : 'shirasu-images.yabu.me'],
     ['最終投稿', last ? 'ok' : 'unknown', last ? ago(last.created_at) : '—', last ? `${label(last.type)}・リレーから取得` : 'リレーから取得'],
   ];
-  $('#status-grid').innerHTML = items.map(([k, st, v, h]) =>
+  const grid = items.map(([k, st, v, h]) =>
     `<div class="st-card st-${st}"><span class="k"><span class="dot"></span>${esc(k)}</span><span class="v">${esc(v)}</span><span class="h">${esc(h)}</span></div>`).join('');
+  if (grid !== statusGrid) { statusGrid = grid; $('#status-grid').innerHTML = grid; }
 }
 
 // ---- licenses -----------------------------------------------------------------
