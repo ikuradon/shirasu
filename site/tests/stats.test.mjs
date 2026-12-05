@@ -181,3 +181,32 @@ test('the map\'s key tells apart sets of posts that share their count, ends and 
   assert.notEqual(drawKey(a), drawKey(b));
   assert.equal(drawKey(a), drawKey(a.map((r) => ({ ...r }))));
 });
+
+test('a catch-up ends at its EOSE: live posts arriving while it is still being checked are not part of it', async () => {
+  const limit = 500;
+  const lost = NOW - 10 * H;
+  const c = new CatchUp({ lost, since: lost - 120 });
+  // 499 events before the EOSE, their checks still running.
+  let release;
+  const slow = new Promise((r) => { release = r; });
+  for (let i = 0; i < 499; i++) c.received(slow.then(() => NOW - 2 * H + i * 10));
+  c.close();                                            // EOSE
+  // Live posts after it: one more would make the answer look full, and an old one checked first
+  // would place the boundary before the real gap.
+  c.received(Promise.resolve(lost - 60));
+  c.received(Promise.resolve(NOW));
+  const settled = c.settled();
+  release();
+  await settled;
+  assert.equal(c.count, 499);
+  assert.equal(c.oldest, NOW - 2 * H);
+  // Not full: the answer covered everything from where it asked.
+  assert.equal(c.gap({ limit, at: NOW }), null);
+  // Had it been full, the boundary would still come from the answer's own posts.
+  const full = new CatchUp({ lost, since: lost - 120 });
+  for (let i = 0; i < 500; i++) full.received(Promise.resolve(NOW - 2 * H + i));
+  full.close();
+  full.received(Promise.resolve(lost - 60));
+  await full.settled();
+  assert.deepEqual(full.gap({ limit, at: NOW }), { from: lost, to: NOW - 2 * H });
+});
