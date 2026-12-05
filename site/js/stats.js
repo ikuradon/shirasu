@@ -32,10 +32,45 @@ export function complete(coverage, from, to) {
  * so a full answer may have left out the posts from `since` up to its oldest one.
  * Returns the gap {from, to} (Unix seconds, inclusive) or null when nothing can be missing.
  */
-export function missedWhileAway({ lost, since, count, oldest, limit }) {
+export function missedWhileAway({ lost, since, count, oldest, limit, at = Infinity }) {
   // Everything up to `lost` was received; after coming back, everything from `certain` on.
-  const certain = count >= limit ? Math.max(since, oldest) : since;
+  // `oldest` is from verified posts only; with none, nothing before the EOSE (`at`) is certain.
+  const certain = count >= limit ? Math.max(since, Math.min(oldest, at)) : since;
   return certain > lost ? { from: lost, to: certain } : null;
+}
+
+/**
+ * The answer to a live subscription asked again after a break. How many events the relay sent decides
+ * whether the answer was full (`received`, before checking them); where it is certain to start is
+ * decided by the posts that passed the checks (`verified`), so one forged old event cannot hide a gap.
+ */
+export class CatchUp {
+  constructor({ lost, since }) {
+    this.lost = lost;
+    this.since = since;
+    this.count = 0;
+    this.oldest = Infinity;
+    this.checks = [];
+  }
+
+  /**
+   * One event of the answer, and the check of it (a promise of its created_at when it passed, or
+   * null): counted now, placed when checked.
+   */
+  received(check) {
+    this.count += 1;
+    if (check) this.checks.push(Promise.resolve(check).then((t) => this.verified(t), () => {}));
+  }
+
+  /** Every event received so far has been checked. */
+  settled() { return Promise.all(this.checks); }
+
+  verified(createdAt) { if (Number.isSafeInteger(createdAt)) this.oldest = Math.min(this.oldest, createdAt); }
+
+  /** The gap left once the answer ended with EOSE at `at` (Unix seconds), or null. */
+  gap({ limit, at }) {
+    return missedWhileAway({ lost: this.lost, since: this.since, count: this.count, oldest: this.oldest, limit, at });
+  }
 }
 
 /**
