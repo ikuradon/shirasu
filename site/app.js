@@ -575,22 +575,26 @@ function renderNow() {
   el.hidden = !r;
   if (!r) return;
   const cancel = r.map?.cleared || /取消|取り消し/.test(r.title);
-  const key = `${r.id}:${Math.floor((now() - r.created_at) / 60)}`;
-  if (el.dataset.key === key) return;            // unchanged: keep focus and avoid work
-  const isNew = el.dataset.id && el.dataset.id !== r.id;
-  el.dataset.key = key;
+  const when = `${jst.format(r.created_at * 1000)}・${ago(r.created_at)}`;
+  const aria = `最新の通報: ${label(r.type)}${r.training ? '（訓練・試験）' : ''}${cancel ? '（取消・解除）' : ''} ${r.title}、${ago(r.created_at)}。詳細を開く`;
+  if (el.dataset.id === r.id) {
+    // The same post: only the time moves on (the button stays, and so does its focus).
+    el.querySelector('.time').textContent = when;
+    el.querySelector('button').setAttribute('aria-label', aria);
+    return;
+  }
+  const isNew = Boolean(el.dataset.id) && state.history === 'done';   // not while the history is still filling in
   el.dataset.id = r.id;
   el.className = `now${r.training ? ' training' : ''}${cancel ? ' cancel' : ''}${isNew ? ' new' : ''}`;
   el.style.setProperty('--c', typeColor(r.type));
   const flags = [r.training && '<span class="tag-train">訓練・試験</span>', cancel && '<span class="tag-cancel">取消・解除</span>'].filter(Boolean).join('');
   el.innerHTML = `<button type="button" class="now-btn" data-id="${esc(r.id)}">
       <span class="now-head"><span class="now-label">いま</span><span class="type">${esc(label(r.type))}</span>${flags}
-        <time class="time" datetime="${new Date(r.created_at * 1000).toISOString()}">${jst.format(r.created_at * 1000)}・${ago(r.created_at)}</time></span>
+        <time class="time" datetime="${new Date(r.created_at * 1000).toISOString()}">${when}</time></span>
       <span class="now-title">${esc(r.title)}</span>
       ${r.snippet ? `<span class="now-snippet">${esc(r.snippet)}</span>` : ''}
     </button>`;
-  el.querySelector('button').setAttribute('aria-label',
-    `最新の通報: ${label(r.type)}${r.training ? '（訓練・試験）' : ''}${cancel ? '（取消・解除）' : ''} ${r.title}、${ago(r.created_at)}。詳細を開く`);
+  el.querySelector('button').setAttribute('aria-label', aria);
 }
 $('#now').addEventListener('click', (ev) => { const b = ev.target.closest('[data-id]'); if (b) openDetail(b.dataset.id); });
 
