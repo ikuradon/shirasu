@@ -20,16 +20,22 @@ export function dayKey(t) {
   return new Date((t + JST) * 1000).toISOString().slice(0, 10);
 }
 
+/** Whether the loaded posts are complete from `from` to `to`: the range is settled and has no gap in it. */
+export function complete(coverage, from, to) {
+  return coverage.since !== null && coverage.since <= from && !coverage.gaps.some((t) => t >= from && t <= to);
+}
+
 /**
- * Posts since `from` (inclusive) by type, most first (ties in `order`), with the total and
- * how many were drills. `covered`: false when part of the span was not loaded.
+ * Posts from `from` up to `now` (both inclusive; posts dated after this device's clock are left out,
+ * as in the calendar) by type, most first (ties in `order`), with the total and how many were drills.
+ * `covered`: false when part of the span was not loaded (see coverage()).
  */
-export function countSince(records, from, { order = [], coveredSince = -Infinity } = {}) {
+export function countSince(records, from, { order = [], now, coverage = { since: -Infinity, gaps: [] } }) {
   const byType = new Map();
   let total = 0;
   let training = 0;
   for (const r of records) {
-    if (r.created_at < from) continue;
+    if (r.created_at < from || r.created_at > now) continue;
     total += 1;
     if (r.training) training += 1;
     byType.set(r.type, (byType.get(r.type) || 0) + 1);
@@ -37,24 +43,25 @@ export function countSince(records, from, { order = [], coveredSince = -Infinity
   const rank = (t) => (order.includes(t) ? order.indexOf(t) : order.length);
   const types = [...byType].map(([type, count]) => ({ type, count }))
     .sort((a, b) => b.count - a.count || rank(a.type) - rank(b.type) || (a.type < b.type ? -1 : 1));
-  return { from, total, training, types, covered: coveredSince <= from };
+  return { from, total, training, types, covered: complete(coverage, from, now) };
 }
 
 /**
  * A calendar of the weeks from the one holding `since` to the one holding `now`: rows of 7 days
  * (Monday first). Each day: {key, start, count, state} where state is
  *   'future'   after today
- *   'missing'  wholly before `coveredSince` (not loaded: not the same as no posts)
- *   'partial'  partly loaded (the day `coveredSince` falls in), or today (not over yet)
+ *   'missing'  wholly before the loaded range (not loaded: not the same as no posts)
+ *   'partial'  partly loaded (the day the range starts in, or one with a gap), today (not over yet),
+ *              or any day while the range is not settled (the posts received so far)
  *   'full'     the whole day is loaded
  * and `level` 0–4 for the heat map (0: none), scaled to the busiest day shown.
  */
-export function calendar(records, { now, since, coveredSince = -Infinity }) {
+export function calendar(records, { now, since, coverage = { since: -Infinity, gaps: [] } }) {
   const first = weekStart(Math.min(since, now));
   const last = weekStart(now) + 7 * DAY;
   const counts = new Map();
   for (const r of records) {
-    if (r.created_at < first || r.created_at >= last) continue;
+    if (r.created_at < first || r.created_at >= last || r.created_at > now) continue;
     const d = dayStart(r.created_at);
     counts.set(d, (counts.get(d) || 0) + 1);
   }
@@ -64,8 +71,8 @@ export function calendar(records, { now, since, coveredSince = -Infinity }) {
     const days = [];
     for (let d = w; d < w + 7 * DAY; d += DAY) {
       const state = d > today ? 'future'
-        : d + DAY <= coveredSince ? 'missing'
-          : d < coveredSince || d === today ? 'partial' : 'full';
+        : coverage.since !== null && d + DAY <= coverage.since ? 'missing'
+          : d === today || !complete(coverage, d, d + DAY - 1) ? 'partial' : 'full';
       days.push({ key: dayKey(d), start: d, count: state === 'future' || state === 'missing' ? 0 : counts.get(d) || 0, state });
     }
     weeks.push(days);
@@ -76,13 +83,17 @@ export function calendar(records, { now, since, coveredSince = -Infinity }) {
 }
 
 /**
- * Since when the loaded posts are complete: everything after this is loaded.
- * The first answer covers `windowStart` (72 hours back) unless it was cut by the relay's
- * limit (then from the oldest post); paging back covers to the oldest post; when the
- * relay has nothing older, everything is.
+ * What the loaded posts cover: {since, gaps}. `since` is from when everything is loaded, or null
+ * while that is not settled (the history has not ended with EOSE: still loading, timed out or
+ * CLOSED; only the posts received so far are known). The first answer covers `windowStart`
+ * (72 hours back) unless it was cut by the relay's limit (then from the oldest post); paging back
+ * covers to the oldest post; when the relay has nothing older, everything is. `gaps` are seconds
+ * with more posts than one page holds (js/feed.js nextPage): part of them may be missing.
  */
-export function coveredSince({ oldest, windowStart, truncated, exhausted }) {
-  if (exhausted) return -Infinity;
-  if (!Number.isFinite(oldest)) return windowStart;
-  return truncated ? oldest : Math.min(oldest, windowStart);
+export function coverage({ history, oldest, windowStart, truncated, exhausted, skipped = [] }) {
+  const gaps = [...skipped].sort((a, b) => a - b);
+  if (history !== 'done') return { since: null, gaps };
+  if (exhausted) return { since: -Infinity, gaps };
+  if (!Number.isFinite(oldest)) return { since: windowStart, gaps };
+  return { since: truncated ? oldest : Math.min(oldest, windowStart), gaps };
 }

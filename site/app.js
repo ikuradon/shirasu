@@ -3,12 +3,12 @@ import { createVerifier } from './js/verifier.js';
 import { Feed, nextPage } from './js/feed.js';
 import { wellFormed } from './js/verify.js';
 import {
-  BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets,
+  BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared,
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
 import { levelText } from './js/map-model.js';
-import { calendar, countSince, coveredSince, dayStart, weekStart } from './js/stats.js';
+import { calendar, countSince, coverage, dayStart, weekStart } from './js/stats.js';
 import {
   ALL, Q_MAX, REACH, advance, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from './js/period.js';
@@ -95,6 +95,8 @@ const state = {
   skipped: new Set(),      // seconds with more posts than one page holds: not all loaded (feed.nextPage)
 };
 const SAMPLE_MAP = params.get('map') === 'sample';   // local preview: tests/fixtures/map-sample.json
+/** Served from this machine (a local preview or the page tests), not from the site. */
+const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const freshIds = new Set();
 // Posts that just arrived (live, or appearing in a time-lapse), by when: their map shapes glow.
 const arrived = new Map();
@@ -107,8 +109,18 @@ function saveUrl() {
 }
 saveUrl();   // the link as read: what did not parse is gone, the search is cut to what the box takes
 
-const sorted = () => [...state.events.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
-const bars = () => buckets([...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true })).map((r) => r.created_at), now(),
+// Posts are only ever added, so the sorted list is kept until the count changes.
+let sortedCache = { size: -1, list: [] };
+function sorted() {
+  if (sortedCache.size !== state.events.size) {
+    sortedCache = { size: state.events.size, list: [...state.events.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1)) };
+  }
+  return sortedCache.list;
+}
+// The activity bars, once per drawing (matches() asks for them for every post while a bar is chosen).
+let barsCache = null;
+const bars = () => (barsCache ??= barsNow());
+const barsNow = () => buckets([...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true })).map((r) => r.created_at), now(),
   { hours: HOURS, size: state.bucketSize, coveredSince: state.truncated ? state.oldest : null, skipped: [...state.skipped] });
 /**
  * Whether a post is in the period. During a time-lapse only the posts the play has reached count:
@@ -150,9 +162,28 @@ function renderChips() {
   });
 }
 
+// Cards are kept by id and rebuilt only when their time text changes (once a minute), so a redraw
+// (a new post, a time-lapse step) moves existing cards instead of building every card again.
+let cardCache = new Map();
+function cardFor(r) {
+  const minute = Math.floor(now() / 60);
+  let li = cardCache.get(r.id);
+  const reused = li && li.dataset.minute === String(minute);
+  if (!reused) {
+    li = card(r);
+    li.dataset.minute = String(minute);
+  }
+  if (freshIds.has(r.id)) {
+    if (reused) { li.classList.remove('new'); void li.offsetWidth; }   // restart the slide-in on a reused card
+    li.classList.add('new');
+  }
+  return li;
+}
+
 function card(r) {
   const li = document.createElement('li');
-  li.className = 'card' + (freshIds.has(r.id) ? ' new' : '');
+  li.className = 'card';
+  li.addEventListener('animationend', (ev) => { if (ev.animationName === 'flash') li.classList.remove('new'); });
   li.style.setProperty('--c', typeColor(r.type));
   li.tabIndex = 0;
   li.dataset.id = r.id;
@@ -183,7 +214,9 @@ function renderList() {
   const all = sorted().filter((r) => matches(r));
   const list = $('#cards');
   keepFocus(list, 'id', () => {
-    list.replaceChildren(...all.slice(0, state.shown).map(card));
+    const cards = all.slice(0, state.shown).map(cardFor);
+    cardCache = new Map(cards.map((li) => [li.dataset.id, li]));
+    list.replaceChildren(...cards);
     if (!all.length) {
       list.innerHTML = state.history === 'loading' ? skeletons()
         : `<li class="empty">${esc(HISTORY_ERROR[state.history] && !state.events.size ? HISTORY_ERROR[state.history] : '条件に合う通報はありません')}</li>`;
@@ -237,7 +270,8 @@ function render() {
   if (renderQueued) return;
   renderQueued = true;
   requestAnimationFrame(() => {
-    renderQueued = false; renderPeriod(); renderNow(); renderList(); renderActivity(); renderStatus(); renderMap(); renderStats();
+    renderQueued = false; barsCache = null;
+    renderPeriod(); renderNow(); renderList(); renderActivity(); renderStatus(); renderMap(); renderStats();
   });
 }
 
@@ -529,6 +563,8 @@ let playSpeed = 1;
 let playTimer = null;
 let playLast = 0;
 const PLAY_TICK_MS = 100;        // the play head moves 10 times a second; the page redraws only when a post appears
+const PLAY_DRAWS_PER_SECOND = 4;
+let playDrawn = 0;
 
 function startPlay() {
   if (state.play) { resumePlay(); return; }
@@ -567,7 +603,7 @@ function stopPlay({ quiet = false, why = '' } = {}) {
   if (!quiet) { $('#play-status').textContent = `${why}タイムラプスを止めました。期間の全部を表示しています。`; render(); }
 }
 /** Changing what is shown ends a time-lapse: it played the posts the old filters picked. */
-const filtersChanged = () => stopPlay({ why: '絞り込みが変わったので' });
+const filtersChanged = () => { barsCache = null; stopPlay({ why: '絞り込みが変わったので' }); };
 
 function tickPlay() {
   const play = state.play;
@@ -578,9 +614,11 @@ function tickPlay() {
   playLast = t;
   play.at = advance(play.plan, play.at, ms, play.speed);
   const count = shownBy(play.plan, play.at);
-  if (count !== play.count) {
+  // Posts that appear close together are drawn together: at most PLAY_DRAWS_PER_SECOND redraws.
+  if (count !== play.count && (t - playDrawn >= 1000 / PLAY_DRAWS_PER_SECOND || play.at >= play.plan.end)) {
     for (const r of play.plan.posts.slice(play.count, count)) { freshIds.add(r.id); play.shown.add(r.id); markArrived(r.id); }
     play.count = count;
+    playDrawn = t;
     render();
   } else {
     renderPlay();
@@ -608,15 +646,18 @@ document.addEventListener('visibilitychange', () => {
   document.documentElement.classList.toggle('tab-hidden', document.hidden);
 });
 
-// ---- "いま": the newest post, large -------------------------------------------
+// ---- "最新の受信通報": the newest post, large ----------------------------------
+// It says where it comes from (this unofficial bot's receiver), and the local sample says it is one.
 function renderNow() {
   const el = $('#now');
   const r = sorted()[0];
   el.hidden = !r;
   if (!r) return;
-  const cancel = r.map?.cleared || /取消|取り消し/.test(r.title);
+  const cancel = isCleared(r);
   const when = `${jst.format(r.created_at * 1000)}・${ago(r.created_at)}`;
-  const aria = `最新の通報: ${label(r.type)}${r.training ? '（訓練・試験）' : ''}${cancel ? '（取消・解除）' : ''} ${r.title}、${ago(r.created_at)}。詳細を開く`;
+  const sample = SAMPLE_MAP ? '見本（署名なしの手元のデータ）・' : '';
+  const aria = `${sample}しらすが受信した最新の通報（非公式）: ${label(r.type)}${r.training ? '（訓練・試験）' : ''}` +
+    `${cancel ? '（取消・解除）' : ''} ${r.title}、${ago(r.created_at)}。詳細を開く`;
   if (el.dataset.id === r.id) {
     // The same post: only the time moves on (the button stays, and so does its focus).
     el.querySelector('.time').textContent = when;
@@ -624,17 +665,26 @@ function renderNow() {
     return;
   }
   const isNew = Boolean(el.dataset.id) && state.history === 'done';   // not while the history is still filling in
+  const hadFocus = el.contains(document.activeElement);
   el.dataset.id = r.id;
   el.className = `now${r.training ? ' training' : ''}${cancel ? ' cancel' : ''}${isNew ? ' new' : ''}`;
   el.style.setProperty('--c', typeColor(r.type));
-  const flags = [r.training && '<span class="tag-train">訓練・試験</span>', cancel && '<span class="tag-cancel">取消・解除</span>'].filter(Boolean).join('');
+  const flags = [
+    SAMPLE_MAP && '<span class="tag-sample">見本・署名なし</span>',
+    r.training && '<span class="tag-train">訓練・試験</span>',
+    cancel && '<span class="tag-cancel">取消・解除</span>',
+  ].filter(Boolean).join('');
   el.innerHTML = `<button type="button" class="now-btn" data-id="${esc(r.id)}">
-      <span class="now-head"><span class="now-label">いま</span><span class="type">${esc(label(r.type))}</span>${flags}
+      <span class="now-head"><span class="now-label">最新の受信通報</span><span class="now-source">しらす（非公式）</span>
+        <span class="type">${esc(label(r.type))}</span>${flags}
         <time class="time" datetime="${new Date(r.created_at * 1000).toISOString()}">${when}</time></span>
       <span class="now-title">${esc(r.title)}</span>
       ${r.snippet ? `<span class="now-snippet">${esc(r.snippet)}</span>` : ''}
     </button>`;
-  el.querySelector('button').setAttribute('aria-label', aria);
+  const button = el.querySelector('button');
+  button.setAttribute('aria-label', aria);
+  // A newer post replaced the one in focus: the focus moves to the new button rather than being lost.
+  if (hadFocus) button.focus({ preventScroll: true });
 }
 $('#now').addEventListener('click', (ev) => { const b = ev.target.closest('[data-id]'); if (b) openDetail(b.dataset.id); });
 
@@ -644,24 +694,30 @@ const jstDate = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month
 let statsKey = '';
 
 function countCard(title, c, cov) {
+  const why = cov.since === null ? '履歴をまだ読み終えていない（応答待ち・失敗を含む）ので、受け取った分だけです。'
+    : !Number.isFinite(cov.since) || cov.since <= c.from ? '一部の秒はリレーの上限で読み切れていないので、少ないかもしれません。'
+      : `${jst.format(cov.since * 1000)}より前は読み込んでいないので、その分は入っていません。`;
   const max = Math.max(1, ...c.types.map((x) => x.count));
   const rows = c.types.map(({ type, count }) =>
     `<li data-t="${esc(type)}"><span class="k">${esc(label(type))}</span><span class="bar"><i data-w="${Math.round((count / max) * 100)}"></i></span><b>${count}</b></li>`).join('');
-  const partial = c.covered ? '' : `<p class="fine stats-partial">${esc(jst.format(cov * 1000))}より前は読み込んでいないので、その分は入っていません。</p>`;
+  const partial = c.covered ? '' : `<p class="fine stats-partial">${esc(why)}</p>`;
   return `<h3 class="stats-title">${esc(title)} <span class="muted">${c.total}件${c.training ? `（うち訓練・試験 ${c.training}件）` : ''}</span></h3>
     ${c.total ? `<ul class="stats-types">${rows}</ul>` : '<p class="muted">通報はありません。</p>'}${partial}`;
 }
 
 function renderStats() {
   const t = now();
-  const records = [...state.events.values()];
-  const cov = coveredSince({ oldest: state.oldest, windowStart: t - HOURS * 3600, truncated: state.truncated, exhausted: state.exhausted });
-  // Recount only when something changed (posts, what is loaded, or the minute).
-  const key = `${state.events.size}:${state.newest}:${state.oldest}:${cov}:${Math.floor(t / 60)}`;
+  const cov = coverage({
+    history: state.history, oldest: state.oldest, windowStart: t - HOURS * 3600,
+    truncated: state.truncated, exhausted: state.exhausted, skipped: state.skipped,
+  });
+  // Rebuild only when the numbers can have changed: the posts, what is loaded, or the day.
+  const key = [state.events.size, state.history, cov.since, cov.gaps.join(','), dayStart(t)].join(':');
   if (key === statsKey) return;
   statsKey = key;
-  const today = countSince(records, dayStart(t), { order: TYPES, coveredSince: cov });
-  const week = countSince(records, weekStart(t), { order: TYPES, coveredSince: cov });
+  const records = sorted();
+  const today = countSince(records, dayStart(t), { order: TYPES, now: t, coverage: cov });
+  const week = countSince(records, weekStart(t), { order: TYPES, now: t, coverage: cov });
   $('#stats-today').innerHTML = countCard('今日', today, cov);
   $('#stats-week').innerHTML = countCard('今週（月曜から）', week, cov);
   for (const li of document.querySelectorAll('.stats-types li')) {
@@ -669,13 +725,17 @@ function renderStats() {
     const bar = li.querySelector('i');
     bar.style.setProperty('width', `${bar.dataset.w}%`);
   }
-  $('#stats-scope').textContent = state.history === 'loading' ? '読み込み中…'
-    : `このページが読み込めた範囲（${Number.isFinite(cov) ? `${jstMinute.format(cov * 1000)}以降` : 'ボットの投稿すべて'}）の通報を、絞り込みに関係なく日本時間で数えています。` +
-      '「さらに読み込む」で古い投稿を読むと、その分も入ります。';
-  const since = Number.isFinite(cov) ? cov : Math.min(state.oldest, t);
-  const cal = calendar(records, { now: t, since, coveredSince: cov });
+  const range = cov.since === null ? null : Number.isFinite(cov.since) ? `${jstMinute.format(cov.since * 1000)}以降` : 'ボットの投稿すべて';
+  const gaps = cov.gaps.length ? `。ただし ${cov.gaps.map((g) => jstFull.format(g * 1000)).join('、')} の秒は一部未取得の可能性があります` : '';
+  $('#stats-scope').textContent = state.history === 'loading' ? '履歴を読み込み中です。いまは受け取った分だけを数えています。'
+    : range === null ? `リレーから履歴を読み終えていません（${HISTORY_ERROR[state.history] || ''}）。受け取った分だけを数えています。`
+      : `このページが読み込めた範囲（${range}${gaps}）の通報を、絞り込みに関係なく日本時間で数えています。` +
+        '「さらに読み込む」で古い投稿を読むと、その分も入ります。';
+  const since = Number.isFinite(cov.since) ? cov.since : Math.min(state.oldest, t - HOURS * 3600);
+  const cal = calendar(records, { now: t, since, coverage: cov });
   const STATE_TEXT = { missing: '読み込んでいません', future: '', partial: '（一部）', full: '' };
-  $('#heat').innerHTML = `<table class="heat"><caption class="sr">日ごとの通報の件数（${Number.isFinite(cov) ? `${esc(jstMinute.format(cov * 1000))}以降を読み込み済み` : 'すべて読み込み済み'}）</caption>
+  const caption = range === null ? '履歴を読み終えていないので受け取った分だけ' : `${range}を読み込み済み`;
+  $('#heat').innerHTML = `<table class="heat"><caption class="sr">日ごとの通報の件数（${esc(caption)}）</caption>
     <thead><tr>${WEEKDAYS.map((d) => `<th scope="col">${d}</th>`).join('')}</tr></thead>
     <tbody>${cal.weeks.map((week) => `<tr>${week.map((d) => {
       const date = jstDate.format(d.start * 1000);
@@ -952,9 +1012,13 @@ function startStatus() {
     const t = now() - 120;
     status = { state: 'ok', last_received_at: t - (t % 60), pending: 0, version: 'r8', updated_at: t, sample: true };
     images = { state: 'ok', checked: now() };
-    // The sample beats as a real receiver would every 5 minutes, here every 6 seconds.
-    setTimeout(beat, 1500);
-    setInterval(() => { status.updated_at = now() - 1; beat(); }, 6000);
+    // On this machine only (python3 -m http.server and the page tests), the sample beats as a real receiver
+    // would every 5 minutes, here every 6 seconds. Served from anywhere else the sample stays still: it is not
+    // a status this page received and verified.
+    if (LOCAL) {
+      setTimeout(beat, 1500);
+      setInterval(() => { status.updated_at = now() - 1; beat(); }, 6000);
+    }
     return;
   }
   relay.sub([{ kinds: [STATUS_KIND], authors: [BOT], '#d': [STATUS_D], limit: 1 }], {
@@ -966,7 +1030,7 @@ function startStatus() {
 /** The satellite in the status heading beats once for each new status event; it is still while the state is unknown. */
 function beat() {
   const el = $('#beat');
-  if (overallState(status, now()) === 'unknown' || reduceMotion.matches || document.hidden) return;
+  if (overallState(status, now()) === 'unknown' || reduceMotion.matches || document.hidden || (status.sample && !LOCAL)) return;
   el.classList.remove('pulse');
   void el.getBoundingClientRect();     // restart the animation
   el.classList.add('pulse');
@@ -984,8 +1048,9 @@ function renderStatus() {
     : !fresh ? '受信機からの状態が15分以上届いていません（この端末の時計で判定）'
     : { ok: 'みちびきの電文を受信し、Nostr へ配信しています', degraded: '受信または配信に遅れが出ています', down: '受信または配信が止まっています' }[overall];
   $('#status-overall').className = `status-overall st-${overall}`;
+  // The colour follows data-state (style.css); a pulse under way stops when the state becomes unknown.
   $('#beat').dataset.state = overall;
-  $('#beat').className = `beat st-${overall}${overall !== 'unknown' && $('#beat').classList.contains('pulse') ? ' pulse' : ''}`;
+  if (overall === 'unknown') $('#beat').classList.remove('pulse');
   $('#beat-text').textContent = `受信機の状態: ${STATE_LABEL[overall]}`;
   $('#status-overall').innerHTML = `<span class="dot"></span><div><b>${STATE_LABEL[overall]}</b>
       <div class="muted note">${esc(note)}</div></div>

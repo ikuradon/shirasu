@@ -190,8 +190,9 @@ export class ReportMap {
 
   /** Marks keep their size on screen while zooming. */
   unit() {
-    const width = this.svg.clientWidth || WIDTH;
-    return this.view.w / width;
+    // The width comes from the ResizeObserver (gestures()): reading clientWidth here forced a layout
+    // in the middle of every redraw.
+    return this.view.w / (this.width || WIDTH);
   }
 
   /** Draw the marks; adds the ids of posts with a mark to `drawn` and returns the marks as choices. */
@@ -355,6 +356,9 @@ export class ReportMap {
     };
     svg.addEventListener('pointerup', end);
     svg.addEventListener('pointercancel', end);
-    new ResizeObserver(() => this.drawPoints()).observe(svg);
+    new ResizeObserver((entries) => {
+      this.width = entries.at(-1).contentRect.width;
+      this.drawPoints();
+    }).observe(svg);
   }
 }
