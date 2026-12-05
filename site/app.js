@@ -8,6 +8,7 @@ import {
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
 import { levelText } from './js/map-model.js';
+import { calendar, countSince, coveredSince, dayStart, weekStart } from './js/stats.js';
 import {
   ALL, STEP, advance, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from './js/period.js';
@@ -94,6 +95,9 @@ const state = {
 };
 const SAMPLE_MAP = params.get('map') === 'sample';   // local preview: tests/fixtures/map-sample.json
 const freshIds = new Set();
+// Posts that just arrived (live, or appearing in a time-lapse), by when: their map shapes glow.
+const arrived = new Map();
+const GLOW_MS = 2600;
 
 function saveUrl() {
   const s = writeView(location.search, state);
@@ -224,7 +228,9 @@ let renderQueued = false;
 function render() {
   if (renderQueued) return;
   renderQueued = true;
-  requestAnimationFrame(() => { renderQueued = false; renderPeriod(); renderList(); renderActivity(); renderStatus(); renderMap(); });
+  requestAnimationFrame(() => {
+    renderQueued = false; renderPeriod(); renderNow(); renderList(); renderActivity(); renderStatus(); renderMap(); renderStats();
+  });
 }
 
 // ---- map --------------------------------------------------------------------
@@ -261,8 +267,22 @@ const reportMap = new ReportMap({
 /** Redraw the map only. It follows the filters and the period, but not the activity bars. */
 function renderMap() {
   mapShown = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true }));
-  reportMap.show(mapShown.filter((r) => r.map));
+  reportMap.show(mapShown.filter((r) => r.map), { glow: glowAges() });
   renderMapNote();
+}
+
+/** Ages (ms) of the posts whose shapes are still glowing; none with reduced motion. */
+function glowAges() {
+  const t = performance.now();
+  const ages = new Map();
+  for (const [id, at] of arrived) {
+    if (t - at > GLOW_MS || reduceMotion.matches) arrived.delete(id); else ages.set(id, t - at);
+  }
+  return ages;
+}
+function markArrived(id) {
+  if (reduceMotion.matches) return;
+  arrived.set(id, performance.now());
 }
 
 /** The legend: the families actually drawn, then the marks. */
@@ -519,7 +539,7 @@ function tickPlay() {
   play.at = advance(play.plan, play.at, ms, play.speed);
   const count = shownBy(play.plan, play.at);
   if (count !== play.count) {
-    for (const r of play.plan.posts.slice(play.count, count)) freshIds.add(r.id);
+    for (const r of play.plan.posts.slice(play.count, count)) { freshIds.add(r.id); markArrived(r.id); }
     play.count = count;
     render();
   } else {
@@ -542,7 +562,84 @@ document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('cli
   renderPlay();
 }));
 // A hidden tab does not play: pause, and let the user continue when they come back.
-document.addEventListener('visibilitychange', () => { if (document.hidden) pausePlay(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pausePlay();
+  // The night sky (style.css) stops while the tab is hidden.
+  document.documentElement.classList.toggle('tab-hidden', document.hidden);
+});
+
+// ---- "いま": the newest post, large -------------------------------------------
+function renderNow() {
+  const el = $('#now');
+  const r = sorted()[0];
+  el.hidden = !r;
+  if (!r) return;
+  const cancel = r.map?.cleared || /取消|取り消し/.test(r.title);
+  const key = `${r.id}:${Math.floor((now() - r.created_at) / 60)}`;
+  if (el.dataset.key === key) return;            // unchanged: keep focus and avoid work
+  const isNew = el.dataset.id && el.dataset.id !== r.id;
+  el.dataset.key = key;
+  el.dataset.id = r.id;
+  el.className = `now${r.training ? ' training' : ''}${cancel ? ' cancel' : ''}${isNew ? ' new' : ''}`;
+  el.style.setProperty('--c', typeColor(r.type));
+  const flags = [r.training && '<span class="tag-train">訓練・試験</span>', cancel && '<span class="tag-cancel">取消・解除</span>'].filter(Boolean).join('');
+  el.innerHTML = `<button type="button" class="now-btn" data-id="${esc(r.id)}">
+      <span class="now-head"><span class="now-label">いま</span><span class="type">${esc(label(r.type))}</span>${flags}
+        <time class="time" datetime="${new Date(r.created_at * 1000).toISOString()}">${jst.format(r.created_at * 1000)}・${ago(r.created_at)}</time></span>
+      <span class="now-title">${esc(r.title)}</span>
+      ${r.snippet ? `<span class="now-snippet">${esc(r.snippet)}</span>` : ''}
+    </button>`;
+  el.querySelector('button').setAttribute('aria-label',
+    `最新の通報: ${label(r.type)}${r.training ? '（訓練・試験）' : ''}${cancel ? '（取消・解除）' : ''} ${r.title}、${ago(r.created_at)}。詳細を開く`);
+}
+$('#now').addEventListener('click', (ev) => { const b = ev.target.closest('[data-id]'); if (b) openDetail(b.dataset.id); });
+
+// ---- statistics ---------------------------------------------------------------
+const WEEKDAYS = ['月', '火', '水', '木', '金', '土', '日'];
+const jstDate = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', weekday: 'short' });
+let statsKey = '';
+
+function countCard(title, c, cov) {
+  const max = Math.max(1, ...c.types.map((x) => x.count));
+  const rows = c.types.map(({ type, count }) =>
+    `<li data-t="${esc(type)}"><span class="k">${esc(label(type))}</span><span class="bar"><i data-w="${Math.round((count / max) * 100)}"></i></span><b>${count}</b></li>`).join('');
+  const partial = c.covered ? '' : `<p class="fine stats-partial">${esc(jst.format(cov * 1000))}より前は読み込んでいないので、その分は入っていません。</p>`;
+  return `<h3 class="stats-title">${esc(title)} <span class="muted">${c.total}件${c.training ? `（うち訓練・試験 ${c.training}件）` : ''}</span></h3>
+    ${c.total ? `<ul class="stats-types">${rows}</ul>` : '<p class="muted">通報はありません。</p>'}${partial}`;
+}
+
+function renderStats() {
+  const t = now();
+  const records = [...state.events.values()];
+  const cov = coveredSince({ oldest: state.oldest, windowStart: t - HOURS * 3600, truncated: state.truncated, exhausted: state.exhausted });
+  // Recount only when something changed (posts, what is loaded, or the minute).
+  const key = `${state.events.size}:${state.newest}:${state.oldest}:${cov}:${Math.floor(t / 60)}`;
+  if (key === statsKey) return;
+  statsKey = key;
+  const today = countSince(records, dayStart(t), { order: TYPES, coveredSince: cov });
+  const week = countSince(records, weekStart(t), { order: TYPES, coveredSince: cov });
+  $('#stats-today').innerHTML = countCard('今日', today, cov);
+  $('#stats-week').innerHTML = countCard('今週（月曜から）', week, cov);
+  for (const li of document.querySelectorAll('.stats-types li')) {
+    li.style.setProperty('--c', typeColor(li.dataset.t));
+    const bar = li.querySelector('i');
+    bar.style.setProperty('width', `${bar.dataset.w}%`);
+  }
+  $('#stats-scope').textContent = state.history === 'loading' ? '読み込み中…'
+    : `このページが読み込めた範囲（${Number.isFinite(cov) ? `${jstMinute.format(cov * 1000)}以降` : 'ボットの投稿すべて'}）の通報を、絞り込みに関係なく日本時間で数えています。` +
+      '「さらに読み込む」で古い投稿を読むと、その分も入ります。';
+  const since = Number.isFinite(cov) ? cov : Math.min(state.oldest, t);
+  const cal = calendar(records, { now: t, since, coveredSince: cov });
+  const STATE_TEXT = { missing: '読み込んでいません', future: '', partial: '（一部）', full: '' };
+  $('#heat').innerHTML = `<table class="heat"><caption class="sr">日ごとの通報の件数（${Number.isFinite(cov) ? `${esc(jstMinute.format(cov * 1000))}以降を読み込み済み` : 'すべて読み込み済み'}）</caption>
+    <thead><tr>${WEEKDAYS.map((d) => `<th scope="col">${d}</th>`).join('')}</tr></thead>
+    <tbody>${cal.weeks.map((week) => `<tr>${week.map((d) => {
+      const date = jstDate.format(d.start * 1000);
+      const text = d.state === 'future' ? '' : d.state === 'missing' ? `${date}: ${STATE_TEXT.missing}` : `${date}: ${d.count}件${STATE_TEXT[d.state]}`;
+      const day = Number(d.key.slice(8));
+      return `<td class="${d.state} l${d.level}"${text ? ` title="${esc(text)}"` : ''}><span class="sr">${esc(text)}</span><span aria-hidden="true">${d.state === 'future' ? '' : day}</span></td>`;
+    }).join('')}</tr>`).join('')}</tbody></table>`;
+}
 
 // ---- detail dialog ---------------------------------------------------------
 function openDetail(id) {
@@ -615,7 +712,7 @@ async function ingest(e, { live = false } = {}) {
   if (!r) return false;
   state.oldest = Math.min(state.oldest, r.created_at);
   state.newest = Math.max(state.newest, r.created_at);
-  if (live) { freshIds.add(r.id); toast(`新しい通報: ${label(r.type)}`); }
+  if (live) { freshIds.add(r.id); markArrived(r.id); toast(`新しい通報: ${label(r.type)}`); }
   render();
   openDeepLink();
   return true;
@@ -781,7 +878,7 @@ async function takeStatus(e) {
   const s = statusFrom(e, now());
   if (!s || (status && !status.sample && status.updated_at >= s.updated_at)) return;
   if (!(await verify(e))) return;
-  if (!status || status.sample || s.updated_at > status.updated_at) { status = s; render(); }
+  if (!status || status.sample || s.updated_at > status.updated_at) { status = s; beat(); render(); }
 }
 
 async function checkImages() {
@@ -801,6 +898,9 @@ function startStatus() {
     const t = now() - 120;
     status = { state: 'ok', last_received_at: t - (t % 60), pending: 0, version: 'r8', updated_at: t, sample: true };
     images = { state: 'ok', checked: now() };
+    // The sample beats as a real receiver would every 5 minutes, here every 6 seconds.
+    setTimeout(beat, 1500);
+    setInterval(() => { status.updated_at = now() - 1; beat(); }, 6000);
     return;
   }
   relay.sub([{ kinds: [STATUS_KIND], authors: [BOT], '#d': [STATUS_D], limit: 1 }], {
@@ -808,6 +908,16 @@ function startStatus() {
     onClosed: () => setTimeout(startStatus, 60000),
   });
 }
+
+/** The satellite in the status heading beats once for each new status event; it is still while the state is unknown. */
+function beat() {
+  const el = $('#beat');
+  if (overallState(status, now()) === 'unknown' || reduceMotion.matches || document.hidden) return;
+  el.classList.remove('pulse');
+  void el.getBoundingClientRect();     // restart the animation
+  el.classList.add('pulse');
+}
+$('#beat').addEventListener('animationend', (ev) => ev.currentTarget.classList.remove('pulse'));
 
 const STATE_LABEL = { ok: '正常', degraded: '一部に問題', down: '停止中', unknown: '不明' };
 function renderStatus() {
@@ -820,6 +930,9 @@ function renderStatus() {
     : !fresh ? '受信機からの状態が15分以上届いていません（この端末の時計で判定）'
     : { ok: 'みちびきの電文を受信し、Nostr へ配信しています', degraded: '受信または配信に遅れが出ています', down: '受信または配信が止まっています' }[overall];
   $('#status-overall').className = `status-overall st-${overall}`;
+  $('#beat').dataset.state = overall;
+  $('#beat').className = `beat st-${overall}${overall !== 'unknown' && $('#beat').classList.contains('pulse') ? ' pulse' : ''}`;
+  $('#beat-text').textContent = `受信機の状態: ${STATE_LABEL[overall]}`;
   $('#status-overall').innerHTML = `<span class="dot"></span><div><b>${STATE_LABEL[overall]}</b>
       <div class="muted note">${esc(note)}</div></div>
     <div class="sub">状態の更新: ${status ? ago(status.updated_at) : '—'}${status?.sample ? '（見本）' : ''}<br>版: ${esc(status?.version || '—')}</div>`;
