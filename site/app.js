@@ -7,8 +7,8 @@ import {
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
-import { levelText } from './js/map-model.js';
-import { calendar, countSince, coverage, dayStart, missedWhileAway, weekStart } from './js/stats.js';
+import { drawKey, levelText } from './js/map-model.js';
+import { CatchUp, calendar, countSince, coverage, dayStart, weekStart } from './js/stats.js';
 import {
   ALL, Q_MAX, REACH, advance, cover, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from './js/period.js';
@@ -96,7 +96,7 @@ const state = {
   // After the history: when the live subscription was lost (disconnected or CLOSED), what it asked for on
   // coming back, and the spans it missed (stats.missedWhileAway).
   liveLost: null,
-  catchUp: null,           // {lost, since, count, oldest} until the EOSE after coming back
+  catchUp: null,           // a stats.CatchUp until the EOSE after coming back
   missed: [],
 };
 /** Served from this machine (a local preview or the page tests), not from the site. */
@@ -332,9 +332,7 @@ function renderMap() {
   if (state.play?.running && wait > 0) { mapTimer = setTimeout(renderMap, wait); return; }
   mapShown = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true }));
   const tagged = mapShown.filter((r) => r.map);
-  let sum = 0;
-  for (const r of tagged) sum += r.created_at;
-  const key = `${tagged.length}:${sum}:${tagged[0]?.id}:${tagged.at(-1)?.id}`;
+  const key = drawKey(tagged);
   if (key !== mapKey) {
     mapKey = key;
     mapDrawnAt = performance.now();
@@ -873,7 +871,7 @@ function postsFilter() {
     return [{ kinds: [1], authors: [BOT], since: now() - HOURS * 3600, limit: HISTORY_LIMIT }];
   }
   const since = Math.max(now() - HOURS * 3600, (state.newest || now()) - LIVE_OVERLAP_SECONDS);
-  if (state.liveLost !== null) state.catchUp = { lost: state.liveLost, since, count: 0, oldest: Infinity };
+  if (state.liveLost !== null) state.catchUp = new CatchUp({ lost: state.liveLost, since });
   return [{ kinds: [1], authors: [BOT], since }];
 }
 let historyTimer;
@@ -886,18 +884,21 @@ function startPosts() {
     onEvent(e) {
       const live = state.history === 'done';
       if (!live) state.historyCount += 1;
+      const checked = ingest(e, { live });
+      // Only a verified post moves where a catch-up is certain to start (stats.CatchUp).
       if (live && state.catchUp) {
-        state.catchUp.count += 1;
-        if (Number.isSafeInteger(e?.created_at)) state.catchUp.oldest = Math.min(state.catchUp.oldest, e.created_at);
+        state.catchUp.received(checked.then(() => (state.events.get(e?.id)?.created_at === e?.created_at ? e.created_at : null)));
       }
-      ingest(e, { live });
     },
     async onEose() {
       if (state.history === 'done') {
         // Back after a break: whatever the answer could not hold is a gap in what was received.
         const c = state.catchUp;
         if (c) {
-          const gap = missedWhileAway({ ...c, limit: RELAY_MAX_LIMIT });
+          const at = now();
+          await c.settled();                 // place the boundary on the checked posts
+          if (state.catchUp !== c) return;   // lost again meanwhile
+          const gap = c.gap({ limit: RELAY_MAX_LIMIT, at });
           if (gap) state.missed.push(gap);
           state.catchUp = null;
           state.liveLost = null;

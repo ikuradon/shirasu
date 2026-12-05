@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { calendar, countSince, coverage, dayKey, dayStart, missedWhileAway, weekStart } from '../js/stats.js';
+import { CatchUp, calendar, countSince, coverage, dayKey, dayStart, missedWhileAway, weekStart } from '../js/stats.js';
+import { drawKey } from '../js/map-model.js';
 import { TYPES, isCleared } from '../js/model.js';
 
 const H = 3600;
@@ -149,4 +150,34 @@ test('cancellations and all-clears are told apart, with or without the map tags'
   assert.equal(isCleared({ title: '緊急地震速報の取り消し' }), true);
   assert.equal(isCleared({ title: '防災気象情報(震度)(発表)', map: { cleared: false } }), false);
   assert.equal(isCleared({ title: '' }), false);
+});
+
+test('a catch-up decides it was full by what was received, and where it is certain by verified posts only', async () => {
+  const limit = 500;
+  const lost = NOW - 10 * H;
+  const c = new CatchUp({ lost, since: lost - 120 });
+  // 499 real posts from 2 hours back to now, and one forged event dated before the loss that fails its check.
+  for (let i = 0; i < 499; i++) c.received(Promise.resolve(NOW - 2 * H + i * 10));
+  c.received(Promise.resolve(null));                     // created_at would have been lost - 60
+  await c.settled();
+  assert.equal(c.count, 500);
+  // The forged event does not move the boundary: the 8 hours before the real oldest post stay a gap.
+  assert.deepEqual(c.gap({ limit, at: NOW }), { from: lost, to: NOW - 2 * H });
+  // A full answer with nothing verified: nothing before the EOSE is certain.
+  const none = new CatchUp({ lost, since: lost - 120 });
+  for (let i = 0; i < 500; i++) none.received(Promise.resolve(null));
+  await none.settled();
+  assert.deepEqual(none.gap({ limit, at: NOW }), { from: lost, to: NOW });
+  // A short answer covers everything from where it asked.
+  const short = new CatchUp({ lost, since: lost - 120 });
+  short.received(Promise.resolve(lost - 60));
+  await short.settled();
+  assert.equal(short.gap({ limit, at: NOW }), null);
+});
+
+test('the map\'s key tells apart sets of posts that share their count, ends and times', () => {
+  const a = [{ id: 'a', created_at: 10 }, { id: 'b', created_at: 20 }, { id: 'z', created_at: 30 }];
+  const b = [{ id: 'a', created_at: 10 }, { id: 'c', created_at: 20 }, { id: 'z', created_at: 30 }];
+  assert.notEqual(drawKey(a), drawKey(b));
+  assert.equal(drawKey(a), drawKey(a.map((r) => ({ ...r }))));
 });

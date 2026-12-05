@@ -237,3 +237,11 @@ export function inWindow(records, { end, hours, now }) {
   const from = to - hours * 3600;
   return records.filter((r) => r.created_at > from && r.created_at <= to);
 }
+
+/**
+ * What the map draws, as one string: the ids of the posts in order. Two different sets of posts never
+ * share it (a count, the first and last id or a sum of times can be equal for different sets).
+ */
+export function drawKey(records) {
+  return records.map((r) => r.id).join(',');
+}
