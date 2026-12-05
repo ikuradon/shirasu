@@ -49,7 +49,9 @@ export async function launch(chrome) {
   const profile = mkdtempSync(join(tmpdir(), 'shirasu-page-'));
   const proc = spawn(chrome, [
     '--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
-    '--disable-gpu', '--no-sandbox', '--window-size=1280,900', 'about:blank',
+    '--disable-gpu', '--no-sandbox', '--window-size=1280,900',
+    // shirasu.test reaches the local server too, as a host that is not this machine's name (app.js LOCAL).
+    '--host-resolver-rules=MAP shirasu.test 127.0.0.1', 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const toChrome = proc.stdio[3];
   const fromChrome = proc.stdio[4];
