@@ -31,7 +31,9 @@ class NankaiCollectorTests(unittest.TestCase):
     def finish(self, collector, now, identity='event'):
         batch = collector.due(now)
         self.assertIsNotNone(batch)
-        self.assertEqual(collector.complete(batch, '{"signed":"' + identity + '"}', identity, now), 'queued')
+        self.assertEqual(
+            collector.complete(batch, [(batch.key, '{"signed":"' + identity + '"}', identity)], now), 'queued'
+        )
         return batch
 
     def test_pages_survive_restart_and_complete_immediately_in_page_order(self):
@@ -91,7 +93,7 @@ class NankaiCollectorTests(unittest.TestCase):
         collector.accept(fixtures.nankai_page(b'one', total=2), 0)
         partial = collector.due(3)
         collector.accept(fixtures.nankai_page(b'two', number=2, total=2), 3)
-        self.assertEqual(collector.complete(partial, '{}', 'stale', 3), 'stale')
+        self.assertEqual(collector.complete(partial, [(partial.key, '{}', 'stale')], 3), 'stale')
         self.assertEqual(box.connection.execute('SELECT COUNT(*) FROM events').fetchone()[0], 0)
         self.assertEqual(self.finish(collector, 3).mode, 'complete')
 
@@ -106,7 +108,7 @@ class NankaiCollectorTests(unittest.TestCase):
         self.assertEqual(collector.accept(changed, 2), 'buffered')
         self.assertEqual(collector.pending_count(), 1)
         self.assertIsNone(collector.due(2))
-        self.assertEqual(collector.complete(stale, '{}', 'stale', 2), 'stale')
+        self.assertEqual(collector.complete(stale, [(stale.key, '{}', 'stale')], 2), 'stale')
         # A repeated unchanged page can join the fresh generation after it is
         # received again, but is not silently reused at the conflicting update.
         self.assertEqual(collector.accept(second, 2), 'buffered')
@@ -330,7 +332,7 @@ class NankaiCollectorTests(unittest.TestCase):
             "CREATE TRIGGER fail_close BEFORE UPDATE OF state ON nankai_reports WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT,'crash'); END"
         )
         with self.assertRaises(sqlite3.IntegrityError):
-            collector.complete(batch, '{}', 'event', 0)
+            collector.complete(batch, [(batch.key, '{}', 'event')], 0)
         self.assertEqual(collector.pending_count(), 1)
         self.assertEqual(box.connection.execute('SELECT COUNT(*) FROM events').fetchone()[0], 0)
         box.connection.execute('DROP TRIGGER fail_close')

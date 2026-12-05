@@ -601,7 +601,7 @@ class PostTagTests(unittest.IsolatedAsyncioTestCase):
     def test_a_summary_whose_tags_the_sdk_cannot_convert_is_signed_without_them(self):
         signed = []
         collector = SimpleNamespace(
-            complete=lambda batch, event_json, event_id, now: signed.append(event_json) or 'queued'
+            complete=lambda batch, events, now: signed.extend(row[1] for row in events) or 'queued'
         )
         message = main.report_message(first('Typhoon'))
         batch = SimpleNamespace(key='typhoon-a')

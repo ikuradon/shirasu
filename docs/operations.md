@@ -205,6 +205,8 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
 | `DEDUP_SECONDS` | `SHIRASU_DEDUP_SECONDS` | 86400 |
 | `MAX_PENDING` | `SHIRASU_MAX_PENDING` | 1000 |
 | （新設） | `SHIRASU_STATUS_EVENT`（`1`で[稼働状況の公開](#稼働状況の公開kind-30078)を有効にする） | 無効 |
+| （新設） | `SHIRASU_CHANNEL_ID`（[チャンネル](#チャンネルnip-28)のkind 40のID。空ならkind 1だけ） | 空 |
+| （新設） | `SHIRASU_CHANNEL_RELAY`（チャンネルの`e`タグのリレー） | `SHIRASU_RELAY_URLS`の最初の公開できるURL |
 | （環境変数のまま） | `SHIRASU_IMAGE_SIGNING_KEY`（秘密。`/run/secrets/shirasu_image_signing_key`か`SHIRASU_IMAGE_SIGNING_KEY_FILE`でも渡せる） | 空（画像なし） |
 
 画像・待ち時間・パス・バックアップの環境変数（`SHIRASU_IMAGE_*`、`SHIRASU_*_WAIT_SECONDS`など）は今までどおりです。
@@ -458,6 +460,35 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
 ```
 
 `secrets/`は使われなくなりますが、残して構いません。
+
+## チャンネル（NIP-28）
+
+`SHIRASU_CHANNEL_ID`を設定すると、通報を[NIP-28](https://github.com/nostr-protocol/nips/blob/master/28.md)の公開チャンネルにも流します
+（設計は[docs/design/nip28-channel.md](design/nip28-channel.md)）。
+
+| 通報 | kind 1 | チャンネル（kind 42） |
+| --- | --- | --- |
+| 通常 | 出す | 出す（kind 1 の後） |
+| テスト・訓練（`#訓練`、`shirasu.flag`=`training`） | 出さない | 出す |
+
+未設定なら今までどおり、テスト・訓練も含めてkind 1だけです。kind 42はkind 1と同じ本文・作成時刻・タグに、
+先頭の`["e", <チャンネルID>, <リレー>, "root"]`を足して同じ鍵で署名します。1件の通報が最大2つのイベントになり、
+配送待ちの件数・`SHIRASU_MAX_PENDING`・期限切れの数・`--history`はイベントごとに数えます（`--history`の通報種別に「（チャンネル）」と出ます）。
+片方が拒否・期限切れになっても、もう片方は別に配送されます。
+
+チャンネルは一度だけ作ります。作成は本番の操作です（kind 40を受信機の鍵で`SHIRASU_RELAY_URLS`へ送る）。
+
+```sh
+docker compose exec -T shirasu python -m shirasu --create-channel --dry-run   # 送らずに署名済みの kind 40 を表示
+docker compose exec -T shirasu python -m shirasu --create-channel             # 送って、チャンネルIDだけを表示
+```
+
+出たIDを`.env`の`SHIRASU_CHANNEL_ID`に入れて受信機を作り直します。`SHIRASU_CHANNEL_ID`が設定済みなら作成は断ります。
+kind 40の`relays`には、利用者情報もクエリもない`SHIRASU_RELAY_URLS`だけを入れます。
+
+wss://yabu.me の書き込みの方針は、kind 1と30078を日本のIPから受け付けると確認済みです。kind 40・41・42も同じく通るはずですが、
+許可リストには入っていません。作成の前に、kind 40・41・42を許可リストに入れてもらうか、受け付けられることを管理者に確かめてください。
+kind 42が`blocked:`などで拒否されてもkind 1の配送は止まりません（そのkind 42は拒否済みになり、後の通報に進みます）。
 
 ## 稼働状況の公開（kind 30078）
 

@@ -183,7 +183,8 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         row_tags.assert_called_once_with({'report_key': 'good'})
         self.assertEqual(self.service.state['tag_failures'], 1)
         self.assertEqual(len(signed), 2)
-        event_json, event_id = signed[0]
+        ((key, event_json, event_id),) = signed[0]
+        self.assertEqual(key, 'good')
         self.assertIn(event_id, event_json)
         self.assertIsNone(signed[1])
         self.assertEqual(self.service.state['text_fallbacks'], 1)
@@ -443,7 +444,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.accept(self.report), 'queued')
 
     async def test_storage_failure_still_stops_reception(self):
-        with patch.object(self.outbox, 'enqueue', side_effect=sqlite3.OperationalError('disk I/O error')):
+        with patch.object(self.outbox, 'enqueue_events', side_effect=sqlite3.OperationalError('disk I/O error')):
             with self.assertRaises(sqlite3.OperationalError):
                 self.service.accept(self.report)
 

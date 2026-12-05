@@ -46,6 +46,42 @@ EVENTS_TABLE = """
 """
 
 
+# The outbox row of a report's NIP-28 channel copy (kind 42) is saved under the
+# report's key with this suffix; its kind 1 post keeps the bare key, so records
+# saved before channels existed keep deduplicating as they did.
+CHANNEL_SUFFIX = ':channel'
+
+
+def channel_key(key):
+    """The outbox key of the channel copy of the post saved under ``key``."""
+    return key + CHANNEL_SUFFIX
+
+
+def post_keys(key):
+    """Every outbox key one post can be saved under: its kind 1 event and its channel copy."""
+    return (key, channel_key(key))
+
+
+def check_events(key, events):
+    """Validate the signed events of one post: (row key, event JSON, event ID) for each, in sending order."""
+    events = tuple(events)
+    if not isinstance(key, str) or not key or not events:
+        raise ValueError('A key and at least one signed event are required')
+    keys = []
+    for event in events:
+        if not (
+            isinstance(event, tuple)
+            and len(event) == 3
+            and all(isinstance(value, str) and value for value in event)
+            and event[0] in post_keys(key)
+        ):
+            raise ValueError("Each event needs the post's key or its channel key, its JSON and its ID")
+        keys.append(event[0])
+    if len(set(keys)) != len(keys):
+        raise ValueError('A post has at most one event under each key')
+    return events
+
+
 def report_key(report):
     """Deduplication key matching decoder equality, independent of receipt time or satellite PRN."""
     prefix = f'{report.message_type}:{type(report).__name__}:'.encode()
@@ -311,36 +347,49 @@ class Outbox:
 
     def enqueue(self, key, event_json, event_id, now):
         """Save a signed event, or refresh a duplicate without replacing its ID."""
-        now = _timestamp(now)
         if not all(isinstance(value, str) and value for value in (key, event_json, event_id)):
             raise ValueError('key, event_json and event_id must be nonempty strings')
+        return self.enqueue_events(key, ((key, event_json, event_id),), now)
+
+    def enqueue_events(self, key, events, now):
+        """Save the signed events of one post (see check_events), or refresh a duplicate.
+
+        A report is a duplicate when any event of it is saved, under either key:
+        none of its events is saved again. All of them are saved, or none when
+        they do not fit in the capacity left.
+        """
+        now = _timestamp(now)
+        events = check_events(key, events)
         with self.connection:
             self.maintain_in_transaction(now)
             if self.refresh_in_transaction(key, now):
                 return 'duplicate'
-            if self.pending_count() >= self.max_pending:
+            if self.pending_count() + len(events) > self.max_pending:
                 return 'full'
-            self.insert_in_transaction(key, event_json, event_id, now)
+            self.insert_events_in_transaction(events, now)
             return 'queued'
 
     def refresh_in_transaction(self, key, now):
-        """In the caller's transaction, extend a saved event's dedup window; return whether one exists."""
+        """In the caller's transaction, extend the dedup window of a saved post; return whether one exists.
+
+        A post is its kind 1 event, its channel copy, or both (post_keys).
+        """
         return self.connection.execute(
             """
             UPDATE events SET last_seen = MAX(last_seen, ?)
-            WHERE identity = ? AND key = ?
+            WHERE identity = ? AND key IN (?, ?)
         """,
-            (now, self.identity, key),
+            (now, self.identity, *post_keys(key)),
         ).rowcount
 
     def has_event(self, key):
-        """Whether an event is saved under this key, in any state."""
+        """Whether an event of the post saved under this key (post_keys) is saved, in any state."""
         return (
             self.connection.execute(
                 """
-            SELECT 1 FROM events WHERE identity = ? AND key = ?
+            SELECT 1 FROM events WHERE identity = ? AND key IN (?, ?)
         """,
-                (self.identity, key),
+                (self.identity, *post_keys(key)),
             ).fetchone()
             is not None
         )
@@ -357,13 +406,19 @@ class Outbox:
             (self.identity, key, event_json, event_id, now, now, now),
         )
 
-    def save_in_transaction(self, key, event_json, event_id, now):
-        """In the caller's transaction, save an event that replaces a buffered report.
+    def insert_events_in_transaction(self, events, now):
+        """In the caller's transaction, save the checked events of one post in sending order."""
+        for key, event_json, event_id in events:
+            self.insert_in_transaction(key, event_json, event_id, now)
+
+    def save_in_transaction(self, key, events, now):
+        """In the caller's transaction, save the events of a post that replaces a buffered report.
 
         No capacity check: the buffered report already counted towards it.
         """
+        events = check_events(key, events)
         if not self.refresh_in_transaction(key, now):
-            self.insert_in_transaction(key, event_json, event_id, now)
+            self.insert_events_in_transaction(events, now)
 
     def pending_count(self):
         """Capacity used by signed deliveries and unfinished page/point batches."""

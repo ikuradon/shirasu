@@ -45,8 +45,8 @@ from tools.release.layout import (
 CANDIDATE_VERSION = 'v5'
 ROLLBACK_VERSION = 'v4'
 MANIFEST_NAME = 'candidate-manifest.json'
-MANIFEST_SCHEMA = 6
-SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, 5, MANIFEST_SCHEMA)
+MANIFEST_SCHEMA = 7
+SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, 5, 6, MANIFEST_SCHEMA)
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
@@ -60,6 +60,7 @@ MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 RECEIVER_FILES = (
     *PACKAGE_INITS,
     'shirasu/__main__.py',
+    'shirasu/channel.py',
     'shirasu/cli.py',
     'shirasu/common.py',
     'shirasu/configuration.py',
@@ -76,6 +77,9 @@ RECEIVER_FILES = (
     'licenses/ACKNOWLEDGEMENTS.txt',
     'licenses/pyserial-3.5-LICENSE.txt',
 )
+# Schema 6 (images-v5-r9) is frozen as published: the same images, and the
+# receiver without the modules added after it (shirasu/channel.py starts schema 7).
+SCHEMA6_RECEIVER_FILES = tuple(name for name in RECEIVER_FILES if name != 'shirasu/channel.py')
 IMAGE_GENERATED_FILES = ('requirements.txt',)
 CANDIDATE_PROFILE = '''"""Frozen release-candidate profile; generated only in isolated artifacts."""
 
@@ -127,6 +131,8 @@ def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
     elif schema_version == 5:
         image_names = SCHEMA5_IMAGE_FILES
         receiver_names = SCHEMA5_RECEIVER_FILES
+    elif schema_version == 6:
+        receiver_names = SCHEMA6_RECEIVER_FILES
     return {*(f'images/{name}' for name in image_names), *(f'receiver/{name}' for name in receiver_names)}
 
 

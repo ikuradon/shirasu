@@ -33,6 +33,7 @@ from nostr_sdk import (
 )
 
 from shirasu import configuration
+from shirasu.channel import CREATE_KIND, MESSAGE_KIND, Channel, channel_content, channel_from_settings, is_training
 from shirasu.common import DEFAULT_COLLECTION_WAIT_SECONDS, DEFAULT_STATE_PATH, state_path
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.nankai import nankai_topic_entries
@@ -43,12 +44,13 @@ from shirasu.outbox import (
     DEFAULT_RETRY_MAX_AGE_SECONDS,
     MAX_ATTEMPTS,
     Outbox,
+    channel_key,
     report_key,
 )
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
 from shirasu.reports.nankai import NankaiCollector, late_page_message, nankai_page_message, nankai_summary
-from shirasu.reports.publication import message_hashtags, post_message
+from shirasu.reports.publication import message_hashtags, post_message, report_hashtags
 from shirasu.reports.tags import nankai_tags, report_tags
 from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 from shirasu.status_event import STATUS_IDENTIFIER, STATUS_KIND, StatusPublisher, receiver_version
@@ -76,6 +78,8 @@ class Settings:
     nankai_wait_seconds: float = DEFAULT_COLLECTION_WAIT_SECONDS
     # The public status event (shirasu.status_event); off unless SHIRASU_STATUS_EVENT=1.
     status_event: bool = False
+    # The NIP-28 channel (shirasu.channel) from SHIRASU_CHANNEL_ID; None posts kind 1 only.
+    channel: Channel | None = None
 
     @classmethod
     def load(cls, legacy=_FIND_CONFIG, environ=None, secrets_dir=None):
@@ -102,6 +106,7 @@ class Settings:
             typhoon_wait_seconds=float(get('SHIRASU_TYPHOON_WAIT_SECONDS', cls.typhoon_wait_seconds)),
             nankai_wait_seconds=float(get('SHIRASU_NANKAI_WAIT_SECONDS', cls.nankai_wait_seconds)),
             status_event=switch(values, 'SHIRASU_STATUS_EVENT', cls.status_event),
+            channel=channel_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
         )
         if (
             not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
@@ -222,6 +227,9 @@ def settings_fingerprint(settings):
         'typhoon_wait_seconds': settings.typhoon_wait_seconds,
         'nankai_wait_seconds': settings.nankai_wait_seconds,
         'status_event': 'enabled' if settings.status_event else 'disabled',
+        'channel': 'disabled'
+        if settings.channel is None
+        else f'{settings.channel.event_id} relay={settings.channel.relay or "(none)"}',
         'images': 'disabled'
         if images is None
         else ' '.join(
@@ -245,6 +253,7 @@ def machine_event_tags(values):
 class Nostr:
     def __init__(self, secret_key, relay_urls):
         self.keys = nostr_keys(secret_key)
+        self.relay_urls = relay_urls
         self.urls = [RelayUrl.parse(url.strip()) for url in relay_urls.split(',') if url.strip()]
         if not self.urls:
             raise ValueError('At least one Nostr relay is required')
@@ -265,6 +274,19 @@ class Nostr:
         # Machine-readable tags follow the hashtags and image: SDK tags from machine_event_tags().
         tags.extend(machine_tags)
         return builder.tags(tags).finalize(self.keys)
+
+    def build_channel_event(self, event, channel):
+        """The kind 42 copy of a signed kind 1 post in a NIP-28 channel.
+
+        Content, created_at and tags are those of the post; NIP-28's root tag comes first.
+        """
+        tags = [Tag.parse(channel.root_tag()), *(Tag.parse(tag.to_vec()) for tag in event.tags())]
+        builder = EventBuilder(Kind(MESSAGE_KIND), event.content()).tags(tags)
+        return builder.custom_created_at(event.created_at()).finalize(self.keys)
+
+    def build_channel_creation(self):
+        """The kind 40 event that creates the channel (shirasu.channel.channel_content)."""
+        return EventBuilder(Kind(CREATE_KIND), channel_content(self.relay_urls)).finalize(self.keys)
 
     def build_status_event(self, content):
         """The replaceable status event (NIP-78 application data) for shirasu.status_event."""
@@ -320,8 +342,10 @@ class Service:
         images=None,
         typhoon_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
         nankai_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
+        channel=None,
     ):
         self.nostr = nostr
+        self.channel = channel
         self.outbox = outbox
         self.stop = stop
         self.clock = clock
@@ -343,6 +367,20 @@ class Service:
         self.relay_seen_connected = False
         self.state['images_enabled'] = images is not None
         self.state['last_signing_error'] = None
+
+    def _post_events(self, key, event):
+        """The outbox rows (outbox.check_events) of one signed kind 1 post under its key.
+
+        Without a channel the post alone. With one, a normal post and its
+        channel copy (kind 42), or the channel copy alone for a test or training
+        post. Raises when the copy cannot be signed, like the post itself.
+        """
+        events = [(key, event)]
+        if self.channel is not None:
+            copy = self.nostr.build_channel_event(event, self.channel)
+            channel_row = (channel_key(key), copy)
+            events = [channel_row] if is_training(tag.to_vec() for tag in event.tags()) else [*events, channel_row]
+        return [(row_key, signed.as_json(), signed.id().to_hex()) for row_key, signed in events]
 
     def _machine_tags(self, make):
         """SDK machine-readable tags, or none if making or converting them fails.
@@ -390,7 +428,11 @@ class Service:
             return report_message(report)
         except Exception:
             logger.exception('Report text unavailable report=%s; using decoder text', type(report).__name__)
-            return post_message(str(report), (report.nmea,), hashtags=('QZSS',))
+            try:
+                hashtags = report_hashtags(report)
+            except Exception:
+                hashtags = ('QZSS',)
+            return post_message(str(report), (report.nmea,), hashtags=hashtags)
 
     def _fail_batch(self, collector, batch, message, label, now, row_tags):
         """Close a collection that cannot be summarized and post its reports one by one."""
@@ -404,7 +446,7 @@ class Service:
                 discarded.append(row['report_key'])
                 return None
             event = self.nostr.build_event(text, machine_tags=self._machine_tags(lambda: row_tags(row)))
-            return event.as_json(), event.id().to_hex()
+            return self._post_events(row['report_key'], event)
 
         try:
             removed = collector.fail(batch, sign, now)
@@ -445,8 +487,13 @@ class Service:
                 self._signing_failed(label, error, now)
                 return
             self._count('text_fallbacks')
+        try:
+            events = self._post_events(batch.key, event)
+        except Exception as error:
+            self._signing_failed(label, error, now)
+            return
         self._signing_ok(label)
-        result = collector.complete(batch, event.as_json(), event.id().to_hex(), now)
+        result = collector.complete(batch, events, now)
         if result == 'full':
             # Nothing is lost: the reports stay saved in their collection and
             # the summary is tried again on every pass. It is not a dropped
@@ -458,7 +505,7 @@ class Service:
         self.full_summaries.discard((label, batch.key))
         if result == 'queued':
             self.state['last_queued'] = now
-            logger.info('Queued %s summary event=%s', label, event.id().to_hex())
+            logger.info('Queued %s summary event=%s', label, ','.join(row[2] for row in events))
 
     def _forget_full_summaries(self, label):
         """Nothing of this kind is due, so none of its summaries waits for space any more.
@@ -503,10 +550,16 @@ class Service:
         self.nankai.maintain(now)
         if self.typhoons is not None:
             self.typhoons.maintain(now)
-        result = self.outbox.enqueue(key, event.as_json(), event.id().to_hex(), now)
+        try:
+            events = self._post_events(key, event)
+        except Exception:
+            logger.exception('Report discarded report=%s; its channel copy cannot be signed', type(report).__name__)
+            self._count('discarded_reports')
+            return 'failed'
+        result = self.outbox.enqueue_events(key, events, now)
         if result == 'queued':
             self.state['last_queued'] = now
-            logger.info('Queued report=%s event=%s', type(report).__name__, event.id().to_hex())
+            logger.info('Queued report=%s event=%s', type(report).__name__, ','.join(row[2] for row in events))
             self.wake.set()
         elif result == 'full':
             self._full()
@@ -800,6 +853,10 @@ async def run(settings, stop=None):
         loop.add_signal_handler(sig, stop.set)
     with daemon_lock(settings.state_path):
         nostr = Nostr(settings.secret_key, settings.relay_urls)
+        if settings.channel is not None:
+            logger.info(
+                'Channel enabled channel=%s; test and training reports go to it only', settings.channel.event_id
+            )
         with Outbox(
             settings.state_path, nostr.identity, settings.dedup_seconds, settings.retry_max_age, settings.max_pending
         ) as outbox:
@@ -810,6 +867,7 @@ async def run(settings, stop=None):
                 images=settings.images,
                 typhoon_wait_seconds=settings.typhoon_wait_seconds,
                 nankai_wait_seconds=settings.nankai_wait_seconds,
+                channel=settings.channel,
             )
             thread_stop = threading.Event()
             receiver = GpsdReceiver(
@@ -865,3 +923,22 @@ async def run(settings, stop=None):
                 service.save_status()
                 await nostr.close()
                 logger.info('Stopped; undelivered reports remain in the outbox')
+
+
+async def create_channel(settings, *, send=True):
+    """Sign the channel's kind 40 event and, unless send is False, deliver it once.
+
+    Returns the signed event. Refused when SHIRASU_CHANNEL_ID is already set,
+    so a configured channel is never created a second time by mistake.
+    """
+    if settings.channel is not None:
+        raise ValueError('SHIRASU_CHANNEL_ID is already set; the channel exists')
+    nostr = Nostr(settings.secret_key, settings.relay_urls)
+    event = nostr.build_channel_creation()
+    if send:
+        try:
+            await nostr.connect()
+            await nostr.send(event)
+        finally:
+            await nostr.close()
+    return event
