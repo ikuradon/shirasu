@@ -172,7 +172,7 @@ jobs:
       - name: Test the site logic with fixed data
         # Signatures and ids of real posts, image URL rules, status time limits,
         # 72-hour buckets, relay reconnects/CLOSED/timeouts, the vendored library's hashes,
-        # the map data (v1 codes, hashes) and reading the receiver's tags.
+        # the map data (v1 codes, hashes), reading the receiver's tags, and the period, time-lapse and URL view.
         run: node --test site/tests/*.test.mjs
       - name: Serve the site image read-only and check it
         run: |
@@ -227,7 +227,7 @@ jobs:
           grep -qi '^cache-control: public, max-age=300' "$RUNNER_TEMP/icon404"
           docker rm -f site-no-icon
           for p in app.js style.css theme-init.js logo.svg js/relay.js js/markdown.js js/model.js \
-            js/verify.js js/verifier.js js/verify-worker.js js/feed.js js/map.js js/map-model.js js/topo.js \
+            js/verify.js js/verifier.js js/verify-worker.js js/feed.js js/map.js js/map-model.js js/topo.js js/period.js \
             vendor/noble-secp256k1-3.2.0/index.js map/base.json map/marine.json map/tsunami.json map/land.json \
             map/flood.json map/groups.json map/volcano.json map/city/01.json map/city/47.json; do
             curl -fsS -o /dev/null "http://127.0.0.1:8080/$p"
