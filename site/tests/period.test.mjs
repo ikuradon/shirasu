@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  ALL, PLAY_MS, SPAN, STEP, advance, formatPeriod, moveThumb, parsePeriod, playPlan, preset, presetOf,
+  ALL, PLAY_MS, REACH, SPAN, STEP, advance, ends, formatPeriod, moveThumb, parsePeriod, playPlan, preset, presetOf,
   readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from '../js/period.js';
 import { TYPES } from '../js/model.js';
@@ -19,6 +19,13 @@ test('the slider spans 72 hours, or back to the oldest post loaded (rounded out 
   assert.equal(sliderMin(NOW, Infinity), -SPAN);
   assert.equal(sliderMin(NOW, NOW - 10 * H), -SPAN);
   assert.equal(sliderMin(NOW, NOW - 80 * H - 1), -(80 * H + STEP));
+  assert.equal(sliderMin(NOW, NOW - 90 * 86400), -REACH);
+});
+
+test('the label and the read-out use the period\'s own ends, open ends for "all" and "now"', () => {
+  assert.deepEqual(ends(ALL, NOW), { from: null, to: null });
+  assert.deepEqual(ends(preset(6), NOW), { from: NOW - 6 * H, to: null });
+  assert.deepEqual(ends({ kind: 'fixed', from: NOW - 5 * H, to: NOW - H }, NOW), { from: NOW - 5 * H, to: NOW - H });
 });
 
 test('a period resolves to a window: from exclusive, to inclusive; ending now follows the clock', () => {
@@ -41,6 +48,8 @@ test('the thumbs of each kind of period', () => {
   assert.deepEqual(thumbs({ kind: 'fixed', from: NOW - 10 * H, to: NOW - 4 * H }, NOW, min), { from: -10 * H, to: -4 * H });
   // A fixed window partly before the slider is cut at its left end; the thumbs never meet.
   assert.deepEqual(thumbs({ kind: 'fixed', from: NOW - 99 * H, to: NOW - 98 * H }, NOW, min), { from: min, to: min + STEP });
+  // A fixed end at (or after) the last step is not shown at the right end, which means "now".
+  assert.deepEqual(thumbs({ kind: 'fixed', from: NOW - 2 * H, to: NOW }, NOW + 125, min), { from: -2 * H, to: -STEP });
 });
 
 test('moving a thumb: it cannot pass the other, the ends mean everything and now', () => {
@@ -122,12 +131,22 @@ test('periods round-trip through the URL', () => {
 
 test('periods that do not parse, or that the page cannot show, are ignored', () => {
   for (const bad of [null, '', '2h', '0m', '15m', '-6h', '24H', ' 24h', '6h ', 'all ', '1e3m', '10m10m',
-    `${NOW}-${NOW - H}`, `${NOW - H}-${NOW - H}`, `${NOW}-${NOW + 2 * H}`, `${NOW - 100 * H}-${NOW - 80 * H}`,
+    `${NOW}-${NOW - H}`, `${NOW - H}-${NOW - H}`, `${NOW}-${NOW + 2 * H}`, `${NOW - H}-${NOW + 60}`,
+    `${NOW - REACH - STEP}-${NOW - H}`, `${REACH / 60 + 10}m`, '999990m',
     '12-34', `${NOW - H}-`, 'javascript:alert(1)']) {
     assert.equal(parsePeriod(bad, { now: NOW }), null, String(bad));
   }
-  // A window that starts before the 72 hours but ends inside them is kept (the slider cuts it).
-  assert.deepEqual(parsePeriod(`${NOW - 100 * H}-${NOW - 10 * H}`, { now: NOW }), { kind: 'fixed', from: NOW - 100 * H, to: NOW - 10 * H });
+  // Anything the slider can make is kept: up to REACH back, older than the first 72 hours too
+  // (the page then reads older posts), and ending exactly now.
+  assert.deepEqual(parsePeriod(`${NOW - 100 * H}-${NOW - 80 * H}`, { now: NOW }), { kind: 'fixed', from: NOW - 100 * H, to: NOW - 80 * H });
+  assert.deepEqual(parsePeriod(`${NOW - REACH}-${NOW}`, { now: NOW }), { kind: 'fixed', from: NOW - REACH, to: NOW });
+  assert.deepEqual(parsePeriod(`${REACH / 60}m`, { now: NOW }), { kind: 'last', seconds: REACH });
+  // Whatever the slider makes, at its furthest, comes back from the URL.
+  const min = sliderMin(NOW, NOW - 90 * 86400);
+  for (const p of [moveThumb({ from: -H, to: 0 }, 'from', min + STEP, min, NOW),
+    moveThumb({ from: min, to: -H }, 'to', min + STEP, min, NOW)]) {
+    assert.deepEqual(parsePeriod(formatPeriod(p), { now: NOW }), p, formatPeriod(p));
+  }
 });
 
 test('the view is read from the query, dropping what is not known', () => {
@@ -139,6 +158,8 @@ test('the view is read from the query, dropping what is not known', () => {
   assert.equal(readView(`?area=post:${'A'.repeat(64)}`, { types: TYPES, now: NOW }).area, null);
   assert.equal(readView('?area=city:1310100', { types: TYPES, now: NOW }).area, 'city:1310100');
   assert.equal(readView(`?q=${'x'.repeat(500)}`, { types: TYPES, now: NOW }).q.length, 200);
+  // A very long type= is not split at all.
+  assert.deepEqual(readView(`?type=${'地震,'.repeat(400)}`, { types: TYPES, now: NOW }).types, []);
 });
 
 test('the view is written into the query, keeping other parameters and leaving defaults out', () => {

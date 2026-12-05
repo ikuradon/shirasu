@@ -73,7 +73,7 @@
       <div class="chips" id="chips" role="group" aria-label="種別で絞り込み"></div>
       <div class="filter-row">
         <label class="search"><span class="sr">検索</span>
-          <input type="search" id="q" placeholder="地域名・本文で検索" autocomplete="off">
+          <input type="search" id="q" placeholder="地域名・本文で検索" autocomplete="off" maxlength="200">
         </label>
         <div class="seg" role="group" aria-label="訓練・試験の表示">
           <button type="button" data-training="all" aria-pressed="true">すべて</button>
@@ -94,8 +94,8 @@
         </div>
         <div class="range2" id="range2">
           <div class="range2-track" aria-hidden="true"><span class="range2-fill" id="range2-fill"></span><span class="range2-head" id="range2-head" hidden></span></div>
-          <input type="range" id="period-from" aria-label="期間の始まり" min="-259200" max="0" step="600" value="-259200">
-          <input type="range" id="period-to" aria-label="期間の終わり" min="-259200" max="0" step="600" value="0">
+          <input type="range" id="period-from" aria-label="期間の始まり" aria-describedby="period-range" min="-259200" max="0" step="600" value="-259200">
+          <input type="range" id="period-to" aria-label="期間の終わり" aria-describedby="period-range" min="-259200" max="0" step="600" value="0">
         </div>
         <div class="period-foot">
           <output id="period-label" for="period-from period-to" aria-live="off">全部</output>
@@ -109,6 +109,7 @@
             </div>
           </div>
         </div>
+        <p class="sr" id="period-range"></p>
         <p class="sr" id="play-status" role="status"></p>
       </div>
     </div>
