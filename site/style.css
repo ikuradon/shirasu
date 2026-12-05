@@ -178,11 +178,11 @@ h2 { font-size: 1.4rem; margin: 0; }
 .area.line.selected { stroke-width: 6; }
 /* A newly arrived post: its areas and marks glow once (js/map.js glowOn continues it across redraws). */
 .area.glow, .pt.glow { animation: glow 2.6s ease-out both; }
-/* Stroke only (no SVG filter): a wide, bright outline that settles back. */
+/* Colour only (no SVG filter, no stroke width, which would lay the map out again every frame):
+   the shape lights up towards white and settles back to its colour. */
 @keyframes glow {
-  0% { stroke-width: 1; stroke-opacity: 1; }
-  18% { stroke-width: 6; stroke-opacity: .85; stroke: color-mix(in srgb, var(--c) 55%, #fff); }
-  100% { stroke-width: 1; stroke-opacity: 1; }
+  20% { fill: color-mix(in srgb, var(--c) 60%, #fff); stroke: color-mix(in srgb, var(--c) 40%, #fff); }
+}
 }
 .pt { --c: var(--t-other); cursor: pointer; outline: none; }
 .pt.hypocenter { fill: none; stroke: var(--c); stroke-width: 3.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
