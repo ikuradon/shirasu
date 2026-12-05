@@ -136,8 +136,9 @@ export class ReportMap {
 
   // ---- drawing --------------------------------------------------------------------
   /** Show these posts (already filtered by the page): areas, points and their lists. */
-  show(records) {
+  show(records, { glow = new Map() } = {}) {
     this.records = records;
+    this.glow = glow;      // id -> ms since the post arrived: its areas and marks glow (style.css)
     if (this.layers.size) this.draw();
   }
 
@@ -161,6 +162,7 @@ export class ReportMap {
       if (record.map.truncated && record.map.byPrefecture) classes.push('approx');
       if (this.selected === key) classes.push('selected');
       path.setAttribute('class', classes.join(' '));
+      this.glowOn(path, items.map((item) => item.record.id));
       path.style.setProperty('--c', this.color(record.map.family));
       (f.closed ? areas : lines).push([DEPTH[area.system] ?? 2, path]);
       choices.push({ key, name: f.name, family: record.map.family, count: items.length, latest: record.created_at });
@@ -173,6 +175,17 @@ export class ReportMap {
     this.choices = choices.sort((a, b) => b.latest - a.latest || (a.name < b.name ? -1 : 1));
     if (this.selected) this.select(this.selected, { keep: true });
     this.onDrawn({ choices: this.choices, drawn, failed: [...this.failed] });
+  }
+
+  /**
+   * A shape named by a post that just arrived glows once. Shapes are redrawn often, so the
+   * animation starts as far in as the post's age: a redraw continues it instead of restarting it.
+   */
+  glowOn(node, ids) {
+    const ages = ids.map((id) => this.glow?.get(id)).filter((age) => age !== undefined);
+    if (!ages.length) return;
+    node.classList.add('glow');
+    node.style.setProperty('animation-delay', `-${Math.round(Math.min(...ages))}ms`);
   }
 
   /** Marks keep their size on screen while zooming. */
@@ -193,6 +206,7 @@ export class ReportMap {
         node.setAttribute('data-key', key);
         node.style.setProperty('--c', this.color(m.family));
         if (this.selected === key) node.classList.add('selected');
+        this.glowOn(node, [r.id]);
         nodes.push(node);
         drawn.add(r.id);
         const c = choices.get(key);
