@@ -12,5 +12,5 @@ COPY vendor/ /srv/site/vendor/
 COPY map/ /srv/site/map/
 COPY data/licenses.md /srv/site/data/licenses.md
 COPY data/icon-512.png data/icon-1024.png /srv/site/
-COPY data/logo-small.svg data/favicon.svg data/favicon.ico data/favicon-32.png data/favicon-16.png \
+COPY data/icon.svg data/favicon.svg data/favicon.ico data/favicon-32.png data/favicon-16.png \
      data/apple-touch-icon.png /srv/site/

@@ -3,7 +3,7 @@ data/licenses.md
 # Copied from assets/brand by build.py (the bot's Nostr profile picture, the header logo, the favicons)
 data/icon-512.png
 data/icon-1024.png
-data/logo-small.svg
+data/icon.svg
 data/favicon.svg
 data/favicon.ico
 data/favicon-32.png

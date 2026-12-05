@@ -30,7 +30,7 @@ SHA-256 に WebCrypto を使うので、https か `localhost` / `127.0.0.1` で�
 
 | 配信するパス | 原本（`assets/brand/`） | 使うところ |
 | --- | --- | --- |
-| `/logo-small.svg` | `logo-small.svg` | ヘッダーのロゴ（38px）。16〜48px用の簡略版で、濃紺の角丸の地を持つので明暗どちらのテーマでも読める。正式版の `logo.svg` は地が透明で生成りの線なので明るいテーマでは見えず、余白が広く38pxでは図案が小さい |
+| `/icon.svg` | `icon.svg` | ヘッダーのロゴ（44px）。Nostr のプロフィール画像と同じ絵を CSS で円く切り抜き、投稿画像の隅の透かし（`watermark.svg`）と同じ形（濃紺の円に吹き出し・しらす・衛星の電波）にする。濃紺の地を持つので明暗どちらのテーマでも読める（円の縁に `--line` の細い線を引き、暗いテーマでも輪郭が見える）。38px では衛星が小さいので 44px。`watermark.svg` は全体が半透明なのでヘッダーには使わない |
 | `/favicon.ico` | `favicon.ico` | ファビコン（16・32・48px）。`<link rel="icon">` の無いクライアントも `/favicon.ico` を取りに来る |
 | `/favicon.svg`・`/favicon-32.png`・`/favicon-16.png` | 同じ名前 | ファビコン（`<link rel="icon">`） |
 | `/apple-touch-icon.png` | `apple-touch-icon.png` | iOS のホーム画面（180px、`<link rel="apple-touch-icon">`） |
