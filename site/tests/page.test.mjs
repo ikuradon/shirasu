@@ -132,19 +132,23 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
-  test('the sample status beats only on this machine, not when served from elsewhere', async () => {
+  test('the sample status beats on this machine', async () => {
     const local = await open('');
     await local.until(`document.querySelector('#beat').classList.contains('pulse')`, 4000);
     await local.close();
+  });
+
+  test('the samples work only on this machine: elsewhere the page ignores them and reads the relay', async () => {
     const page = await browser.page();
     await page.goto(`${server.origin.replace('127.0.0.1', 'shirasu.test')}/?map=sample&status=sample`);
-    await page.until(`document.querySelector('#beat').dataset.state === 'ok'`);
-    await page.eval(`window.__pulses = 0; new MutationObserver(() => {
-      if (document.querySelector('#beat').classList.contains('pulse')) window.__pulses += 1;
-    }).observe(document.querySelector('#beat'), { attributes: true })`);
-    await new Promise((r) => setTimeout(r, 7000));
-    assert.equal(await page.eval('window.__pulses'), 0);
-    assert.equal(await page.eval(`document.querySelector('#beat').classList.contains('pulse')`), false);
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.equal(await page.eval(`typeof window.shirasuPreview`), 'undefined');
+    assert.equal(await page.eval(`document.querySelector('#map-sample').hidden`), true);
+    assert.equal(await page.eval(`document.querySelector('#status-badge').hidden`), true);
+    assert.doesNotMatch(await page.eval(text('#status-overall')), /見本/);
+    assert.equal(await page.eval(`document.querySelector('#beat').dataset.state`), 'unknown');
+    // The relay is being read (connecting or live), not the sample file.
+    assert.notEqual(await page.eval(`document.querySelector('#live').dataset.state`), undefined);
     await page.close();
   });
 

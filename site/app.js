@@ -10,7 +10,7 @@ import { ReportMap } from './js/map.js';
 import { levelText } from './js/map-model.js';
 import { calendar, countSince, coverage, dayStart, weekStart } from './js/stats.js';
 import {
-  ALL, Q_MAX, REACH, advance, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
+  ALL, Q_MAX, REACH, advance, cover, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from './js/period.js';
 
 // ---- settings -------------------------------------------------------------
@@ -94,9 +94,12 @@ const state = {
   exhausted: false,
   skipped: new Set(),      // seconds with more posts than one page holds: not all loaded (feed.nextPage)
 };
-const SAMPLE_MAP = params.get('map') === 'sample';   // local preview: tests/fixtures/map-sample.json
 /** Served from this machine (a local preview or the page tests), not from the site. */
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+// The samples (unsigned posts from tests/fixtures/map-sample.json, a made-up status) work only there:
+// on the site ?map=sample and ?status=sample are ignored and the page reads the relay as usual.
+const SAMPLE_MAP = LOCAL && params.get('map') === 'sample';
+const SAMPLE_STATUS = LOCAL && params.get('status') === 'sample';
 const freshIds = new Set();
 // Posts that just arrived (live, or appearing in a time-lapse), by when: their map shapes glow.
 const arrived = new Map();
@@ -519,20 +522,21 @@ function setPeriod(period) {
  * A period reaching before the posts loaded (from a link, or the slider after reading older pages)
  * makes the page read older pages until it is covered, the relay has no more, or a bound is hit.
  */
-let covering = false;
+let covering = null;
+let coverAgain = false;
 async function coverPeriod() {
-  if (covering || state.history !== 'done') return;
-  covering = true;
-  try {
-    for (let i = 0; i < COVER_PAGES; i++) {
-      const { from } = resolve(state.period, now());
-      const need = Math.max(from, now() - REACH);
-      if (!Number.isFinite(need) || state.exhausted || state.olderError || state.oldest <= need) break;
-      await loadOlder(RELAY_MAX_LIMIT);
-    }
-  } finally {
-    covering = false;
-  }
+  if (state.history !== 'done') return;
+  // One at a time; a period chosen meanwhile is looked at again when this one ends.
+  if (covering) { coverAgain = true; return; }
+  covering = cover({
+    need: () => Math.max(resolve(state.period, now()).from, now() - REACH),
+    loaded: () => ({ oldest: state.oldest, exhausted: state.exhausted, error: state.olderError }),
+    busy: () => olderRun,
+    load: () => loadOlder(RELAY_MAX_LIMIT),
+    pages: COVER_PAGES,
+  });
+  try { await covering; } finally { covering = null; }
+  if (coverAgain) { coverAgain = false; coverPeriod(); }
 }
 
 document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
@@ -888,9 +892,17 @@ async function backfill() {
   render();
 }
 
-async function loadOlder(limit = 100) {
+/** Read one older page; while one is being read, the same promise (so callers can wait for it). */
+let olderRun = null;
+function loadOlder(limit = 100) {
+  if (olderRun) return olderRun;
+  if (state.exhausted) return Promise.resolve();
+  olderRun = loadOlderPage(limit).finally(() => { olderRun = null; });
+  return olderRun;
+}
+
+async function loadOlderPage(limit) {
   limit = Math.min(limit, RELAY_MAX_LIMIT);
-  if (state.olderLoading || state.exhausted) return;
   state.olderLoading = true;
   state.olderError = '';
   render();
@@ -1007,18 +1019,14 @@ async function checkImages() {
 }
 
 function startStatus() {
-  if (params.get('status') === 'sample') {
-    // Preview only (?status=sample): what the section looks like once the receiver publishes.
+  if (SAMPLE_STATUS) {
+    // Local preview only (?status=sample on localhost; ignored on the site): what the section looks like
+    // once the receiver publishes, beating as a real receiver would every 5 minutes, here every 6 seconds.
     const t = now() - 120;
     status = { state: 'ok', last_received_at: t - (t % 60), pending: 0, version: 'r8', updated_at: t, sample: true };
     images = { state: 'ok', checked: now() };
-    // On this machine only (python3 -m http.server and the page tests), the sample beats as a real receiver
-    // would every 5 minutes, here every 6 seconds. Served from anywhere else the sample stays still: it is not
-    // a status this page received and verified.
-    if (LOCAL) {
-      setTimeout(beat, 1500);
-      setInterval(() => { status.updated_at = now() - 1; beat(); }, 6000);
-    }
+    setTimeout(beat, 1500);
+    setInterval(() => { status.updated_at = now() - 1; beat(); }, 6000);
     return;
   }
   relay.sub([{ kinds: [STATUS_KIND], authors: [BOT], '#d': [STATUS_D], limit: 1 }], {
@@ -1030,7 +1038,7 @@ function startStatus() {
 /** The satellite in the status heading beats once for each new status event; it is still while the state is unknown. */
 function beat() {
   const el = $('#beat');
-  if (overallState(status, now()) === 'unknown' || reduceMotion.matches || document.hidden || (status.sample && !LOCAL)) return;
+  if (overallState(status, now()) === 'unknown' || reduceMotion.matches || document.hidden) return;
   el.classList.remove('pulse');
   void el.getBoundingClientRect();     // restart the animation
   el.classList.add('pulse');
@@ -1117,6 +1125,6 @@ async function loadSampleMap() {
 
 loadLicenses();
 startStatus();
-if (params.get('status') !== 'sample') { checkImages(); setInterval(checkImages, 60000); }
+if (!SAMPLE_STATUS) { checkImages(); setInterval(checkImages, 60000); }
 if (SAMPLE_MAP) loadSampleMap(); else startPosts();
 render();
