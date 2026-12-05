@@ -896,6 +896,7 @@ function startPosts() {
         const c = state.catchUp;
         if (c) {
           const at = now();
+          c.close();                         // the answer is what arrived before this EOSE
           await c.settled();                 // place the boundary on the checked posts
           if (state.catchUp !== c) return;   // lost again meanwhile
           const gap = c.gap({ limit: RELAY_MAX_LIMIT, at });

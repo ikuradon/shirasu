@@ -51,13 +51,22 @@ export class CatchUp {
     this.count = 0;
     this.oldest = Infinity;
     this.checks = [];
+    this.closed = false;
   }
+
+  /**
+   * The answer ended (EOSE): what it holds is fixed. Events after this are live posts, not part of
+   * the answer: they neither count towards a full answer nor move where it is certain to start,
+   * even while the answer's own events are still being checked.
+   */
+  close() { this.closed = true; }
 
   /**
    * One event of the answer, and the check of it (a promise of its created_at when it passed, or
    * null): counted now, placed when checked.
    */
   received(check) {
+    if (this.closed) return;
     this.count += 1;
     if (check) this.checks.push(Promise.resolve(check).then((t) => this.verified(t), () => {}));
   }
