@@ -187,7 +187,7 @@ SCHEMA2_RECEIVER_FILES = (
     'licenses/ACKNOWLEDGEMENTS.txt',
 )
 
-# Schema 3 (images-v5-r3 to r6, first built from ab36119) is frozen as published:
+# Schema 3 (images-v5-r3 to r6, first built from c128b0f) is frozen as published:
 # its images were the last to carry the generated Vercel entrypoint and settings,
 # and later package changes must not alter which paths can be restored.
 SCHEMA3_IMAGE_FILES = (

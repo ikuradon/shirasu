@@ -36,6 +36,7 @@ GHCR packageを対象repositoryへリンクし、公開設定を確認します�
 ## 受信機へ取得
 
 操作は対象Releaseの`source_commit`に対応するcheckoutで行います。
+2026-12-06のリポジトリの作り直しより前のReleaseでは、`source_commit`が作り直し前のSHAです（[作り直し前のSHAとの対応](#作り直し前のshaとの対応)）。
 過去の配布物には、その当時のヘルパーとコマンドを使用してください。
 復元先は掃除対象の`dist/`ではなく、保持する新規ディレクトリにします。
 
@@ -298,3 +299,25 @@ docker compose up -d --no-build --pull never shirasu
 
 変更は新規投稿だけに適用されます。保存・投稿済みイベントのURLを生かすため、
 画像サービスのv5/WebP経路と検証鍵は削除しません。
+
+## 作り直し前のSHAとの対応
+
+2026-12-06に、文書・テスト・コメントの例示の文言だけを置き換えて履歴を書き換え、リポジトリを作り直しました。
+そのため、images-v5-r3以降の公開済みのRelease（`release.json`の`source_commit`、`candidate-manifest.json`の`source.commit`）は、このリポジトリにない作り直し前のSHAを指します。
+公開済みのファイルは1バイトも変えていません（`candidate_manifest_sha256`で照合するため）。
+復元（`restore_release_candidate`）はgitのSHAを使わず、GHCRのdigestで照合するので、そのまま使えます。
+その版のcheckoutが必要な場合は、下の表の新しいSHA（またはタグ）を使います。2つのツリーの違いは例示の文言だけで、候補のファイルには入っていません。
+
+| タグ | 作り直し前（`source_commit`） | このリポジトリ |
+|---|---|---|
+| images-v5-r1 | `241ee4b604012ebcfbb0ae39b96670ba90bf2f69` | 同じ |
+| images-v5-r2 | `c15fe249175e5ea4b3ac7b3d5f8f37efbce82583` | 同じ |
+| images-v5-r3 | `ab36119f2138be6d770db54d626d5b6af078a7b9` | `c128b0f1c02fa1a6ed29e3b01462f99af0285bb4` |
+| images-v5-r4 | `cd9f281260b708fec4fd97fbddcd9588d8591e13` | `634a07bdc6fe39b03040e11a2420e14bd70584f4` |
+| images-v5-r5 | `935d5792176de99779a176c1d344cc99d0b17123` | `a7e580cb3062dc77f86450c9bd19773dc3ca0fce` |
+| images-v5-r6 | `30e0349157692a06f1f503de6871a443bc9fa385` | `46c8dd16fd5cdc9bc0ca21337963219b2ad4f00b` |
+| images-v5-r7 | `2f18fbc6249a4e7bc95e0fcaaa080c108c3bca1b` | `04dd5a61d5181e9b57cfbaa5dd9088c3071f5210` |
+| images-v5-r8 | `6bee862e260802511ac039e20e14e3298f1bdaa9` | `c692bb8f3caefa61df293dda340c8d7b725cd409` |
+| images-v5-r9 | `75f65a8499a5527f204c947520ddbb863bc68dc1` | `c4f3778e426d8e286c80b95cd56251c0b9ad166f` |
+
+`tools/ops/nonroot_migration snapshot --old-commit`のように作り直し前のSHAを`git show`で引く操作は、作り直し前のオブジェクトが残っているクローンで行います。

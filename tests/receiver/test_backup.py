@@ -18,7 +18,7 @@ from shirasu.reports.nankai import NankaiCollector
 from shirasu.reports.typhoon import TyphoonCollector
 
 
-# Created by the schema-version-1 code (commit ab36119): two accounts, three
+# Created by the schema-version-1 code (commit c128b0f): two accounts, three
 # reports received in the same second, one failed attempt, sent events, and
 # version 1 Nankai and typhoon tables holding one buffered typhoon point.
 V1_ARCHIVE = Path(__file__).resolve().parents[1] / 'fixtures' / 'outbox-v1.sqlite3'
