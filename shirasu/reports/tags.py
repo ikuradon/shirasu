@@ -415,6 +415,18 @@ def report_tags(reports):
     return bounded(tags)
 
 
+def report_prefectures(report):
+    """The JIS prefecture numbers the machine tags name for one report (labels ``ISO-3166-2``: ``JP-xx``)."""
+    tags = _Tags()
+    if isinstance(report, dcr.Base):
+        _dcr(tags, report, report_key(report))
+    elif type(report) in DCX_TYPES:
+        _dcx(tags, report, report_key(report))
+    else:
+        raise ValueError('Unsupported report for machine tags')
+    return sorted(int(value.removeprefix('JP-')) for value in tags.labels.get(PREFECTURE, ()))
+
+
 def nankai_tags(issuance, report_keys):
     """Tags for a Nankai summary or saved page, from its stored issuance (pages are not decoded again)."""
     tags = _Tags()

@@ -12,6 +12,12 @@ export const CLOCK_SKEW_SECONDS = 5 * 60;
 // (the fixed vocabulary of shirasu/reports/publication.py).
 export const TYPES = ['地震', '津波', '南海トラフ', '気象情報', '洪水', '台風', '火山', '降灰', '海上警報',
   'jアラート', 'lアラート', '自治体情報', '海外災害情報'];
+// Area hashtags follow the type (shirasu/reports/publication.py PREFECTURES, NATIONWIDE); they are not a family.
+const AREA_TAGS = new Set(['全国', '北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県', '茨城県', '栃木県',
+  '群馬県', '埼玉県', '千葉県', '東京都', '神奈川県', '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県', '岐阜県',
+  '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県', '鳥取県', '島根県', '岡山県',
+  '広島県', '山口県', '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県', '熊本県', '大分県', '宮崎県',
+  '鹿児島県', '沖縄県']);
 const TYPE_LABEL = { 'jアラート': 'Jアラート', 'lアラート': 'Lアラート' };
 export const label = (t) => TYPE_LABEL[t] || t || 'その他';
 
@@ -32,7 +38,7 @@ const LEGACY_ATTRIBUTION = /^出典・利用条件：/;
 /** A bot post (kind 1, already verified) as the page shows it. */
 export function parse(e) {
   const ts = e.tags.filter((t) => t[0] === 't').map((t) => String(t[1] ?? ''));
-  const type = ts.find((t) => t !== 'qzss' && t !== '訓練') || '';
+  const type = ts.find((t) => t !== 'qzss' && t !== '訓練' && !AREA_TAGS.has(t)) || '';
   const imeta = e.tags.find((t) => t[0] === 'imeta');
   const im = {};
   if (imeta) {

@@ -44,7 +44,7 @@ class DcxTextTests(unittest.TestCase):
             '対象地域：千葉県栄町\n'
             '\n■ 指示\n'
             '・指示なし\n'
-            f'\n#QZSS #Lアラート\n---\nNMEA: {report.nmea}',
+            f'\n#QZSS #Lアラート #千葉県\n---\nNMEA: {report.nmea}',
         )
 
     def test_lalert_training_with_a_duration(self):
@@ -59,7 +59,7 @@ class DcxTextTests(unittest.TestCase):
             '対象地域：札幌市中央区\n'
             '\n■ 指示\n'
             '・指示なし\n'
-            f'\n#QZSS #Lアラート #訓練\n---\nNMEA: {report.nmea}',
+            f'\n#QZSS #Lアラート #北海道 #訓練\n---\nNMEA: {report.nmea}',
         )
 
     def test_jalert_lists_every_prefecture_on_one_line_like_other_area_lists(self):
@@ -80,7 +80,7 @@ class DcxTextTests(unittest.TestCase):
         self.assertEqual((names[0], names[-1]), ('北海道', '沖縄県'))
         self.assertEqual(names, list(report.ex9_target_area_list_ja))
         self.assertIn('提供元：消防庁', text)
-        self.assertTrue(text.endswith(f'\n\n#QZSS #Jアラート #訓練\n---\nNMEA: {report.nmea}'))
+        self.assertTrue(text.endswith(f'\n\n#QZSS #Jアラート #全国 #訓練\n---\nNMEA: {report.nmea}'))
 
     def test_mtinfo_shows_the_ranges_and_the_unconfirmed_additional_ellipse(self):
         report = first('dcx_archive_20260917', dcx.MTInfo)
@@ -99,7 +99,7 @@ class DcxTextTests(unittest.TestCase):
             '・精密化した主範囲：中心 北緯41.765507°・東経140.717397°、半長軸3.413km・半短軸2.524km\n'
             '・追加楕円（復号値・指示としては未確認）：追加楕円の範囲から離れる、'
             '中心 北緯41.757292°・東経140.701261°、半長軸0.535km・半短軸0.535km、方位-37.96875°\n'
-            f'\n#QZSS #自治体情報 #訓練\n---\nNMEA: {report.nmea}',
+            f'\n#QZSS #自治体情報 #北海道 #訓練\n---\nNMEA: {report.nmea}',
         )
 
     def test_outside_japan_names_the_country_and_translates_the_instruction(self):
