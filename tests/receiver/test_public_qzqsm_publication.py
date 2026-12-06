@@ -13,6 +13,7 @@ from azarashi.reports import dcr
 from shirasu import service as main
 from shirasu.images.publication import ImagePublisher, image_entry, with_image
 from shirasu.outbox import Outbox, report_key
+from shirasu.reports.dcx_text import dcx_text
 from shirasu.reports.format import report_message
 from tests.posting_helpers import display_tags, hashtag_tags, machine_tags, post_footer
 from tests.qzqsm_samples import decode_reports, expected_nankai_text
@@ -149,7 +150,9 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.service.accept(report), 'queued')
                 self.assertTrue(await self.service.publish_one())
                 event = self.nostr.send.await_args.args[0]
-                self.assertEqual(event.content(), f'{report}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
+                self.assertEqual(
+                    event.content(), f'{dcx_text(report)}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}'
+                )
                 self.assertTrue(event.verify())
                 self.assertEqual(display_tags(event), hashtag_tags(event))
         self.assertEqual(self.nostr.send.await_count, 211)
@@ -167,7 +170,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_evacuation_default_guidance_is_saved_with_or_without_an_image(self):
         report = self.evacuation_report()
         expected = report_message(report)
-        self.assertIn('IC-A-03', expected)
+        self.assertIn('主範囲内の人への既定の指示', expected)
         await self.assert_guidance_saved(report, 'c10')
 
     async def test_mtinfo_additional_directions_survive_image_disable_and_url_failure(self):
@@ -176,7 +179,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                 report = self.evacuation_report(slug)
                 text = report_message(report)
                 self.assertIn(direction, text)
-                self.assertNotIn('IC-A-03', text)
+                self.assertNotIn('主範囲内の人への既定の指示', text)
                 await self.assert_guidance_saved(report, slug)
 
     async def assert_guidance_saved(self, report, name):

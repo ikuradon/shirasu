@@ -1,9 +1,11 @@
 """Posting text shared by live delivery and offline previews."""
 
-from azarashi.reports import dcr
+from azarashi.reports import dcr, dcx
 
 from shirasu.common import JST
+from shirasu.reports import dcx_ja as ja
 from shirasu.reports.dcx import MtInfoEvacuationError, is_evacuation_destination, mtinfo_evacuation
+from shirasu.reports.dcx_text import dcx_body, dcx_header, dcx_text
 from shirasu.reports.publication import post_message, report_hashtags
 
 
@@ -73,30 +75,29 @@ def _nankai_text(report):
 def _dcx_evacuation_text(report):
     """Explain the implicit main-area instruction without rewriting raw A11."""
     state = report.camf.a1
-    marker = {0: '【訓練・試験】', 1: '【発表】', 2: '【更新】', 3: '【解除】'}[state]
-    lines = [marker + 'DCX／避難先の指定']
+    lines = [dcx_header(report), '避難先（第2楕円）の指定を含む通報です。']
     if state == 0:
         lines.append('以下は訓練電文に含まれる指示の説明です。')
     if state == 3:
         lines.append(
             'この解除通報には、主範囲から第2楕円の避難先へ移動する'
-            '既定指示（IC-A-03）の設定が含まれています。'
+            '既定の指示の設定が含まれています。'
             '解除の通知であり、新たな避難行動を促すものとして扱いません。'
         )
     else:
         lines.append(
-            '主範囲内の人への既定指示（IC-A-03）：危険区域を直ちに離れ、'
+            '主範囲内の人への既定の指示：危険区域を直ちに離れ、'
             '受信した第2楕円で指定された避難先へ移動し、'
             'ラジオなどで案内・情報を確認する、という内容です。'
         )
     lines.extend(
         (
             '第2楕円は通報が指定する避難先です。その範囲内への別の指示がないことと、'
-            '主範囲内の人への既定指示がないことは異なります。',
+            '主範囲内の人への既定の指示がないことは異なります。',
             '主範囲と第2楕円が重なる区域では、主範囲の指示が優先します。',
             '',
-            '受信値の復号テキスト（既定指示の補足は上記）：',
-            str(report),
+            '受信内容（既定の指示の補足は上記）：',
+            dcx_body(report),
         )
     )
     return '\n'.join(lines)
@@ -105,9 +106,8 @@ def _dcx_evacuation_text(report):
 def _mtinfo_evacuation_text(report, evacuation):
     """Retain both MTInfo instructions without importing B3 default guidance."""
     state = report.camf.a1
-    marker = {0: '【訓練・試験】', 1: '【発表】', 2: '【更新】', 3: '【解除】'}[state]
-    action = '追加楕円の範囲から離れる' if evacuation.direction == 0 else '追加楕円の範囲へ向かう'
-    lines = [marker + 'DCX／自治体の追加避難指示']
+    action = ja.DIRECTION[evacuation.direction]
+    lines = [dcx_header(report), '自治体の追加避難指示を含む通報です。']
     if state == 0:
         lines.append('以下は訓練電文に含まれる指示の説明です。')
     if state == 3:
@@ -117,22 +117,25 @@ def _mtinfo_evacuation_text(report, evacuation):
         )
     else:
         lines.append(f'通報対象者への追加指示：{action}、という内容です。')
-    latitude = f'{"北緯" if evacuation.lat >= 0 else "南緯"}{abs(evacuation.lat):.6f}°'
-    longitude = f'{"東経" if evacuation.lon >= 0 else "西経"}{abs(evacuation.lon):.6f}°'
-    major = f'{evacuation.semi_major_km:.3f}'.rstrip('0').rstrip('.')
-    minor = f'{evacuation.semi_minor_km:.3f}'.rstrip('0').rstrip('.')
-    azimuth = f'{evacuation.azimuth:.5f}'.rstrip('0').rstrip('.')
     lines.extend(
         (
-            f'追加楕円（受信値）：中心 {latitude}・{longitude}、'
-            f'半長軸{major}km・半短軸{minor}km、方位{azimuth}°（東0°・北向き正）。',
-            'A11の指示も送られている場合は、追加指示と併せて参照します。',
+            '通報にほかの指示が含まれる場合は、追加指示と併せて参照します。',
             '',
-            '受信値の復号テキスト（追加指示の補足は上記）：',
-            str(report),
+            '受信内容（追加指示の補足は上記）：',
+            dcx_body(report, evacuation=evacuation),
         )
     )
     return '\n'.join(lines)
+
+
+def _dcx_text(report):
+    if is_evacuation_destination(report):
+        return _dcx_evacuation_text(report)
+    try:
+        evacuation = mtinfo_evacuation(report)
+    except MtInfoEvacuationError:
+        evacuation = None  # Keep the rest of the received text even when the instruction cannot be read.
+    return _mtinfo_evacuation_text(report, evacuation) if evacuation is not None else dcx_text(report)
 
 
 def report_message(report):
@@ -140,12 +143,8 @@ def report_message(report):
         text = _marine_text(report)
     elif isinstance(report, dcr.NankaiTroughEarthquake):
         text = _nankai_text(report)
-    elif is_evacuation_destination(report):
-        text = _dcx_evacuation_text(report)
+    elif isinstance(report, dcx.AlertBase):
+        text = _dcx_text(report)
     else:
-        try:
-            evacuation = mtinfo_evacuation(report)
-        except MtInfoEvacuationError:
-            evacuation = None  # Preserve received text even when image interpretation is unavailable.
-        text = _mtinfo_evacuation_text(report, evacuation) if evacuation is not None else str(report)
+        text = str(report)
     return post_message(text, (report.nmea,), hashtags=report_hashtags(report))

@@ -23,6 +23,7 @@ if HAS_RENDERER:
     from image_service import preview_wide_layout as wide
     from image_service import render as base
     from image_service.preview_dcx_reports import Area, Point, SecondaryEllipse, dcx_plan
+    from shirasu.reports.dcx_text import dcx_text
     from shirasu.reports.format import report_message
     from tests.posting_helpers import post_footer
     from tools.preview.gallery_catalog import load_cases
@@ -94,7 +95,7 @@ class DcxRenderingTests(unittest.TestCase):
         records = self.cases['dcx-earthquake-vector'].records
         (report,) = base._decode(records)
         before = str(report), deepcopy(report.camf.get_params()), report.nmea
-        expected_post = f'{report}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}'
+        expected_post = f'{dcx_text(report)}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}'
         # Valid main geometry cannot create a plausible partial map while the
         # earthquake's D3 reference direction and surface transform are unknown.
         with (
@@ -211,13 +212,13 @@ class DcxRenderingTests(unittest.TestCase):
                     any((artist.get_gid() or '').startswith('dcx-hazard-point-') for artist in fig.axes[0].collections)
                 )
                 self.assert_plain_locator(fig)
-                self.assertIn('IC-A-03', report_message(report))
+                self.assertIn('主範囲内の人への既定の指示', report_message(report))
 
     def test_unprojectable_evacuation_keeps_default_post_guidance_but_no_partial_map(self):
         records = self.cases['dcx-secondary-evacuation'].records
         (report,) = base._decode(records)
         text = report_message(report)
-        self.assertIn('IC-A-03', text)
+        self.assertIn('主範囲内の人への既定の指示', text)
         with patch.object(
             dcx_images, 'secondary_ellipse_ring', side_effect=ValueError('DCX ellipse has no unique near WGS84 surface')
         ):
@@ -236,7 +237,7 @@ class DcxRenderingTests(unittest.TestCase):
         self.assertNotIn('取消', self.text(fig))
         self.assertTrue(any(p.get_gid() == 'dcx-secondary-ellipse-0' for p in fig.axes[0].patches))
         (report,) = base._decode(records)
-        self.assertIn('【解除】', report_message(report))
+        self.assertIn('】解除\n', report_message(report))
 
     def test_municipal_and_prefectural_maps_keep_every_received_component(self):
         for slug, expected_codes in (
@@ -318,16 +319,20 @@ class DcxRenderingTests(unittest.TestCase):
                 labels = self.text(fig).replace('\n', '')
                 for label in ('通知対象・追加の避難指示範囲', '通知対象（実線）', '追加範囲（破線）', instruction):
                     self.assertIn(label, labels)
-                for invented in ('主範囲の指示を優先', '安全区域', '安全な場所', 'IC-A-03'):
+                for invented in (
+                    '主範囲の指示を優先',
+                    '安全区域',
+                    '安全な場所',
+                    'IC-A-03',
+                    '主範囲内の人への既定の指示',
+                ):
                     self.assertNotIn(invented, labels)
                 self.assertFalse(
                     any((artist.get_gid() or '').startswith('dcx-hazard-point-') for artist in fig.axes[0].collections)
                 )
                 self.assert_plain_locator(fig)
                 self.assertEqual((str(report), report.camf.get_params(), report.nmea), before)
-                self.assertTrue(
-                    report_message(report).endswith(f'{report}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
-                )
+                self.assertTrue(report_message(report).endswith(f'\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}'))
 
     def test_mtinfo_invalid_and_polar_additional_ranges_never_leave_a_primary_only_map(self):
         for slug in ('dcx-mtinfo-leave', 'dcx-mtinfo-area'):
@@ -355,7 +360,7 @@ class DcxRenderingTests(unittest.TestCase):
                         any(item.code == reason and item.stage == 'geometry' for item in image.decision.reasons)
                     )
                     self.assertTrue(
-                        report_message(report).endswith(f'{report}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
+                        report_message(report).endswith(f'\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
                     )
 
     def test_mtinfo_missing_primary_area_does_not_leave_an_additional_only_map(self):

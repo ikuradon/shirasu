@@ -133,8 +133,8 @@ class PreviewCliTests(unittest.TestCase):
         self.assert_success(result, shown=1)
         expected = self.expected(sentence)
         self.assertIn(expected, result.stdout)
-        self.assertIn('【訓練・試験】DCX／避難先の指定', result.stdout)
-        self.assertIn('主範囲内の人への既定指示（IC-A-03）', result.stdout)
+        self.assertIn('【訓練・試験】海外災害情報', result.stdout)
+        self.assertIn('主範囲内の人への既定の指示', result.stdout)
         self.assertNotIn(expected, result.stderr)
 
     def test_mtinfo_additional_instruction_uses_the_live_formatter_without_side_effects(self):
@@ -144,7 +144,7 @@ class PreviewCliTests(unittest.TestCase):
         self.assert_success(result, shown=1)
         expected = self.expected(sentence)
         self.assertIn(expected, result.stdout)
-        self.assertIn('【訓練・試験】DCX／自治体の追加避難指示', result.stdout)
+        self.assertIn('【訓練・試験】自治体情報', result.stdout)
         self.assertIn('追加楕円の範囲へ向かう', result.stdout)
         self.assertNotIn(expected, result.stderr)
 

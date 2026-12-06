@@ -14,6 +14,7 @@ import azarashi
 from azarashi.reports import dcr
 
 from shirasu.images.nankai import header as nankai_header
+from shirasu.reports.dcx_text import dcx_text
 from shirasu.reports.format import report_message
 from tests.posting_helpers import post_footer
 from tools.preview.gallery_catalog import _dcx_training_variant, _field_variant, _validated, load_cases
@@ -464,7 +465,10 @@ class GalleryCatalogTests(unittest.TestCase):
         self.assertEqual(report.d4_vector_length_between_centre_of_main_ellipse_and_epicentre, 0.25)
         for field in ('a6', 'a7', 'a12', 'a13', 'a14', 'a15', 'a16'):
             self.assertEqual(getattr(report.camf, field), getattr(source_report.camf, field))
-        self.assertEqual(report_message(report), f'{report}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
+        text = report_message(report)
+        self.assertEqual(text, f'{dcx_text(report)}\n\n{post_footer(report)}\n---\nNMEA: {report.nmea}')
+        self.assertIn('・マグニチュード：6.0〜6.9\n・震度：5弱\n', text)
+        self.assertIn('・震央の方位（受信値）：0°\n・震央までの距離：主範囲の半長軸の0.25倍\n', text)
         payloads = [int(item.records[0][0].split('*')[0].split(',')[2] + '0', 16) for item in (case, original)]
         allowed = 0
         for offset, width in ((24, 2), (40, 7), (129, 17), (226, 24)):
