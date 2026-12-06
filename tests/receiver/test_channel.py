@@ -104,8 +104,8 @@ class ChannelSettingTests(unittest.TestCase):
         self.assertEqual(
             content,
             {
-                'name': 'しらす',
-                'about': channel.ABOUT,
+                'name': 'しらす 災危通報',
+                'about': 'みちびき（QZSS）の災危通報を受信して流す非公式のチャンネル。訓練・試験の通報も流します',
                 'picture': 'https://shirasu.yabu.me/icon-1024.png',
                 'relays': ['wss://yabu.me'],
             },
