@@ -7,8 +7,9 @@ export const STATUS_KIND = 30078;
  * The bot's NIP-28 channel: the id of its kind 40 event, or null before it exists
  * (docs/design/nip28-channel.md). The receiver posts normal reports to kind 1 and the
  * channel (kind 42), test and training reports to the channel only.
+ * Created 2026-12-06 (kind 40 「しらす 災危通報」 on wss://yabu.me).
  */
-export const CHANNEL = null;
+export const CHANNEL = '47f628c4570c7b6231a0133021bf15b263f0be5266b87b37eee500d557d88493';
 export const CHANNEL_MESSAGE_KIND = 42;
 
 /** The kinds the page reads: kind 1, and the channel's kind 42 once there is a channel. */
