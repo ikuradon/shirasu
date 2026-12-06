@@ -44,6 +44,8 @@ services:
       SHIRASU_TYPHOON_WAIT_SECONDS: "${SHIRASU_TYPHOON_WAIT_SECONDS:-180}"
       SHIRASU_NANKAI_WAIT_SECONDS: "${SHIRASU_NANKAI_WAIT_SECONDS:-180}"
       SHIRASU_STATUS_EVENT: "${SHIRASU_STATUS_EVENT:-}"
+      SHIRASU_CHANNEL_ID: "${SHIRASU_CHANNEL_ID:-}"
+      SHIRASU_CHANNEL_RELAY: "${SHIRASU_CHANNEL_RELAY:-}"
     stop_grace_period: 20s
     healthcheck:
       test: ["CMD", "python", "-m", "shirasu", "--health"]

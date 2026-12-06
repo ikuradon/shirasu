@@ -216,13 +216,19 @@ class DcxReservedValueTests(unittest.TestCase):
         self.assertIn('Undefined', str(report))
         self.assert_clean(report, '第2楕円内の指示：未定義の指示\n')
 
-    def test_reserved_earthquake_magnitude_and_intensity(self):
-        for fields, line in (((131, 4, 9), 'マグニチュード：未定義\n'), ((135, 3, 3), '震度：')):
-            with self.subTest(line=line):
-                report = real(*OUTSIDE, (40, 7, 36), (129, 2, 3), fields)
-                self.assert_clean(report, line)
+    def test_reserved_earthquake_magnitude(self):
         report = real(*OUTSIDE, (40, 7, 36), (129, 2, 3), (131, 4, 9))
         self.assertIn('Undefined magnitude', str(report))
+        self.assert_clean(report, 'マグニチュード：未定義\n')
+
+    def test_undefined_earthquake_intensity(self):
+        # D2 has 3 bits and all 8 values are defined, so no real message carries an undefined one:
+        # the decoder's own undefined text is put in place of a defined one.
+        report = real(*OUTSIDE, (40, 7, 36), (129, 2, 3), (135, 3, 3))
+        self.assert_clean(report, '震度：5弱\n')
+        report.camf.d2 = 9
+        report.d2_seismic_coefficient = 'Undefined seismic coefficient (Code: 9)'
+        self.assert_clean(report, '震度：未定義\n')
 
     def test_unknown_municipality_code(self):
         # EX1 of an L-Alert: 65535 is in no table.

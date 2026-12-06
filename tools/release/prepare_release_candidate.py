@@ -38,6 +38,8 @@ from tools.release.layout import (
     SCHEMA4_RECEIVER_FILES,
     SCHEMA5_IMAGE_FILES,
     SCHEMA5_RECEIVER_FILES,
+    SCHEMA6_IMAGE_FILES,
+    SCHEMA6_RECEIVER_FILES,
     profile_path,
 )
 
@@ -45,8 +47,8 @@ from tools.release.layout import (
 CANDIDATE_VERSION = 'v5'
 ROLLBACK_VERSION = 'v4'
 MANIFEST_NAME = 'candidate-manifest.json'
-MANIFEST_SCHEMA = 6
-SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, 5, MANIFEST_SCHEMA)
+MANIFEST_SCHEMA = 7
+SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, 5, 6, MANIFEST_SCHEMA)
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
@@ -60,6 +62,7 @@ MAX_BUNDLE_BYTES = 512 * 1024 * 1024
 RECEIVER_FILES = (
     *PACKAGE_INITS,
     'shirasu/__main__.py',
+    'shirasu/channel.py',
     'shirasu/cli.py',
     'shirasu/common.py',
     'shirasu/configuration.py',
@@ -102,10 +105,24 @@ WEBP_VERSIONS = ('v5',)
 CANDIDATE_VERSION = 'v5'
 '''
 
+# The profile of images-v5-r9 (schema 6), kept byte for byte.
+SCHEMA6_PROFILE = '''"""Frozen release-candidate profile; generated only in isolated artifacts."""
+
+RENDERERS = {'v1': 'image_service.render', 'v2': 'image_service.render_v2',
+             'v3': 'image_service.render_v3', 'v4': 'image_service.render_v4',
+             'v5': 'image_service.render_preview', 'v6': 'image_service.render_v6'}
+SUPPORTED_VERSIONS = tuple(RENDERERS)
+NANKAI_TOPIC_VERSIONS = ('v5', 'v6')
+WEBP_VERSIONS = ('v5', 'v6')
+CANDIDATE_VERSION = 'v5'
+'''
+
 
 def candidate_profile(schema_version):
     """The generation profile a bundle of this manifest schema carries."""
-    return SCHEMA5_PROFILE if schema_version <= 5 else CANDIDATE_PROFILE
+    if schema_version <= 5:
+        return SCHEMA5_PROFILE
+    return SCHEMA6_PROFILE if schema_version == 6 else CANDIDATE_PROFILE
 
 
 def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
@@ -129,6 +146,9 @@ def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
     elif schema_version == 5:
         image_names = SCHEMA5_IMAGE_FILES
         receiver_names = SCHEMA5_RECEIVER_FILES
+    elif schema_version == 6:
+        image_names = SCHEMA6_IMAGE_FILES
+        receiver_names = SCHEMA6_RECEIVER_FILES
     return {*(f'images/{name}' for name in image_names), *(f'receiver/{name}' for name in receiver_names)}
 
 

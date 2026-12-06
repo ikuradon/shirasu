@@ -83,7 +83,7 @@ class TyphoonCollectorTests(unittest.TestCase):
     def complete(self, collector, now, event_id='summary-event'):
         batch = collector.due(now)
         self.assertIsNotNone(batch)
-        self.assertEqual(collector.complete(batch, signed_note(event_id), event_id, now), 'queued')
+        self.assertEqual(collector.complete(batch, [(batch.key, signed_note(event_id), event_id)], now), 'queued')
         return batch
 
     def test_six_points_share_first_deadline_and_preserve_received_timestamps(self):
@@ -98,7 +98,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertEqual(batch.created_at, 0)
         self.assertEqual(batch.deadline, 30)
         self.assertFalse(batch.update)
-        self.assertEqual(collector.complete(batch, signed_note(), 'summary-event', 30), 'queued')
+        self.assertEqual(collector.complete(batch, [(batch.key, signed_note(), 'summary-event')], 30), 'queued')
         self.assertEqual(box.next_due(30)['created_at'], 30)
         self.assertEqual(collector.pending_count(), 0)
         validate_storage(box.connection)
@@ -204,7 +204,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         self.assertEqual(collector.accept(changed, 4), 'buffered')
         self.assertEqual(collector.pending_count(), 1)
         self.assertEqual(collector.accept(original, 5), 'duplicate')
-        self.assertEqual(collector.complete(before, signed_note(), 'old-event', 5), 'stale')
+        self.assertEqual(collector.complete(before, [(before.key, signed_note(), 'old-event')], 5), 'stale')
         self.assertIsNone(box.next_due(5))
         after = collector.due(5)
         self.assertEqual(after.deadline, 3)
@@ -326,10 +326,10 @@ class TyphoonCollectorTests(unittest.TestCase):
         box.max_pending = 2
         self.assertEqual(box.enqueue('other', signed_note('other'), 'other', 3), 'queued')
         box.max_pending = 1
-        self.assertEqual(collector.complete(batch, signed_note(), 'summary', 3), 'full')
+        self.assertEqual(collector.complete(batch, [(batch.key, signed_note(), 'summary')], 3), 'full')
         self.assertEqual(collector.pending_count(), 1)
         box.mark_sent('other', 4)
-        self.assertEqual(collector.complete(batch, signed_note(), 'summary', 4), 'queued')
+        self.assertEqual(collector.complete(batch, [(batch.key, signed_note(), 'summary')], 4), 'queued')
 
     def test_atomic_rollback_keeps_raw_points_if_closing_batch_fails(self):
         box, collector = self.open()
@@ -339,11 +339,11 @@ class TyphoonCollectorTests(unittest.TestCase):
             "CREATE TRIGGER fail_close BEFORE UPDATE OF state ON typhoon_reports WHEN NEW.state = 'done' BEGIN SELECT RAISE(ABORT, 'simulated crash'); END"
         )
         with self.assertRaises(sqlite3.IntegrityError):
-            collector.complete(batch, signed_note(), 'summary', 3)
+            collector.complete(batch, [(batch.key, signed_note(), 'summary')], 3)
         self.assertIsNone(box.next_due(3))
         self.assertEqual(collector.pending_count(), 1)
         box.connection.execute('DROP TRIGGER fail_close')
-        self.assertEqual(collector.complete(batch, signed_note(), 'summary', 4), 'queued')
+        self.assertEqual(collector.complete(batch, [(batch.key, signed_note(), 'summary')], 4), 'queued')
         self.assertEqual(collector.pending_count(), 0)
 
     def test_old_unsent_collection_expires_after_downtime(self):
@@ -352,7 +352,7 @@ class TyphoonCollectorTests(unittest.TestCase):
         batch = collector.due(3)
         self.assertEqual(collector.accept(report(), 9), 'duplicate')
         self.assertIsNone(collector.due(10))
-        self.assertEqual(collector.complete(batch, signed_note(), 'stale', 10), 'stale')
+        self.assertEqual(collector.complete(batch, [(batch.key, signed_note(), 'stale')], 10), 'stale')
         self.assertEqual(collector.accept(report(), 11), 'duplicate')
         self.assertEqual(collector.pending_count(), 0)
         self.assertIsNone(box.next_due(11))

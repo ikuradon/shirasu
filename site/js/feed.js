@@ -7,29 +7,41 @@ const signedKey = (e) => JSON.stringify([e.id, e.pubkey, e.created_at, e.kind, e
  * Verified posts by id. Only a post that passes `verify` claims its id. Candidates with the
  * same id are all checked unless they are byte-for-byte identical (all signed fields and
  * the signature), so an invalid copy that arrives first cannot hide the real post.
+ *
+ * `accept` picks the events to check (the bot's events of the kinds read); `show` (default:
+ * all of them) the ones the page shows. A checked event that is not shown (a channel copy of
+ * a kind 1 post) still counts in `verified` (id -> created_at): what was read, for paging.
  */
 export class Feed {
   /**
-   * @param {{verify: (e: object) => Promise<boolean>, accept: (e: object) => boolean, parse: (e: object) => object}} opts
+   * @param {{verify: (e: object) => Promise<boolean>, accept: (e: object) => boolean,
+   *   parse: (e: object) => object, show?: (e: object) => boolean}} opts
    */
-  constructor({ verify, accept, parse }) {
+  constructor({ verify, accept, parse, show = () => true }) {
     this.verify = verify;
     this.accept = accept;
+    this.show = show;
     this.parse = parse;
     this.events = new Map();
+    this.verified = new Map();
     this.checking = new Map();   // signedKey -> promise of the check
     this.rejected = 0;
   }
 
-  /** Resolves to the new record, or null (not accepted, duplicate, or failed verification). */
+  /** The created_at of a verified event with this id (shown or not), or undefined. */
+  verifiedAt(id) { return this.verified.get(id); }
+
+  /** Resolves to the new record, or null (not accepted, not shown, duplicate, or failed verification). */
   add(e) {
-    if (!this.accept(e) || this.events.has(e.id)) return Promise.resolve(null);
+    if (!this.accept(e) || this.verified.has(e.id)) return Promise.resolve(null);
     const key = signedKey(e);
     if (this.checking.has(key)) return this.checking.get(key).then(() => null);
     const p = this.verify(e).then((ok) => {
       this.checking.delete(key);
       if (!ok) { this.rejected += 1; return null; }
-      if (this.events.has(e.id)) return null;
+      if (this.verified.has(e.id)) return null;
+      this.verified.set(e.id, e.created_at);
+      if (!this.show(e)) return null;
       const r = this.parse(e);
       this.events.set(e.id, r);
       return r;

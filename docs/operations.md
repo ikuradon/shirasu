@@ -205,6 +205,8 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
 | `DEDUP_SECONDS` | `SHIRASU_DEDUP_SECONDS` | 86400 |
 | `MAX_PENDING` | `SHIRASU_MAX_PENDING` | 1000 |
 | （新設） | `SHIRASU_STATUS_EVENT`（`1`で[稼働状況の公開](#稼働状況の公開kind-30078)を有効にする） | 無効 |
+| （新設） | `SHIRASU_CHANNEL_ID`（[チャンネル](#チャンネルnip-28)のkind 40のID。空ならkind 1だけ） | 空 |
+| （新設） | `SHIRASU_CHANNEL_RELAY`（サイトが読むリレー。`e`タグと作成の確認に使う） | `SHIRASU_RELAY_URLS`の最初の公開できるURL |
 | （環境変数のまま） | `SHIRASU_IMAGE_SIGNING_KEY`（秘密。`/run/secrets/shirasu_image_signing_key`か`SHIRASU_IMAGE_SIGNING_KEY_FILE`でも渡せる） | 空（画像なし） |
 
 画像・待ち時間・パス・バックアップの環境変数（`SHIRASU_IMAGE_*`、`SHIRASU_*_WAIT_SECONDS`など）は今までどおりです。
@@ -458,6 +460,42 @@ gpsdのホスト名や状態DBのパスはそのまま出るので、出力は�
 ```
 
 `secrets/`は使われなくなりますが、残して構いません。
+
+## チャンネル（NIP-28）
+
+`SHIRASU_CHANNEL_ID`を設定して起動すると、通報を[NIP-28](https://github.com/nostr-protocol/nips/blob/master/28.md)の公開チャンネルにも流します
+（設計は[docs/design/nip28-channel.md](design/nip28-channel.md)）。
+
+| 通報 | kind 1 | チャンネル（kind 42） |
+| --- | --- | --- |
+| 通常 | 出す | 出す（kind 1 の後） |
+| テスト・訓練（DCRの分類7、版の分かるDCXのA1=0） | 出さない | 出す |
+
+未設定なら今までどおり、テスト・訓練も含めてkind 1だけです。設定して起動したとき、配送の前に、保存済みで未送信のkind 1にも同じ規則を当てます
+（通常は写しを足し、訓練は写しに置き換える）。kind 42はkind 1と同じ本文・作成時刻・タグに、先頭の`["e", <チャンネルID>, <リレー>, "root"]`を足して同じ鍵で署名します。
+
+- 配送はFIFOのままです。写しはkind 1が終わってから（送信済み・期限切れ・拒否）送られ、期限は同じです。
+- `SHIRASU_MAX_PENDING`は通報の数で数えます。`--status`・メトリクスの件数は配送イベント単位で、うちチャンネルの分は「うちチャンネル」と`channel_*_events`に出ます。
+- `--history`の通報種別に「（チャンネル）」と出ます。
+
+チャンネルは一度だけ作ります。作成は本番の操作です（kind 40を受信機の鍵で`SHIRASU_RELAY_URLS`へ送る）。
+
+```sh
+docker compose exec -T shirasu python -m shirasu --create-channel --dry-run   # 署名して保存し、送らずに表示
+docker compose exec -T shirasu python -m shirasu --create-channel             # 保存したものを送り、チャンネルIDだけを表示
+```
+
+- 署名したkind 40は送る前に状態DBの隣（`<SHIRASU_STATE_PATH>.channel-creation.json`）に保存し、再実行ではいつも同じイベントを送り直します（チャンネルは2つできません）。並行実行は断ります。
+- 成功は、サイトが読むリレー（`SHIRASU_CHANNEL_RELAY`、省略時は`SHIRASU_RELAY_URLS`の最初の公開できるURL）から鍵なしでイベントが返ることで判断します。返らなければ失敗です。もう一度実行してください。
+- 出たIDを`.env`の`SHIRASU_CHANNEL_ID`に入れて受信機を作り直します。`SHIRASU_CHANNEL_ID`が設定済みなら作成は断ります。
+- kind 40の`relays`には、利用者情報・パス・クエリ・フラグメントのない`SHIRASU_RELAY_URLS`だけを入れます。
+
+戻すとき: `SHIRASU_CHANNEL_ID`を空にすると新しい通報はkind 1だけに戻ります（未送信の写しはそのまま送られます）。
+チャンネルのない旧版へ戻すと、チャンネルだけに出た訓練を24時間以内にもう一度受信したとき、旧版はkind 1に出します（[設計6章](design/nip28-channel.md#6-本番に入れる手順と戻し方)）。
+
+wss://yabu.me の書き込みの方針は、kind 1と30078を日本のIPから受け付けると確認済みです。kind 40・41・42も同じく通るはずですが、
+許可リストには入っていません。作成の前に、kind 40・41・42を許可リストに入れてもらうか、受け付けられることを管理者に確かめてください。
+kind 42が拒否されてもkind 1の配送は止まりませんが、訓練はどこにも出なくなります（`channel_rejected_events`）。
 
 ## 稼働状況の公開（kind 30078）
 

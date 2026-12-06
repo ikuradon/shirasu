@@ -115,10 +115,18 @@ def build_parser():
         help='print the settings the receiver would use, with keys as fingerprints only',
     )
     group.add_argument(
+        '--create-channel',
+        action='store_true',
+        help='create the NIP-28 channel once (kind 40) and print its ID for SHIRASU_CHANNEL_ID',
+    )
+    group.add_argument(
         '--verify-backup',
         type=backup_path,
         metavar='FILE',
         help='validate a standalone state backup without changing it',
+    )
+    parser.add_argument(
+        '--dry-run', action='store_true', help='with --create-channel: print the signed event without sending it'
     )
     parser.add_argument('--format', choices=('text', 'json'), help='output format for inspection and backup commands')
     parser.add_argument(
@@ -146,6 +154,8 @@ def check_options(parser, args):
         parser.error('--limit must be between 1 and 1000')
     if (args.input_format is not None or args.received_at is not None) and not args.preview:
         parser.error('--input-format and --received-at require --preview')
+    if args.dry_run and not args.create_channel:
+        parser.error('--dry-run requires --create-channel')
     if args.preview and args.preview.count('-') > 1:
         parser.error('standard input (-) can only be used once')
 
@@ -222,6 +232,26 @@ def check_settings():
     return 0
 
 
+def create_channel(args):
+    """Print the new channel's ID (or, with --dry-run, its unsent signed event) and nothing else."""
+    try:
+        settings = service.Settings.load()
+    except Exception as error:
+        print(f'設定を読み取れません: {clean_text(error)}', file=sys.stderr)
+        return 1
+    try:
+        event = asyncio.run(service.create_channel(settings, send=not args.dry_run))
+    except service.ChannelCreationError as error:
+        print(f'チャンネルを作成できません: {clean_text(error)}', file=sys.stderr)
+        return 1
+    except Exception as error:
+        # Other messages may quote a setting (a relay URL with credentials): show the type only.
+        print(f'チャンネルを作成できません: {type(error).__name__}', file=sys.stderr)
+        return 1
+    print(event.as_json() if args.dry_run else event.id().to_hex())
+    return 0
+
+
 def run_receiver():
     try:
         # Settings (and the deprecated config.py) are read only to run the
@@ -246,6 +276,8 @@ def main(argv=None):
         return run_preview(args)
     if args.check_settings:
         return check_settings()
+    if args.create_channel:
+        return create_channel(args)
     if args.status or args.health or args.history or args.show:
         return run_inspection(args)
     return run_receiver()

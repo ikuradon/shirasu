@@ -82,7 +82,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_summary_waiting_for_outbox_space_is_logged_once_and_not_counted_as_dropped(self):
         collector = Mock(complete=Mock(return_value='full'))
-        nankai_a, nankai_b = SimpleNamespace(key='nankai-a'), SimpleNamespace(key='nankai-b')
+        nankai_a, nankai_b = (
+            SimpleNamespace(key='nankai-a', classification=0),
+            SimpleNamespace(key='nankai-b', classification=0),
+        )
         typhoon = SimpleNamespace(key='typhoon-a')
         for label, batch in (
             ('Nankai', nankai_a),
@@ -115,7 +118,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_waiting_summary_keys_are_forgotten_once_nothing_of_their_kind_is_due(self):
-        nankai_a, nankai_b = SimpleNamespace(key='nankai-a'), SimpleNamespace(key='nankai-b')
+        nankai_a, nankai_b = (
+            SimpleNamespace(key='nankai-a', classification=0),
+            SimpleNamespace(key='nankai-b', classification=0),
+        )
         typhoon = SimpleNamespace(key='typhoon-a')
         self.service.nankai = Mock(due=Mock(), complete=Mock(return_value='full'))
         self.service.typhoons = Mock(due=Mock(), complete=Mock(return_value='full'), maintain=Mock(return_value=None))
@@ -152,7 +158,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.full_summaries, {('Nankai', 'nankai-a')})
 
     async def test_waiting_summary_keys_are_kept_while_signing_backs_off(self):
-        batch = SimpleNamespace(key='nankai-a')
+        batch = SimpleNamespace(key='nankai-a', classification=0)
         self.service.nankai = Mock(due=Mock(return_value=batch), complete=Mock(return_value='full'))
         self.enterContext(patch.object(main, 'nankai_summary', return_value='南海トラフ'))
         await self.service.publish_one()
@@ -183,7 +189,8 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         row_tags.assert_called_once_with({'report_key': 'good'})
         self.assertEqual(self.service.state['tag_failures'], 1)
         self.assertEqual(len(signed), 2)
-        event_json, event_id = signed[0]
+        ((key, event_json, event_id),) = signed[0]
+        self.assertEqual(key, 'good')
         self.assertIn(event_id, event_json)
         self.assertIsNone(signed[1])
         self.assertEqual(self.service.state['text_fallbacks'], 1)
@@ -443,7 +450,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.accept(self.report), 'queued')
 
     async def test_storage_failure_still_stops_reception(self):
-        with patch.object(self.outbox, 'enqueue', side_effect=sqlite3.OperationalError('disk I/O error')):
+        with patch.object(self.outbox, 'enqueue_events', side_effect=sqlite3.OperationalError('disk I/O error')):
             with self.assertRaises(sqlite3.OperationalError):
                 self.service.accept(self.report)
 

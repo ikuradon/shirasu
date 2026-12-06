@@ -17,6 +17,7 @@ import math
 from azarashi.definitions.qzss.dcx.ex1_target_area_code import ex1_target_area_code_ja
 from azarashi.reports import dcr, dcx
 
+from shirasu.channel import is_training_report
 from shirasu.outbox import report_key
 from shirasu.reports.publication import DCR_TAGS, DCX_TAGS, area_hashtags
 
@@ -409,20 +410,9 @@ def report_tags(reports):
             _dcx(tags, report, report_key(report))
         else:
             raise ValueError('Unsupported report for machine tags')
-        if is_training(report):
+        if is_training_report(report):
             tags.label(FLAG, 'training')
     return bounded(tags)
-
-
-def is_training(report):
-    """Whether the report is a training one: the rule of the #訓練 hashtag and of the ``training`` flag."""
-    if isinstance(report, dcr.Base):
-        return type(report.report_classification_no) is int and report.report_classification_no == 7
-    if type(report) in DCX_TYPES:
-        camf = report.camf
-        known_version = type(camf.vn) is int and camf.vn in (0, 1) and report.dcx_version == camf.vn
-        return known_version and type(camf.a1) is int and camf.a1 == 0
-    return False
 
 
 def report_prefectures(report):
@@ -443,12 +433,12 @@ def report_hashtags(report):
     dcx_labels = {getattr(dcx, name): label for name, label in DCX_TAGS.items()}
     label = dcr_labels.get(type(report)) if isinstance(report, dcr.Base) else dcx_labels.get(type(report))
     if label is None:
-        return ('QZSS', *(('訓練',) if is_training(report) else ()))
+        return ('QZSS', *(('訓練',) if is_training_report(report) else ()))
     try:
         areas = area_hashtags(report_prefectures(report))
     except ValueError:
         areas = ()  # Areas the machine tags cannot read are left out; a hashtag is never a reason not to post.
-    return ('QZSS', label, *areas, *(('訓練',) if is_training(report) else ()))
+    return ('QZSS', label, *areas, *(('訓練',) if is_training_report(report) else ()))
 
 
 def nankai_tags(issuance, report_keys):

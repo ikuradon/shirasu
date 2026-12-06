@@ -20,7 +20,7 @@ from azarashi.reports.dcr import NankaiTroughEarthquake
 
 from shirasu.common import DEFAULT_COLLECTION_WAIT_SECONDS, JST, finite_timestamp
 from shirasu.images.protocol import validate_nmea
-from shirasu.outbox import report_key
+from shirasu.outbox import check_events, report_key
 from shirasu.reports.format import report_header
 from shirasu.reports.publication import post_message
 
@@ -602,10 +602,10 @@ class NankaiCollector:
             group['first_at'],
         )
 
-    def complete(self, batch, event_json, event_id, now):
+    def complete(self, batch, events, now):
+        """Commit the signed summary (its events, as outbox.check_events) and close its pages in one transaction."""
         now = finite_timestamp(now)
-        if not all(isinstance(value, str) and value for value in (event_json, event_id)):
-            raise ValueError('A signed event and its ID are required')
+        events = check_events(batch.key, events)
         with self.connection:
             self._maintain(now)
             self.outbox.maintain_in_transaction(now)
@@ -622,7 +622,7 @@ class NankaiCollector:
             if not existing and self.outbox.pending_count() - released >= self.outbox.max_pending:
                 return 'full'
             if not existing:
-                self.outbox.insert_in_transaction(batch.key, event_json, event_id, now)
+                self.outbox.insert_events_in_transaction(events, now)
             self.connection.execute(
                 """
                 UPDATE nankai_reports SET state='done'
@@ -646,7 +646,7 @@ class NankaiCollector:
     def fail(self, batch, sign, now):
         """Give up a text that cannot be summarized; post its new pages one by one.
 
-        sign(row) returns (event_json, event_id), or None to drop a page. Pages
+        sign(row) returns the events of its post (outbox.check_events), or None to drop a page. Pages
         a missing-page notice already listed stay saved for deduplication but
         are not posted again; later pages are posted singly (accept returns
         'page'). A damaged text column is restored from the saved frame; a page
@@ -669,7 +669,7 @@ class NankaiCollector:
                 if row['state'] == 'pending':
                     signed = sign(dict(row, text=text))
                     if signed is not None:
-                        self.outbox.save_in_transaction(row['report_key'], *signed, now)
+                        self.outbox.save_in_transaction(row['report_key'], signed, now)
             self._close_pending(batch.group_key)
             self.connection.execute(
                 """
