@@ -68,10 +68,9 @@ SHA-256 に WebCrypto を使うので、https か `localhost` / `127.0.0.1` で�
 
 - ボット `npub1qzqsm64qe0ju82kdlxk6ual5f57rcdfxt9kg9e6x0t8kjzgtlz6s3ufm9a`（NIP-05 `shirasu@yabu.me`）の
   kind 1 を、1つの購読で直近72時間分から読み始め、そのまま新着も受け取ります。
-  ボットの NIP-28 チャンネル（`js/model.js` の `CHANNEL`、kind 40 の ID）を入れると、同じ購読で kind 42 も読み、
-  そのうち**チャンネルの訓練・試験（`#訓練`）だけ**を採ります（受信機は訓練をチャンネルにだけ出すため）。
-  通常の通報の kind 42 は kind 1 の写しなので捨て、二重に数えません（[docs/design/nip28-channel.md](../docs/design/nip28-channel.md)）。
-  `limit` は捨てる写しも数えるので、同じ500件で読める通報は少なくなります。
+  NIP-28 チャンネル（`js/model.js` の `CHANNEL`）を入れると kind 42 も同じ購読で読み、チャンネルの訓練・試験だけを表示します
+  （通常の通報の kind 42 は kind 1 の写しなので出さない。[設計](../docs/design/nip28-channel.md) 5章）。
+  ページ送りと取りこぼしの判断は、表示しない写しも含めて署名を確かめたイベントで進めます。写しも `limit` に数えるので、1ページで読める通報は減ります。
   yabu.me（strfry）は REQ の `limit` を500までに切るので、どの要求も500以下にします。最初の答えが500件に達したら、
   72時間が埋まるまで500件ずつさかのぼります（最大4ページ）。
   履歴の読み込み中に出た投稿も落としません。EOSE の後と再接続のたびに、購読の開始時刻を

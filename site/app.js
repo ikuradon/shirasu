@@ -3,7 +3,7 @@ import { createVerifier } from './js/verifier.js';
 import { Feed, nextPage } from './js/feed.js';
 import { wellFormed } from './js/verify.js';
 import {
-  BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared, isPost, postKinds,
+  BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared, isPost, isRead, postFilter,
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
@@ -844,7 +844,10 @@ const relay = new Relay(RELAY, { onState(s) { relayState = s; renderLive(); } })
 // Only a verified post claims its id (js/feed.js), so an invalid copy cannot hide the real one.
 const feed = new Feed({
   verify,
-  accept: (e) => wellFormed(e) && e.pubkey === BOT && isPost(e),
+  // Every bot event of the kinds read is checked, so paging moves on even past a page of copies;
+  // only the posts are shown (js/model.js isPost).
+  accept: (e) => wellFormed(e) && isRead(e),
+  show: (e) => isPost(e),
   parse,
 });
 state.events = feed.events;
@@ -854,9 +857,13 @@ async function ingest(e, { live = false } = {}) {
   const before = feed.rejected;
   const r = await feed.add(e);
   if (feed.rejected !== before) render();
+  // What was read reaches as far as any verified event, shown or not.
+  const at = feed.verifiedAt(e?.id);
+  if (at === e?.created_at) {
+    state.oldest = Math.min(state.oldest, at);
+    state.newest = Math.max(state.newest, at);
+  }
   if (!r) return false;
-  state.oldest = Math.min(state.oldest, r.created_at);
-  state.newest = Math.max(state.newest, r.created_at);
   if (live) { freshIds.add(r.id); markArrived(r.id); toast(`新しい通報: ${label(r.type)}`); }
   render();
   openDeepLink();
@@ -868,11 +875,11 @@ async function ingest(e, { live = false } = {}) {
 // a little before the newest post seen, and duplicates are dropped by id.
 function postsFilter() {
   if (state.history !== 'done') {
-    return [{ kinds: postKinds(), authors: [BOT], since: now() - HOURS * 3600, limit: HISTORY_LIMIT }];
+    return [postFilter({ since: now() - HOURS * 3600, limit: HISTORY_LIMIT })];
   }
   const since = Math.max(now() - HOURS * 3600, (state.newest || now()) - LIVE_OVERLAP_SECONDS);
   if (state.liveLost !== null) state.catchUp = new CatchUp({ lost: state.liveLost, since });
-  return [{ kinds: postKinds(), authors: [BOT], since }];
+  return [postFilter({ since })];
 }
 let historyTimer;
 function startPosts() {
@@ -885,9 +892,9 @@ function startPosts() {
       const live = state.history === 'done';
       if (!live) state.historyCount += 1;
       const checked = ingest(e, { live });
-      // Only a verified post moves where a catch-up is certain to start (stats.CatchUp).
+      // Only a verified event (shown or not) moves where a catch-up is certain to start (stats.CatchUp).
       if (live && state.catchUp) {
-        state.catchUp.received(checked.then(() => (state.events.get(e?.id)?.created_at === e?.created_at ? e.created_at : null)));
+        state.catchUp.received(checked.then(() => (feed.verifiedAt(e?.id) === e?.created_at ? e.created_at : null)));
       }
     },
     async onEose() {
@@ -975,11 +982,11 @@ async function loadOlderPage(limit) {
   const until = state.olderUntil ?? (Number.isFinite(state.oldest) ? state.oldest : now());
   let page;
   for (;;) {
-    const { events, end } = await relay.fetch([{ kinds: postKinds(), authors: [BOT], limit, until }]);
+    const { events, end } = await relay.fetch([postFilter({ limit, until })]);
     await Promise.all(events.map((e) => ingest(e)));
     await feed.settled();
-    // Only verified posts move the cursor: a relay's unverified created_at could skip real posts.
-    const times = events.filter((e) => e && state.events.get(e.id)?.created_at === e.created_at).map((e) => e.created_at);
+    // Only verified events (shown or not) move the cursor: a relay's unverified created_at could skip real posts.
+    const times = events.filter((e) => e && feed.verifiedAt(e.id) === e.created_at).map((e) => e.created_at);
     page = nextPage({ until, limit, end, times, count: events.length, maxLimit: RELAY_MAX_LIMIT });
     // A small page filled by one second: ask again from the same second with the relay's full page.
     if (page.retry === null) break;
