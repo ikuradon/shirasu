@@ -16,7 +16,8 @@ from azarashi.reports.dcr import Typhoon
 
 from shirasu.common import DEFAULT_COLLECTION_WAIT_SECONDS, JST, finite_timestamp
 from shirasu.outbox import report_key
-from shirasu.reports.publication import post_message, report_hashtags
+from shirasu.reports.publication import post_message
+from shirasu.reports.tags import report_hashtags
 
 
 # Version 2 adds the failed group state; version 1 tables are rebuilt on open.

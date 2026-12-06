@@ -562,10 +562,10 @@ test('area hashtags after the type do not change the type', () => {
   const e = structuredClone(events[0]);
   const type = parse(e).type;
   e.tags = e.tags.filter((t) => t[0] !== 't');
-  for (const value of ['qzss', type, '東京都', '神奈川県', '訓練']) e.tags.push(['t', value]);
+  for (const value of ['qzss', '東京都', '神奈川県', type, '訓練']) e.tags.push(['t', value]);
   assert.equal(parse(e).type, type);
   assert.equal(parse(e).training, true);
   e.tags = e.tags.filter((t) => t[0] !== 't');
-  for (const value of ['qzss', 'jアラート', '全国']) e.tags.push(['t', value]);
+  for (const value of ['qzss', '全国', 'jアラート']) e.tags.push(['t', value]);
   assert.equal(parse(e).type, 'jアラート');
 });

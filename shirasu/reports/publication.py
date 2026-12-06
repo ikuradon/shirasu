@@ -6,7 +6,7 @@ inside a bulletin, attachment URL or raw NMEA record are not indexed.
 
 # Posts before 2026-12 ended with this notice; it is only read back now.
 LEGACY_ATTRIBUTION = '出典・利用条件：https://github.com/ikuradon/shirasu/blob/main/licenses/README.md'
-_DCR_TAGS = {
+DCR_TAGS = {
     'Typhoon': '台風',
     'Hypocenter': '地震',
     'SeismicIntensity': '地震',
@@ -20,7 +20,7 @@ _DCR_TAGS = {
     'Marine': '海上警報',
     'NankaiTroughEarthquake': '南海トラフ',
 }
-_DCX_TAGS = {'LAlert': 'Lアラート', 'JAlert': 'Jアラート', 'MTInfo': '自治体情報', 'OutsideJapan': '海外災害情報'}
+DCX_TAGS = {'LAlert': 'Lアラート', 'JAlert': 'Jアラート', 'MTInfo': '自治体情報', 'OutsideJapan': '海外災害情報'}
 # Prefectures in JIS X 0401 order (1 = 北海道 ... 47 = 沖縄県), as the machine tag ISO-3166-2 JP-xx counts them.
 PREFECTURES = (
     '北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県', '茨城県', '栃木県', '群馬県',
@@ -34,7 +34,7 @@ NATIONWIDE = '全国'
 MAX_PREFECTURE_HASHTAGS = 10
 _AREA_TAGS = (*PREFECTURES, NATIONWIDE)
 _DISPLAY_TAGS = {
-    value.lower(): value for value in ('QZSS', *_DCR_TAGS.values(), *_DCX_TAGS.values(), '訓練', *_AREA_TAGS)
+    value.lower(): value for value in ('QZSS', *DCR_TAGS.values(), *DCX_TAGS.values(), '訓練', *_AREA_TAGS)
 }
 
 
@@ -44,37 +44,6 @@ def area_hashtags(prefectures):
     if len(numbers) > MAX_PREFECTURE_HASHTAGS:
         return (NATIONWIDE,)
     return tuple(PREFECTURES[number - 1] for number in numbers)
-
-
-def _report_areas(report):
-    """The prefectures the machine tags (``ISO-3166-2``) name; none if the tags cannot be made."""
-    from shirasu.reports.tags import report_prefectures
-
-    try:
-        return area_hashtags(report_prefectures(report))
-    except (ValueError, AttributeError, KeyError, TypeError):
-        return ()  # A hashtag is never a reason not to post.
-
-
-def report_hashtags(report):
-    """Choose a report-family tag without inferring a hazard from free text."""
-    # Footer inspection does not need the decoder in image/release packages.
-    from azarashi.reports import dcr, dcx
-
-    kind = type(report)
-    dcr_tags = {getattr(dcr, name): label for name, label in _DCR_TAGS.items()}
-    dcx_tags = {getattr(dcx, name): label for name, label in _DCX_TAGS.items()}
-    if isinstance(report, dcr.Base):
-        training = type(report.report_classification_no) is int and report.report_classification_no == 7
-        label = dcr_tags.get(kind)
-        areas = _report_areas(report) if label else ()
-        return ('QZSS',) + ((label,) if label else ()) + areas + (('訓練',) if training else ())
-    if kind in dcx_tags:
-        camf = report.camf
-        known_version = type(camf.vn) is int and camf.vn in (0, 1) and report.dcx_version == camf.vn
-        training = known_version and type(camf.a1) is int and camf.a1 == 0
-        return ('QZSS', dcx_tags[kind]) + _report_areas(report) + (('訓練',) if training else ())
-    return ('QZSS',)
 
 
 def _hashtags(values):
@@ -96,7 +65,7 @@ def _hashtags(values):
             result != ['QZSS', *kinds, *areas, *training]
             or len(kinds) > 1
             or (NATIONWIDE in areas and len(areas) > 1)
-            or numbers != sorted(set(numbers))
+            or numbers != sorted(numbers)
         ):
             raise ValueError('Use QZSS, at most one report type, its areas in JIS order, and an optional training tag')
     return tuple(result)

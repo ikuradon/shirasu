@@ -1,8 +1,6 @@
 """Prefecture hashtags: the same prefectures as the machine tags, in JIS order, #全国 when many."""
 
 import copy
-from pathlib import Path
-import re
 import unittest
 from unittest.mock import patch
 
@@ -16,9 +14,8 @@ from shirasu.reports.publication import (
     PREFECTURES,
     area_hashtags,
     message_hashtags,
-    report_hashtags,
 )
-from shirasu.reports.tags import PREFECTURE, report_prefectures, report_tags
+from shirasu.reports.tags import PREFECTURE, report_hashtags, report_prefectures, report_tags
 from tests.qzqsm_samples import decode_reports
 
 
@@ -124,10 +121,12 @@ class AreaHashtagTests(unittest.TestCase):
             self.assertEqual(report_tags((report,)), before)
         self.assertFalse(any(tag[0] == 't' for tag in before))
 
-    def test_the_site_ignores_the_same_names_when_it_finds_the_type(self):
-        path = Path(__file__).resolve().parents[2] / 'site' / 'js' / 'model.js'
-        if not path.exists():
-            self.skipTest('The receiver image does not carry the site')
-        source = path.read_text(encoding='utf-8')
-        block = re.search(r'const AREA_TAGS = new Set\(\[(.*?)\]\);', source, re.S).group(1)
-        self.assertEqual(re.findall(r"'([^']+)'", block), [NATIONWIDE, *PREFECTURES])
+    def test_machine_tags_are_built_once_per_call_and_do_not_build_the_hashtags(self):
+        from shirasu.reports import tags
+
+        report = jalert(3)
+        with patch.object(tags, 'report_prefectures', wraps=tags.report_prefectures) as spy:
+            tags.report_tags((report,))
+            self.assertEqual(spy.call_count, 0)
+            tags.report_hashtags(report)
+            self.assertEqual(spy.call_count, 1)

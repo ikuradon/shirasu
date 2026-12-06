@@ -11,8 +11,8 @@ from shirasu.reports.publication import (
     LEGACY_ATTRIBUTION,
     message_hashtags,
     post_message,
-    report_hashtags,
 )
+from shirasu.reports.tags import report_hashtags
 from shirasu.reports.typhoon import typhoon_summary
 from tests.qzqsm_samples import decode_reports, manifest
 from tests.receiver.test_dcx_instructions import evacuation_report
