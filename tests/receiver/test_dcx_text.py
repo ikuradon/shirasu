@@ -39,7 +39,7 @@ class DcxTextTests(unittest.TestCase):
             report_message(report),
             '【Lアラート】解除\n'
             '災害種別：気象／熱帯低気圧（台風）\n'
-            '発生時刻：9月24日 12:05 JST\n'
+            '発生見込み時刻：9月24日 12:05 JST\n'
             '提供元：マルチメディア振興センター\n'
             '対象地域：千葉県栄町\n'
             '\n■ 指示\n'
@@ -53,8 +53,8 @@ class DcxTextTests(unittest.TestCase):
             report_message(report),
             '【訓練・試験】Lアラート\n'
             '災害種別：化学・生物・放射性物質・核・爆発物／空襲\n'
-            '発生時刻：9月17日 10:00 JST\n'
-            '継続見込み：12時間以上24時間未満\n'
+            '発生見込み時刻：9月17日 10:00 JST\n'
+            '通報の有効期間：12時間以上24時間未満\n'
             '提供元：マルチメディア振興センター\n'
             '対象地域：札幌市中央区\n'
             '\n■ 指示\n'
@@ -71,7 +71,7 @@ class DcxTextTests(unittest.TestCase):
                 '【訓練・試験】Jアラート',
                 '災害種別：安全／安全に関する警告',
                 '重大度：極めて重大（生命・財産への異常な脅威）',
-                '発生時刻：9月17日 11:00 JST',
+                '発生見込み時刻：9月17日 11:00 JST',
             ],
         )
         (areas,) = [line for line in text.split('\n') if line.startswith('対象地域：')]
@@ -88,8 +88,8 @@ class DcxTextTests(unittest.TestCase):
             report_message(report),
             '【訓練・試験】自治体情報\n'
             '災害種別：気象／洪水\n'
-            '発生時刻：9月17日 11:30 JST\n'
-            '継続見込み：12時間以上24時間未満\n'
+            '発生見込み時刻：9月17日 11:30 JST\n'
+            '通報の有効期間：12時間以上24時間未満\n'
             '提供元：地方公共団体\n'
             '対象地域：北海道函館市\n'
             '\n■ 指示\n'
@@ -108,7 +108,7 @@ class DcxTextTests(unittest.TestCase):
             report_message(report),
             '【訓練・試験】海外災害情報\n'
             '災害種別：地象／津波\n'
-            '発生時刻：9月24日 13:15 JST\n'
+            '発生見込み時刻：9月24日 13:15 JST\n'
             '対象国・地域：インドネシア\n'
             '\n■ 指示\n'
             '・これは試験です。何らかの行動や特別な避難行動をとる必要はありません。\n'
@@ -178,16 +178,110 @@ class DcxTableCoverageTests(unittest.TestCase):
                 self.assertTrue(any('぀' <= char <= 'ヿ' or '一' <= char <= '鿿' for char in text), text)
 
 
+def real(recording, index, *fields):
+    """A report from the real decoder with some message bits changed."""
+    nmea = _field_variant(frames(recording)[index], fields)
+    return azarashi.decode(nmea, timestamp=reference_time(recording))
+
+
+OUTSIDE = ('dcr_receiver_20260924', 70)  # an OutsideJapan test message, bit offsets as in the tests above
+SECOND_ELLIPSE = ((129, 2, 2), (131, 2, 2), (133, 3, 3), (136, 5, 8))  # A17=B3, C7-C9
+LEAKS = ('Undefined', 'undefined', 'Code', 'コード', 'IC-', '(ja)')
+
+
+class DcxReservedValueTests(unittest.TestCase):
+    """Reserved or undefined values decoded from real bits never print English or a raw code."""
+
+    def body(self, report):
+        return report_message(report).split('\n---\n')[0]
+
+    def assert_clean(self, report, expected_line):
+        text = self.body(report)
+        for word in LEAKS:
+            self.assertNotIn(word, text)
+        self.assertIn(expected_line, text)
+
+    def test_reserved_country(self):
+        report = real(*OUTSIDE, (26, 9, 499))
+        self.assertIn('Undefined', str(report))
+        self.assert_clean(report, '対象国・地域：未定義\n')
+
+    def test_reserved_instruction_list_b(self):
+        report = real(*OUTSIDE, (75, 5, 29))
+        self.assertIn('Undefined', str(report))
+        self.assert_clean(report, '・未定義の指示\n')
+
+    def test_reserved_second_ellipse_instruction(self):
+        report = real(*OUTSIDE, *SECOND_ELLIPSE, (141, 5, 17))
+        self.assertIn('Undefined', str(report))
+        self.assert_clean(report, '第2楕円内の指示：未定義の指示\n')
+
+    def test_reserved_earthquake_magnitude_and_intensity(self):
+        for fields, line in (((131, 4, 9), 'マグニチュード：未定義\n'), ((135, 3, 3), '震度：')):
+            with self.subTest(line=line):
+                report = real(*OUTSIDE, (40, 7, 36), (129, 2, 3), fields)
+                self.assert_clean(report, line)
+        report = real(*OUTSIDE, (40, 7, 36), (129, 2, 3), (131, 4, 9))
+        self.assertIn('Undefined magnitude', str(report))
+
+    def test_unknown_municipality_code(self):
+        # EX1 of an L-Alert: 65535 is in no table.
+        report = real('dcx_archive_20260917', 0, (146, 16, 65535))
+        self.assertIn('コード番号', str(report))
+        self.assert_clean(report, '対象地域：未定義の市区町村\n')
+
+    def test_unknown_municipality_codes_in_a_j_alert_list(self):
+        jalert_index = next(i for i, r in enumerate(decode_reports('dcx_archive_20260917')) if type(r) is dcx.JAlert)
+        # EX8=1 lists up to four municipality codes in EX9.
+        report = real(
+            'dcx_archive_20260917',
+            jalert_index,
+            (146, 1, 1),
+            (147, 16, 65535),
+            (163, 16, 0),
+            (179, 16, 0),
+            (195, 16, 0),
+        )
+        self.assert_clean(report, '対象地域：未定義の市区町村\n')
+
+
+class DcxClearTests(unittest.TestCase):
+    def test_a_clear_marks_the_received_instruction_as_reference(self):
+        # A J-Alert missile instruction (A11=128) under a clear must not read as a live instruction.
+        jalert_index = next(i for i, r in enumerate(decode_reports('dcx_archive_20260917')) if type(r) is dcx.JAlert)
+        report = real('dcx_archive_20260917', jalert_index, (24, 2, 3), (66, 1, 1), (67, 3, 0), (70, 10, 128))
+        text = report_message(report)
+        self.assertEqual(text.split('\n')[0], '【Jアラート】解除')
+        self.assertIn('■ 通報に含まれる指示（解除のため参考情報で、行動を促すものではありません）', text)
+        self.assertNotIn('■ 指示\n', text)
+        self.assertIn('建物の中、又は地下に避難して下さい', text)
+
+    def test_a_clear_without_an_instruction_needs_no_caveat(self):
+        report = first('dcr_receiver_20260924', dcx.LAlert)
+        self.assertIn('■ 指示\n・指示なし\n', report_message(report))
+
+    def test_a_live_alert_keeps_the_plain_heading(self):
+        report = real('dcx_archive_20260917', 0, (24, 2, 1))
+        self.assertIn('■ 指示\n', report_message(report))
+
+    def test_a_clear_with_a_second_ellipse_instruction_is_marked(self):
+        report = real(*OUTSIDE, *SECOND_ELLIPSE, (141, 5, 14), (24, 2, 3))
+        text = report_message(report)
+        self.assertIn('第2楕円内の指示（参考）：', text)
+        self.assertIn('主楕円からの回転角', text)
+        self.assertNotIn('方位8', text)
+
+
 class DcxFallbackTests(unittest.TestCase):
-    def test_values_without_a_japanese_entry_stay_visible_without_a_raw_code(self):
+    def test_a_provider_outside_japan_keeps_its_own_name(self):
         report = first('dcr_receiver_20260924', dcx.OutsideJapan)
-        report.camf.a4 = 120  # not a defined hazard
         report.a3_provider_identifier = 'Example Agency'
         report.camf.a3 = 5
-        report.a11_international_library_a_code = 'IC-A-99'
-        report.a11_international_library_a = 'A newer instruction.'
+        self.assertIn('提供元：Example Agency\n', report_message(report))
+
+    def test_an_undefined_hazard_is_written_in_japanese(self):
+        report = first('dcr_receiver_20260924', dcx.OutsideJapan)
+        report.camf.a4 = 120
         text = report_message(report)
         self.assertIn('災害種別：未定義\n', text)
-        self.assertIn('提供元：Example Agency\n', text)
-        self.assertIn('・A newer instruction.\n', text)
         self.assertNotIn('120', text)

@@ -8,6 +8,7 @@ Keyed by the transmitted code; a table that gains an entry needs a line here
 (tests/receiver/test_dcx_text.py checks every current entry).
 """
 
+NO_INSTRUCTION = '指示なし'  # the Japanese library's code 0, as azarashi words it
 MESSAGE_STATE = {0: '試験', 1: '発表', 2: '更新', 3: '解除'}
 
 # A5, A8: an unknown value says nothing and is left out of the post.
