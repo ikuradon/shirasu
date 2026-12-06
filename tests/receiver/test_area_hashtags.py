@@ -125,6 +125,9 @@ class AreaHashtagTests(unittest.TestCase):
         self.assertFalse(any(tag[0] == 't' for tag in before))
 
     def test_the_site_ignores_the_same_names_when_it_finds_the_type(self):
-        source = (Path(__file__).resolve().parents[2] / 'site' / 'js' / 'model.js').read_text(encoding='utf-8')
+        path = Path(__file__).resolve().parents[2] / 'site' / 'js' / 'model.js'
+        if not path.exists():
+            self.skipTest('The receiver image does not carry the site')
+        source = path.read_text(encoding='utf-8')
         block = re.search(r'const AREA_TAGS = new Set\(\[(.*?)\]\);', source, re.S).group(1)
         self.assertEqual(re.findall(r"'([^']+)'", block), [NATIONWIDE, *PREFECTURES])
