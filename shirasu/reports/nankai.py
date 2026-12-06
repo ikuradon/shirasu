@@ -619,7 +619,7 @@ class NankaiCollector:
                 return 'stale'
             existing = self.outbox.has_event(batch.key)
             released = sum(row['state'] == 'pending' for row in rows)
-            if not existing and self.outbox.pending_count() - released + len(events) > self.outbox.max_pending:
+            if not existing and self.outbox.pending_count() - released >= self.outbox.max_pending:
                 return 'full'
             if not existing:
                 self.outbox.insert_events_in_transaction(events, now)

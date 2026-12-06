@@ -468,7 +468,7 @@ class TyphoonCollector:
             if {row['report_key'] for row in members} != set(batch.report_keys):
                 return 'stale'
             existing = self.outbox.has_event(batch.key)
-            if not existing and self.outbox.pending_count() - len(members) + len(events) > self.outbox.max_pending:
+            if not existing and self.outbox.pending_count() - len(members) >= self.outbox.max_pending:
                 return 'full'
             if not existing:
                 self.outbox.insert_events_in_transaction(events, now)

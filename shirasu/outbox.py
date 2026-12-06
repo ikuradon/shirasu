@@ -102,6 +102,15 @@ def _snapshot(connection, identity, now):
         (identity,),
     ):
         counts[row['state']] = row['total']
+    # Of those, the channel copies (kind 42), so a failing destination can be told apart.
+    channel_counts = dict.fromkeys(('pending', 'expired', 'rejected'), 0)
+    for row in connection.execute(
+        f"""SELECT state, COUNT(*) AS total FROM events
+            WHERE identity = ? AND key LIKE '%{CHANNEL_SUFFIX}' GROUP BY state""",
+        (identity,),
+    ):
+        if row['state'] in channel_counts:
+            channel_counts[row['state']] = row['total']
     pending = connection.execute(
         """SELECT created_at, next_attempt_at, attempts
            FROM events WHERE identity = ? AND state = 'pending'
@@ -124,6 +133,7 @@ def _snapshot(connection, identity, now):
     return {
         'identity': identity,
         'counts': counts,
+        'channel_counts': channel_counts,
         'oldest_pending_at': oldest,
         'oldest_pending_age_seconds': None if oldest is None else max(0.0, now - oldest),
         'next_attempt_at': pending['next_attempt_at'] if pending is not None else None,
@@ -356,7 +366,7 @@ class Outbox:
 
         A report is a duplicate when any event of it is saved, under either key:
         none of its events is saved again. All of them are saved, or none when
-        they do not fit in the capacity left.
+        the report does not fit: capacity counts reports, not events (pending_count).
         """
         now = _timestamp(now)
         events = check_events(key, events)
@@ -364,7 +374,7 @@ class Outbox:
             self.maintain_in_transaction(now)
             if self.refresh_in_transaction(key, now):
                 return 'duplicate'
-            if self.pending_count() + len(events) > self.max_pending:
+            if self.pending_count() >= self.max_pending:
                 return 'full'
             self.insert_events_in_transaction(events, now)
             return 'queued'
@@ -414,17 +424,25 @@ class Outbox:
     def save_in_transaction(self, key, events, now):
         """In the caller's transaction, save the events of a post that replaces a buffered report.
 
-        No capacity check: the buffered report already counted towards it.
+        No capacity check: the buffered report already counted towards it, and its
+        post takes its place (pending_count counts a post once, whatever its events).
         """
         events = check_events(key, events)
         if not self.refresh_in_transaction(key, now):
             self.insert_events_in_transaction(events, now)
 
     def pending_count(self):
-        """Capacity used by signed deliveries and unfinished page/point batches."""
+        """Capacity used by pending posts and unfinished page/point batches.
+
+        A post counts once while any of its events (post_keys) is pending, so a
+        report fits whether it becomes one event or two, and a summary needs no
+        more room than the reports it replaces.
+        """
         pending = self.connection.execute(
-            """
-            SELECT COUNT(*) FROM events WHERE identity = ? AND state = 'pending'
+            f"""
+            SELECT COUNT(DISTINCT CASE WHEN key LIKE '%{CHANNEL_SUFFIX}'
+                                       THEN substr(key, 1, length(key) - {len(CHANNEL_SUFFIX)}) ELSE key END)
+            FROM events WHERE identity = ? AND state = 'pending'
         """,
             (self.identity,),
         ).fetchone()[0]
@@ -439,6 +457,56 @@ class Outbox:
                     (self.identity,),
                 ).fetchone()[0]
         return pending
+
+    def pending_without_channel_copy(self):
+        """Pending kind 1 events saved without a channel copy (before the channel was set), oldest first."""
+        return [
+            dict(row)
+            for row in self.connection.execute(
+                f"""
+                SELECT * FROM events AS post
+                WHERE identity = ? AND state = 'pending' AND key NOT LIKE '%{CHANNEL_SUFFIX}'
+                  AND NOT EXISTS (SELECT 1 FROM events AS copy
+                                  WHERE copy.identity = post.identity AND copy.key = post.key || '{CHANNEL_SUFFIX}')
+                ORDER BY created_at, rowid
+            """,
+                (self.identity,),
+            )
+        ]
+
+    def add_channel_copy(self, key, event_json, event_id, *, replace):
+        """Give a pending kind 1 event saved before the channel was set its channel copy.
+
+        The copy keeps the event's place in the FIFO and its retry deadline
+        (created_at). With ``replace`` (a test or training post, which no longer
+        goes to kind 1) the kind 1 event is replaced by the copy before it is
+        ever acknowledged; otherwise the copy is added after it. Returns whether
+        the event was still pending.
+        """
+        if not all(isinstance(value, str) and value for value in (key, event_json, event_id)):
+            raise ValueError('key, event_json and event_id must be nonempty strings')
+        with self.connection:
+            if replace:
+                return bool(
+                    self.connection.execute(
+                        """
+                    UPDATE events SET key = ?, event_json = ?, event_id = ?, attempts = 0, last_error = '',
+                                      next_attempt_at = created_at
+                    WHERE identity = ? AND key = ? AND state = 'pending'
+                """,
+                        (channel_key(key), event_json, event_id, self.identity, key),
+                    ).rowcount
+                )
+            return bool(
+                self.connection.execute(
+                    """
+                INSERT INTO events (identity, key, event_json, event_id, state, created_at, last_seen, next_attempt_at)
+                SELECT identity, ?, ?, ?, 'pending', created_at, last_seen, created_at
+                FROM events WHERE identity = ? AND key = ? AND state = 'pending'
+            """,
+                    (channel_key(key), event_json, event_id, self.identity, key),
+                ).rowcount
+            )
 
     def next_due(self, now):
         """Return the FIFO head only when due, so updates never overtake warnings."""

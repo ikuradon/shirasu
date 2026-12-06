@@ -76,6 +76,18 @@ def _delivery_error(snapshot):
     return error if delivery_error_active(snapshot) else '解消済み: ' + error
 
 
+def _channel_rows(snapshot):
+    """The channel copies among the counts above (each count is of delivery events), when there are any."""
+    channel = snapshot.get('channel_counts') or {}
+    if not any(channel.values()):
+        return []
+    text = ' / '.join(f'{label} {channel.get(state, 0)}件' for state, label in STATE_LABELS)
+    return [('うちチャンネル', text)]
+
+
+STATE_LABELS = (('pending', '送信待ち'), ('expired', '期限切れ'), ('rejected', '拒否'))
+
+
 def format_status(snapshot, now):
     """Render a saved snapshot; never imply stale connections are current."""
     state = snapshot['status']
@@ -100,6 +112,7 @@ def format_status(snapshot, now):
         ('期限切れ', f'{counts.get("expired", 0)}件'),
         ('拒否', f'{counts.get("rejected", 0)}件'),
         ('破損', f'{counts.get("corrupt", 0)}件'),
+        *_channel_rows(snapshot),
         ('保存失敗', f'{state.get("dropped_full", 0)}件'),
         ('テキストのみで投稿', f'{state.get("text_fallbacks", 0)}件'),
         ('投稿できず破棄', f'{state.get("discarded_reports", 0)}件'),

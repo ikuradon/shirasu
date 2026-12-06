@@ -302,7 +302,7 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
             self.assertNotIn('receiver/' + name, self.manifest()['files'])
         self.assertEqual(hashlib.sha256(candidate.SCHEMA5_PROFILE.encode()).hexdigest(), PUBLISHED_PROFILE_SHA256)
         self.assertEqual(candidate.candidate_profile(5), candidate.SCHEMA5_PROFILE)
-        self.assertEqual(candidate.candidate_profile(6), candidate.CANDIDATE_PROFILE)
+        self.assertEqual(candidate.candidate_profile(6), candidate.SCHEMA6_PROFILE)
         self.assertEqual(hashlib.sha256(candidate.candidate_profile(6).encode()).hexdigest(), SCHEMA6_PROFILE_SHA256)
         # A new bundle cannot pass with the old profile, which has no v6.
         for package in ('images', 'receiver'):
@@ -468,6 +468,16 @@ class ReceiverFilesTests(unittest.TestCase):
         self.assertEqual(paths_sha256(candidate._names(schema_version=6)), PUBLISHED_PATHS_SHA256[6])
         self.assertIn('receiver/shirasu/channel.py', candidate._names())
         self.assertNotIn('receiver/shirasu/channel.py', candidate._names(schema_version=6))
+        # Frozen on their own: a later change to the current lists or profile leaves schema 6 as published.
+        with (
+            patch.object(candidate, 'RECEIVER_FILES', ('shirasu/later.py',)),
+            patch.object(candidate.images, 'FILES', ('image_service/later.py',)),
+            patch.object(candidate, 'CANDIDATE_PROFILE', 'changed'),
+        ):
+            self.assertEqual(paths_sha256(candidate._names(schema_version=6)), PUBLISHED_PATHS_SHA256[6])
+            self.assertEqual(
+                hashlib.sha256(candidate.candidate_profile(6).encode()).hexdigest(), SCHEMA6_PROFILE_SHA256
+            )
 
 
 if __name__ == '__main__':

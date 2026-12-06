@@ -10,6 +10,7 @@ import fcntl
 import hashlib
 import logging
 import math
+import os
 from pathlib import Path
 import signal
 import sqlite3
@@ -23,17 +24,29 @@ from nostr_sdk import (
     ClientBuilder,
     Event,
     EventBuilder,
+    Filter,
     Keys,
     Kind,
     NostrSdkError,
     RelayStatus,
     RelayUrl,
+    ReqTarget,
     SignerAuthenticator,
     Tag,
 )
 
 from shirasu import configuration
-from shirasu.channel import CREATE_KIND, MESSAGE_KIND, Channel, channel_content, channel_from_settings, is_training
+from shirasu.channel import (
+    CREATE_KIND,
+    MESSAGE_KIND,
+    TRAINING_TAG,
+    Channel,
+    channel_content,
+    channel_from_settings,
+    channel_relay_from_settings,
+    is_training_post,
+    is_training_report,
+)
 from shirasu.common import DEFAULT_COLLECTION_WAIT_SECONDS, DEFAULT_STATE_PATH, state_path
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
 from shirasu.images.nankai import nankai_topic_entries
@@ -80,6 +93,8 @@ class Settings:
     status_event: bool = False
     # The NIP-28 channel (shirasu.channel) from SHIRASU_CHANNEL_ID; None posts kind 1 only.
     channel: Channel | None = None
+    # The relay the site reads, for the channel's e tag and --create-channel's confirmation.
+    channel_relay: str = ''
 
     @classmethod
     def load(cls, legacy=_FIND_CONFIG, environ=None, secrets_dir=None):
@@ -107,6 +122,7 @@ class Settings:
             nankai_wait_seconds=float(get('SHIRASU_NANKAI_WAIT_SECONDS', cls.nankai_wait_seconds)),
             status_event=switch(values, 'SHIRASU_STATUS_EVENT', cls.status_event),
             channel=channel_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
+            channel_relay=channel_relay_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
         )
         if (
             not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
@@ -275,12 +291,17 @@ class Nostr:
         tags.extend(machine_tags)
         return builder.tags(tags).finalize(self.keys)
 
-    def build_channel_event(self, event, channel):
+    def build_channel_event(self, event, channel, training=False):
         """The kind 42 copy of a signed kind 1 post in a NIP-28 channel.
 
-        Content, created_at and tags are those of the post; NIP-28's root tag comes first.
+        Content, created_at and tags are those of the post; NIP-28's root tag comes
+        first. A training copy always carries ["t", "訓練"], even when the post's
+        footer (and so its hashtag) could not be made: the site reads it.
         """
-        tags = [Tag.parse(channel.root_tag()), *(Tag.parse(tag.to_vec()) for tag in event.tags())]
+        vectors = [tag.to_vec() for tag in event.tags()]
+        if training and TRAINING_TAG not in vectors:
+            vectors.append(TRAINING_TAG)
+        tags = [Tag.parse(channel.root_tag()), *(Tag.parse(vector) for vector in vectors)]
         builder = EventBuilder(Kind(MESSAGE_KIND), event.content()).tags(tags)
         return builder.custom_created_at(event.created_at()).finalize(self.keys)
 
@@ -309,7 +330,9 @@ class Nostr:
                 authentication_timeout=timedelta(seconds=10),
             )
         for url, reason in result.failed.items():
-            logger.warning('Relay rejected event=%s relay=%s reason=%s', event.id().to_hex(), url, reason)
+            logger.warning(
+                'Relay rejected event=%s relay=%s reason=%s', event.id().to_hex(), masked_url(str(url)), reason
+            )
         if not result.success:
             failed = {str(url): reason for url, reason in result.failed.items()}
             if set(failed) == {str(url) for url in self.urls} and all(
@@ -368,19 +391,48 @@ class Service:
         self.state['images_enabled'] = images is not None
         self.state['last_signing_error'] = None
 
-    def _post_events(self, key, event):
+    def _post_events(self, key, event, training):
         """The outbox rows (outbox.check_events) of one signed kind 1 post under its key.
 
-        Without a channel the post alone. With one, a normal post and its
-        channel copy (kind 42), or the channel copy alone for a test or training
-        post. Raises when the copy cannot be signed, like the post itself.
+        ``training`` comes from the decoded messages (channel.is_training_report),
+        never from the post's tags. Without a channel: the post alone, as before.
+        With one: a normal post and its channel copy (kind 42), or the copy alone
+        for a test or training post. Raises when the copy cannot be signed.
         """
         events = [(key, event)]
         if self.channel is not None:
-            copy = self.nostr.build_channel_event(event, self.channel)
-            channel_row = (channel_key(key), copy)
-            events = [channel_row] if is_training(tag.to_vec() for tag in event.tags()) else [*events, channel_row]
+            channel_row = (channel_key(key), self.nostr.build_channel_event(event, self.channel, training))
+            events = [channel_row] if training else [*events, channel_row]
         return [(row_key, signed.as_json(), signed.id().to_hex()) for row_key, signed in events]
+
+    def adopt_channel(self):
+        """Apply the channel to the events signed before it was set; run before any delivery.
+
+        The owner's rule (docs/design/nip28-channel.md) applies from the start with
+        SHIRASU_CHANNEL_ID set: a pending kind 1 event saved before gets its
+        channel copy, and a test or training one (by its tags) is replaced by its
+        copy, so it never goes to kind 1. Damaged events are left for the
+        publisher to quarantine. Returns (copied, moved).
+        """
+        copied = moved = 0
+        if self.channel is None:
+            return copied, moved
+        for row in self.outbox.pending_without_channel_copy():
+            event = _verified_event(row)
+            if event is None:
+                continue
+            training = is_training_post(tag.to_vec() for tag in event.tags())
+            copy = self.nostr.build_channel_event(event, self.channel, training)
+            if self.outbox.add_channel_copy(row['key'], copy.as_json(), copy.id().to_hex(), replace=training):
+                moved += training
+                copied += not training
+        if copied or moved:
+            logger.warning(
+                'Channel applied to events saved before it: %s copied, %s test or training moved off kind 1',
+                copied,
+                moved,
+            )
+        return copied, moved
 
     def _machine_tags(self, make):
         """SDK machine-readable tags, or none if making or converting them fails.
@@ -434,8 +486,11 @@ class Service:
                 hashtags = ('QZSS',)
             return post_message(str(report), (report.nmea,), hashtags=hashtags)
 
-    def _fail_batch(self, collector, batch, message, label, now, row_tags):
-        """Close a collection that cannot be summarized and post its reports one by one."""
+    def _fail_batch(self, collector, batch, message, label, now, row_tags, row_training=lambda row: False):
+        """Close a collection that cannot be summarized and post its reports one by one.
+
+        ``row_training(row)`` tells whether one saved report is a test or training message.
+        """
         discarded = []
 
         def sign(row):
@@ -446,7 +501,7 @@ class Service:
                 discarded.append(row['report_key'])
                 return None
             event = self.nostr.build_event(text, machine_tags=self._machine_tags(lambda: row_tags(row)))
-            return self._post_events(row['report_key'], event)
+            return self._post_events(row['report_key'], event, row_training(row))
 
         try:
             removed = collector.fail(batch, sign, now)
@@ -465,16 +520,31 @@ class Service:
         self.state['last_queued'] = now
         self.wake.set()
 
-    def _summarize(self, collector, batch, summary, entries, single, label, now, tags, row_tags):
+    def _summarize(
+        self,
+        collector,
+        batch,
+        summary,
+        entries,
+        single,
+        label,
+        now,
+        tags,
+        row_tags,
+        training=lambda: False,
+        row_training=None,
+    ):
         """Queue a collection summary, as text if only its image fails.
 
-        ``tags()`` makes the summary's machine tags and ``row_tags(row)`` those of one saved report.
+        ``tags()`` makes the summary's machine tags and ``row_tags(row)`` those of one saved report;
+        ``training()`` and ``row_training(row)`` tell test or training messages (channel.is_training_report).
         """
         try:
             message = summary()
+            is_training = training()
         except Exception:
             logger.exception('%s summary failed; publishing reports one by one', label)
-            self._fail_batch(collector, batch, single, label, now, row_tags)
+            self._fail_batch(collector, batch, single, label, now, row_tags, row_training or (lambda row: training()))
             return
         machine_tags = self._machine_tags(tags)
         try:
@@ -488,7 +558,7 @@ class Service:
                 return
             self._count('text_fallbacks')
         try:
-            events = self._post_events(batch.key, event)
+            events = self._post_events(batch.key, event, is_training)
         except Exception as error:
             self._signing_failed(label, error, now)
             return
@@ -551,7 +621,7 @@ class Service:
         if self.typhoons is not None:
             self.typhoons.maintain(now)
         try:
-            events = self._post_events(key, event)
+            events = self._post_events(key, event, is_training_report(report))
         except Exception:
             logger.exception('Report discarded report=%s; its channel copy cannot be signed', type(report).__name__)
             self._count('discarded_reports')
@@ -676,6 +746,8 @@ class Service:
                 now,
                 lambda: nankai_tags(batch, batch.report_keys),
                 lambda row: nankai_tags(batch, (row['report_key'],)),
+                # Pages are not decoded again; the issuance holds their classification.
+                training=lambda: batch.classification == 7,
             )
 
     def _summarize_typhoons(self, typhoons):
@@ -696,6 +768,8 @@ class Service:
                 self.clock(),
                 lambda: report_tags(batch.reports),
                 lambda row: report_tags((_saved_report(row),)),
+                training=lambda: any(is_training_report(report) for report in batch.reports),
+                row_training=lambda row: is_training_report(_saved_report(row)),
             )
 
     async def _send(self, record, event):
@@ -869,6 +943,7 @@ async def run(settings, stop=None):
                 nankai_wait_seconds=settings.nankai_wait_seconds,
                 channel=settings.channel,
             )
+            service.adopt_channel()
             thread_stop = threading.Event()
             receiver = GpsdReceiver(
                 settings.gpsd_host,
@@ -925,20 +1000,102 @@ async def run(settings, stop=None):
                 logger.info('Stopped; undelivered reports remain in the outbox')
 
 
-async def create_channel(settings, *, send=True):
-    """Sign the channel's kind 40 event and, unless send is False, deliver it once.
+class ChannelCreationError(Exception):
+    """--create-channel cannot go on; the message holds no secret and can be shown."""
 
-    Returns the signed event. Refused when SHIRASU_CHANNEL_ID is already set,
-    so a configured channel is never created a second time by mistake.
+
+def channel_creation_path(path):
+    """Where --create-channel keeps the signed kind 40 event it sends (next to the state database)."""
+    return Path(str(path) + '.channel-creation.json')
+
+
+def _saved_creation(path, identity):
+    """The saved kind 40 event, or None when none is saved; refuses a damaged or foreign one."""
+    try:
+        text = path.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return None
+    try:
+        event = Event.from_json(text)
+        valid = event.verify() and event.author().to_hex() == identity and event.kind().as_u16() == CREATE_KIND
+    except Exception:
+        valid = False
+    if not valid:
+        raise ChannelCreationError(f"{path} does not hold this key's signed kind 40 event; check it before removing it")
+    return event
+
+
+def _save_creation(path, event):
+    """Write the event before it is ever sent, so a retry sends the same event (the same ID)."""
+    temporary = path.with_name(path.name + '.tmp')
+    with temporary.open('w', encoding='utf-8') as handle:
+        handle.write(event.as_json())
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+async def relay_has_event(url, event, timeout=10):
+    """Whether the relay returns this signed event to a reader without a key (as the site reads it)."""
+    client = ClientBuilder().build()
+    relay = RelayUrl.parse(url)
+    try:
+        await client.add_relay(relay)
+        await client.connect()
+        found = await client.fetch_events(
+            ReqTarget.single(relay, [Filter().id(event.id())]), timeout=timedelta(seconds=timeout)
+        )
+        return any(item.id() == event.id() and item.verify() for item in found)
+    finally:
+        await client.shutdown()
+
+
+async def create_channel(settings, *, send=True):
+    """Sign the channel's kind 40 event once, save it, and (unless send is False) deliver it.
+
+    The signed event is saved (channel_creation_path) before it is sent, under a
+    lock, so retries and parallel runs send the same event and never make a
+    second channel. Success needs the relay the site reads (settings.channel_relay)
+    to return the event. Refused when SHIRASU_CHANNEL_ID is already set.
+    Raises ChannelCreationError with a message that can be shown.
     """
     if settings.channel is not None:
-        raise ValueError('SHIRASU_CHANNEL_ID is already set; the channel exists')
+        raise ChannelCreationError('SHIRASU_CHANNEL_ID is already set; the channel exists')
+    if send and not settings.channel_relay:
+        raise ChannelCreationError('No relay to confirm the channel on: set SHIRASU_CHANNEL_RELAY')
     nostr = Nostr(settings.secret_key, settings.relay_urls)
-    event = nostr.build_channel_creation()
-    if send:
+    path = channel_creation_path(settings.state_path)
+    lock = Path(str(path) + '.lock')
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open('a') as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ChannelCreationError('Another --create-channel is running') from None
+        event = _saved_creation(path, nostr.identity)
+        if event is None:
+            event = nostr.build_channel_creation()
+            _save_creation(path, event)
+        if not send:
+            return event
         try:
             await nostr.connect()
             await nostr.send(event)
+        except Exception as error:
+            raise ChannelCreationError(
+                f'No relay accepted the channel event ({type(error).__name__}); run again to resend the same event'
+            ) from None
         finally:
-            await nostr.close()
-    return event
+            with contextlib.suppress(Exception):
+                await nostr.close()
+        try:
+            found = await relay_has_event(settings.channel_relay, event)
+        except Exception as error:
+            found = False
+            logger.warning('Channel confirmation failed: %s', type(error).__name__)
+        if not found:
+            raise ChannelCreationError(
+                f'The relay the site reads ({masked_url(settings.channel_relay)}) does not return the channel '
+                'event yet; run again to resend the same event'
+            )
+        return event

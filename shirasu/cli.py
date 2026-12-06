@@ -235,9 +235,18 @@ def check_settings():
 def create_channel(args):
     """Print the new channel's ID (or, with --dry-run, its unsent signed event) and nothing else."""
     try:
-        event = asyncio.run(service.create_channel(service.Settings.load(), send=not args.dry_run))
+        settings = service.Settings.load()
     except Exception as error:
+        print(f'設定を読み取れません: {clean_text(error)}', file=sys.stderr)
+        return 1
+    try:
+        event = asyncio.run(service.create_channel(settings, send=not args.dry_run))
+    except service.ChannelCreationError as error:
         print(f'チャンネルを作成できません: {clean_text(error)}', file=sys.stderr)
+        return 1
+    except Exception as error:
+        # Other messages may quote a setting (a relay URL with credentials): show the type only.
+        print(f'チャンネルを作成できません: {type(error).__name__}', file=sys.stderr)
         return 1
     print(event.as_json() if args.dry_run else event.id().to_hex())
     return 0
