@@ -3,6 +3,48 @@ import { machineTags } from './map-model.js';
 
 export const BOT = '00810deaa0cbe5c3aacdf9adae77f44d3c3c3526596c82e7467acf69090bf8b5';
 export const STATUS_KIND = 30078;
+/**
+ * The bot's NIP-28 channel: the id of its kind 40 event, or null before it exists
+ * (docs/design/nip28-channel.md). The receiver posts normal reports to kind 1 and the
+ * channel (kind 42), test and training reports to the channel only.
+ */
+export const CHANNEL = null;
+export const CHANNEL_MESSAGE_KIND = 42;
+
+/** The kinds the page reads: kind 1, and the channel's kind 42 once there is a channel. */
+export const postKinds = (channel = CHANNEL) => (channel ? [1, CHANNEL_MESSAGE_KIND] : [1]);
+
+/** The relay filter for the bot's posts (kinds of postKinds), with `fields` such as since, until, limit. */
+export const postFilter = (fields = {}, channel = CHANNEL) => ({ kinds: postKinds(channel), authors: [BOT], ...fields });
+
+/**
+ * Whether a received event is read (checked and counted in what the page has read): the bot's
+ * events of the kinds the filter asks for. Which of them are shown is isPost.
+ */
+export function isRead(e, { author = BOT, channel = CHANNEL } = {}) {
+  return e?.pubkey === author && postKinds(channel).includes(e.kind);
+}
+
+/**
+ * Whether a post is a test or training post: the `#訓練` hashtag, or the machine flag the receiver adds
+ * by the same rule (shirasu.flag training). The receiver also puts `#訓練` on every channel-only post.
+ */
+export function isTraining(tags) {
+  return tags.some((t) => (t[0] === 't' && t[1] === '訓練') || (t[0] === 'l' && t[1] === 'training' && t[2] === 'shirasu.flag'));
+}
+
+/**
+ * Whether a bot event is a post the page shows: every kind 1, and a kind 42 posted in the channel (an
+ * `e` tag with the root marker naming it, and no reply) that is a test or training post. A normal
+ * report's kind 42 is the copy of its kind 1, which the page already has: not shown, so nothing is
+ * counted twice.
+ */
+export function isPost(e, channel = CHANNEL) {
+  if (e.kind === 1) return true;
+  if (!channel || e.kind !== CHANNEL_MESSAGE_KIND) return false;
+  const marked = (marker) => e.tags.some((t) => t[0] === 'e' && t[3] === marker);
+  return e.tags.some((t) => t[0] === 'e' && t[1] === channel && t[3] === 'root') && !marked('reply') && isTraining(e.tags);
+}
 export const STATUS_D = 'shirasu/status';
 export const STALE_STATUS_SECONDS = 15 * 60;
 /** How far ahead of this device's clock an event may be and still count (device clocks drift). */
@@ -29,7 +71,7 @@ export function safeImage(value) {
 
 const LEGACY_ATTRIBUTION = /^出典・利用条件：/;
 
-/** A bot post (kind 1, already verified) as the page shows it. */
+/** A bot post (kind 1, or a training post of the channel: isPost; already verified) as the page shows it. */
 export function parse(e) {
   const ts = e.tags.filter((t) => t[0] === 't').map((t) => String(t[1] ?? ''));
   const type = ts.find((t) => t !== 'qzss' && t !== '訓練') || '';
@@ -55,7 +97,7 @@ export function parse(e) {
   const bodyLines = body.split('\n').filter((l) => l.trim());
   const title = bodyLines[0] || '(本文なし)';
   return {
-    id: e.id, created_at: e.created_at, type, training: ts.includes('訓練'),
+    id: e.id, created_at: e.created_at, type, training: isTraining(e.tags),
     image: safeImage(im.url), alt: typeof im.alt === 'string' ? im.alt : '', body,
     title,
     rest: bodyLines.length ? body.slice(body.indexOf(title) + title.length).trim() : '',

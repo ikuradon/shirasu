@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import { Relay, bech32, nevent } from '../js/relay.js';
 import { renderMarkdown, repoLinkResolver } from '../js/markdown.js';
 import {
-  BOT, CLOCK_SKEW_SECONDS, STALE_STATUS_SECONDS, STATUS_D, STATUS_KIND,
-  buckets, overallState, parse, safeImage, statusFrom,
+  BOT, CHANNEL, CLOCK_SKEW_SECONDS, STALE_STATUS_SECONDS, STATUS_D, STATUS_KIND,
+  buckets, isPost, isRead, isTraining, overallState, parse, postFilter, postKinds, safeImage, statusFrom,
 } from '../js/model.js';
 import { eventId, verifyEvent, wellFormed } from '../js/verify.js';
 import { schnorr } from '../vendor/noble-secp256k1-3.2.0/index.js';
@@ -115,6 +115,61 @@ test('posts parse into title, body, type and NMEA', () => {
   }
   assert.equal(parse(events[0]).training, true);
   assert.equal(parse(events[1]).training, false);
+});
+
+// ---- the NIP-28 channel -------------------------------------------------------------
+
+const CHANNEL_ID = 'ab'.repeat(32);
+const copy = (e, channel = CHANNEL_ID) => ({ ...e, kind: 42, tags: [['e', channel, 'wss://yabu.me', 'root'], ...e.tags] });
+
+test('without a channel the page reads kind 1 only, as before', () => {
+  assert.deepEqual(postKinds(null), [1]);
+  assert.deepEqual(postKinds(), CHANNEL ? [1, 42] : [1]);   // whatever CHANNEL is set to
+  assert.equal(isPost(events[1], null), true);
+  assert.equal(isPost(copy(events[0]), null), false);
+});
+
+test('with a channel only its training posts are taken from kind 42, so nothing counts twice', () => {
+  const [drill, normal] = events;
+  assert.deepEqual(postKinds(CHANNEL_ID), [1, 42]);
+  assert.equal(isPost(normal, CHANNEL_ID), true);
+  assert.equal(isPost(copy(drill), CHANNEL_ID), true);
+  assert.equal(parse(copy(drill)).training, true);
+  assert.deepEqual(parse(copy(drill)).map, parse(drill).map);
+  assert.equal(isPost(copy(normal), CHANNEL_ID), false);           // the copy of a kind 1 post
+  assert.equal(isPost(copy(drill, 'cd'.repeat(32)), CHANNEL_ID), false);   // another channel
+  const reply = { ...copy(drill), tags: copy(drill).tags.map((t) => (t[0] === 'e' ? [...t.slice(0, 3), 'reply'] : t)) };
+  assert.equal(isPost(reply, CHANNEL_ID), false);
+  // NIP-28 reply: the root and a second e tag marked reply. The bot never replies; not a post.
+  const answer = { ...copy(drill), tags: [...copy(drill).tags, ['e', 'cd'.repeat(32), '', 'reply']] };
+  assert.equal(isPost(answer, CHANNEL_ID), false);
+  // The root found by its marker, wherever it is.
+  const moved = { ...drill, kind: 42, tags: [...drill.tags, ['e', CHANNEL_ID, '', 'root']] };
+  assert.equal(isPost(moved, CHANNEL_ID), true);
+  assert.equal(isPost({ ...drill, kind: 42 }, CHANNEL_ID), false); // no channel tag
+  assert.equal(isPost({ ...drill, kind: 40 }, CHANNEL_ID), false);
+});
+
+test('the page asks for and checks the kinds of its channel setting', () => {
+  assert.deepEqual(postFilter({ since: 5 }, null), { kinds: [1], authors: [BOT], since: 5 });
+  assert.deepEqual(postFilter({ limit: 3, until: 9 }, CHANNEL_ID), { kinds: [1, 42], authors: [BOT], limit: 3, until: 9 });
+  const [drill] = events;
+  assert.equal(isRead(drill, { channel: null }), true);
+  assert.equal(isRead(copy(drill), { channel: null }), false);
+  assert.equal(isRead(copy(drill), { channel: CHANNEL_ID }), true);
+  assert.equal(isRead({ ...drill, kind: 40 }, { channel: CHANNEL_ID }), false);
+  assert.equal(isRead({ ...drill, pubkey: 'ff'.repeat(32) }, { channel: CHANNEL_ID }), false);
+  assert.equal(isRead(null), false);
+});
+
+test('the machine flag alone also marks a training post, as the receiver decides it', () => {
+  const [, normal] = events;
+  const flagged = { ...copy(normal), tags: [...copy(normal).tags.filter((t) => !(t[0] === 't' && t[1] === '訓練')),
+    ['L', 'shirasu.flag'], ['l', 'training', 'shirasu.flag']] };
+  assert.equal(isTraining(flagged.tags), true);
+  assert.equal(isPost(flagged, CHANNEL_ID), true);
+  assert.equal(parse(flagged).training, true);
+  assert.equal(isTraining([['l', 'training', 'other'], ['l', 'test', 'shirasu.flag']]), false);
 });
 
 // ---- status -----------------------------------------------------------------------
@@ -324,6 +379,51 @@ function controlledVerifier() {
   return { verify, calls };
 }
 const feedWith = (verify) => new Feed({ verify, accept: (e) => wellFormed(e) && e.pubkey === BOT && e.kind === 1, parse });
+
+test('a mixed page of real signatures: copies are checked and read, only posts are shown', async () => {
+  const at = 1_800_000_000;
+  const note = (fields) => signed({ kind: 1, tags: [['t', 'qzss']], content: '通報', created_at: at, ...fields });
+  const root = ['e', CHANNEL_ID, 'wss://yabu.me', 'root'];
+  const normal = await note({});
+  const normalCopy = await note({ kind: 42, tags: [root, ['t', 'qzss']] });
+  const drill = await note({ kind: 42, tags: [root, ['t', 'qzss'], ['t', '訓練']], content: '訓練', created_at: at - 1 });
+  const elsewhere = await note({ kind: 42, tags: [['e', 'cd'.repeat(32), '', 'root'], ['t', '訓練']], created_at: at - 2 });
+  const strangerKeyed = await signed({ kind: 1, tags: [], content: '別人', created_at: at }, new Uint8Array(32).fill(9));
+  const forged = { ...drill, content: '改ざん' };
+  const feed = new Feed({
+    verify: verifyEvent,
+    accept: (e) => wellFormed(e) && isRead(e, { author: testPub, channel: CHANNEL_ID }),
+    show: (e) => isPost(e, CHANNEL_ID),
+    parse,
+  });
+  const shown = await Promise.all([normal, normalCopy, drill, elsewhere, forged, strangerKeyed].map((e) => feed.add(e)));
+  assert.deepEqual(shown.map((r) => r?.id ?? null), [normal.id, null, drill.id, null, null, null]);
+  assert.equal(feed.rejected, 1);                                    // the forged one
+  assert.deepEqual([...feed.events.keys()], [normal.id, drill.id]);
+  // Read but not shown: the copy and the other channel's post still tell how far the page reached.
+  assert.equal(feed.verifiedAt(normalCopy.id), at);
+  assert.equal(feed.verifiedAt(elsewhere.id), at - 2);
+  assert.equal(feed.verifiedAt(strangerKeyed.id), undefined);
+  assert.equal(await feed.add(normalCopy), null);                    // read once
+});
+
+test('a full page of copies only still moves the cursor on', async () => {
+  const until = 1_800_000_000;
+  const root = ['e', CHANNEL_ID, '', 'root'];
+  const page = await Promise.all([0, 1, 2].map((i) => signed({ kind: 42, tags: [root, ['t', 'qzss']], content: `写し${i}`, created_at: until - i })));
+  const feed = new Feed({
+    verify: verifyEvent,
+    accept: (e) => wellFormed(e) && isRead(e, { author: testPub, channel: CHANNEL_ID }),
+    show: (e) => isPost(e, CHANNEL_ID),
+    parse,
+  });
+  await Promise.all(page.map((e) => feed.add(e)));
+  assert.equal(feed.events.size, 0);
+  const times = page.filter((e) => feed.verifiedAt(e.id) === e.created_at).map((e) => e.created_at);
+  assert.deepEqual(nextPage({ until, limit: 3, end: 'eose', times, maxLimit: 500 }), {
+    until: until - 2, done: false, error: false, skipped: null, retry: null,
+  });
+});
 
 test('an invalid copy with other tags, checked first, does not hide the real post', async () => {
   const real = events[1];
