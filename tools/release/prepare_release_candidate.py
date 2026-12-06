@@ -65,6 +65,8 @@ RECEIVER_FILES = (
     'shirasu/configuration.py',
     'shirasu/health.py',
     *MOVED_FILES.values(),
+    'shirasu/reports/dcx_ja.py',
+    'shirasu/reports/dcx_text.py',
     'shirasu/reports/publication.py',
     'shirasu/reports/tags.py',
     'shirasu/status_event.py',
