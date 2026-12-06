@@ -212,13 +212,13 @@ class DcxRenderingTests(unittest.TestCase):
                     any((artist.get_gid() or '').startswith('dcx-hazard-point-') for artist in fig.axes[0].collections)
                 )
                 self.assert_plain_locator(fig)
-                self.assertIn('IC-A-03', report_message(report))
+                self.assertIn('主範囲内の人への既定の指示', report_message(report))
 
     def test_unprojectable_evacuation_keeps_default_post_guidance_but_no_partial_map(self):
         records = self.cases['dcx-secondary-evacuation'].records
         (report,) = base._decode(records)
         text = report_message(report)
-        self.assertIn('IC-A-03', text)
+        self.assertIn('主範囲内の人への既定の指示', text)
         with patch.object(
             dcx_images, 'secondary_ellipse_ring', side_effect=ValueError('DCX ellipse has no unique near WGS84 surface')
         ):
@@ -319,7 +319,13 @@ class DcxRenderingTests(unittest.TestCase):
                 labels = self.text(fig).replace('\n', '')
                 for label in ('通知対象・追加の避難指示範囲', '通知対象（実線）', '追加範囲（破線）', instruction):
                     self.assertIn(label, labels)
-                for invented in ('主範囲の指示を優先', '安全区域', '安全な場所', 'IC-A-03'):
+                for invented in (
+                    '主範囲の指示を優先',
+                    '安全区域',
+                    '安全な場所',
+                    'IC-A-03',
+                    '主範囲内の人への既定の指示',
+                ):
                     self.assertNotIn(invented, labels)
                 self.assertFalse(
                     any((artist.get_gid() or '').startswith('dcx-hazard-point-') for artist in fig.axes[0].collections)

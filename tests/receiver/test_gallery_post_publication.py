@@ -178,7 +178,7 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
             ('tsunami-release', '警報解除'),
             ('flood-release', '警報解除'),
             ('dcx-mtinfo-leave', '追加楕円の範囲から離れる'),
-            ('dcx-secondary-evacuation', 'IC-A-03'),
+            ('dcx-secondary-evacuation', '主範囲内の人への既定の指示'),
         ):
             with self.subTest(case=slug):
                 posts = await self.assert_matches_service(self.cases[slug].records)

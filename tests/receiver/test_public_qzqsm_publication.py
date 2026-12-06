@@ -170,7 +170,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_evacuation_default_guidance_is_saved_with_or_without_an_image(self):
         report = self.evacuation_report()
         expected = report_message(report)
-        self.assertIn('IC-A-03', expected)
+        self.assertIn('主範囲内の人への既定の指示', expected)
         await self.assert_guidance_saved(report, 'c10')
 
     async def test_mtinfo_additional_directions_survive_image_disable_and_url_failure(self):
@@ -179,7 +179,7 @@ class PublicQzqsmPublicationTests(unittest.IsolatedAsyncioTestCase):
                 report = self.evacuation_report(slug)
                 text = report_message(report)
                 self.assertIn(direction, text)
-                self.assertNotIn('IC-A-03', text)
+                self.assertNotIn('主範囲内の人への既定の指示', text)
                 await self.assert_guidance_saved(report, slug)
 
     async def assert_guidance_saved(self, report, name):

@@ -3,12 +3,15 @@
 Written like the other shirasu reports (a 【】 header, JST times, ■ sections)
 instead of azarashi's English ``str()``. Everything printed comes from the
 decoded fields and the Japanese tables in ``dcx_ja``; nothing is inferred.
-A DCX message carries no issue time, so the one time shown is the hazard
-onset (A6/A7), labelled as such, never as 発表時刻.
+A DCX message carries no issue time, so the one time shown is the expected
+hazard onset (A6/A7), labelled as such, never as 発表時刻. A value the tables do
+not define is written as 未定義, never as the decoder's English or a raw code.
 """
 
 import math
 
+from azarashi.definitions.camf.d_fields import d1_magnitude_on_richter_scale, d2_seismic_coefficient
+from azarashi.definitions.qzss.dcx.ex1_target_area_code import ex1_target_area_code_ja
 from azarashi.reports import dcx
 
 from shirasu.common import JST
@@ -22,7 +25,9 @@ _TITLES = {
     dcx.OutsideJapan: '海外災害情報',
 }
 _DEFAULT_TITLE = 'DCX通報'
-_STATES = {1: '発表', 2: '更新', 3: '解除'}
+_CLEAR = 3
+_UNDEFINED = '未定義'
+_EX9_CITY_SHIFTS = (48, 32, 16, 0)
 # One shared CAMF identifier; a country with its own providers keeps their names.
 _JAPAN = 111
 
@@ -37,7 +42,7 @@ def dcx_header(report):
     state = _int(getattr(report.camf, 'a1', None))
     if state == 0:
         return f'【訓練・試験】{title}'
-    return f'【{title}】{_STATES.get(state, "")}'
+    return f'【{title}】{ja.MESSAGE_STATE.get(state, "")}'
 
 
 def _degrees(lat, lon):
@@ -63,11 +68,11 @@ def _time(value):
 
 
 def _instruction(code, text, library):
-    """The Japanese for one international instruction; the decoder's own text if the table lacks it."""
+    """The Japanese for one international instruction; 未定義 for a code no table defines."""
     if not text:
         return None
     number = code.rsplit('-', 1)[-1] if isinstance(code, str) else ''
-    return ja.INSTRUCTION[library].get(int(number) if number.isdigit() else -1, text)
+    return ja.INSTRUCTION[library].get(int(number) if number.isdigit() else -1, _UNDEFINED + 'の指示')
 
 
 def _provider(report):
@@ -82,14 +87,21 @@ def _provider(report):
     return provider
 
 
+def _city(code):
+    return ex1_target_area_code_ja[code] if code in ex1_target_area_code_ja else _UNDEFINED + 'の市区町村'
+
+
 def _areas(report):
+    camf = report.camf
     if report.ignore_ex8_to_ex9 is False:
-        areas = report.ex9_target_area_list_ja or report.ex9_target_area_list or ()
-    elif report.ignore_ex1 is False:
-        areas = (report.ex1_target_area_ja or report.ex1_target_area,)
-    else:
-        areas = ()
-    return tuple(area for area in areas if area)
+        if _int(camf.ex8) == 0:
+            # Prefecture bits: the decoder's names are all defined.
+            return tuple(report.ex9_target_area_list_ja or ())
+        keys = (_int(camf.ex9) or 0,)
+        return tuple(_city((keys[0] >> shift) & 0xFFFF) for shift in _EX9_CITY_SHIFTS if (keys[0] >> shift) & 0xFFFF)
+    if report.ignore_ex1 is False and _int(camf.ex1):
+        return (_city(camf.ex1),)
+    return ()
 
 
 def _facts(report):
@@ -98,12 +110,12 @@ def _facts(report):
     kind = ja.HAZARD.get(a4)
     category = ja.CATEGORY.get(report.a4_hazard_category)
     entries = (
-        ('災害種別', '／'.join(part for part in (category, kind) if part) if kind else '未定義' if a4 else None),
+        ('災害種別', '／'.join(part for part in (category, kind) if part) if kind else _UNDEFINED if a4 else None),
         ('重大度', ja.SEVERITY.get(_int(camf.a5))),
-        ('発生時刻', _time(report.a6a7_hazard_onset_datetime)),
-        ('継続見込み', ja.DURATION.get(_int(camf.a8))),
+        ('発生見込み時刻', _time(report.a6a7_hazard_onset_datetime)),
+        ('通報の有効期間', ja.DURATION.get(_int(camf.a8))),
         ('提供元', _provider(report)),
-        ('対象国・地域', ja.COUNTRY.get(a2, report.a2_country_region_name) if a2 not in (None, _JAPAN) else None),
+        ('対象国・地域', ja.COUNTRY.get(a2, _UNDEFINED) if a2 not in (None, _JAPAN) else None),
         ('対象地域', '、'.join(_areas(report)) or None),
     )
     return [f'{label}：{value}' for label, value in entries if value]
@@ -112,7 +124,8 @@ def _facts(report):
 def _instructions(report):
     lines = []
     if report.a11_japanese_library:
-        lines.append(report.a11_japanese_library_ja or report.a11_japanese_library)
+        text = report.a11_japanese_library_ja
+        lines.append(_UNDEFINED + 'の指示' if not text or text.startswith('Undefined') else text)
     for library, code, text in (
         ('A', report.a11_international_library_a_code, report.a11_international_library_a),
         ('B', report.a11_international_library_b_code, report.a11_international_library_b),
@@ -140,7 +153,7 @@ def _unverified_additional(report):
     return f'追加楕円（復号値・指示としては未確認）：{direction}、{_ellipse(*values)}'
 
 
-def _range(report, evacuation):
+def _range(report, evacuation, cleared=False):
     lines = []
     if report.ignore_a12_to_a16 is False:
         lines.append(
@@ -173,7 +186,7 @@ def _range(report, evacuation):
             lines.append(
                 f'第2楕円：主範囲の中心から半長軸方向に半長軸の{_number(report.c7_shift_of_second_ellipse_centre)}倍ずらし、'
                 f'半軸は主範囲の{_number(report.c8_homothetic_factor_of_second_ellipse)}倍、'
-                f'方位{_number(report.c9_bearing_angle_of_second_ellipse, 5)}°'
+                f'主楕円からの回転角{_number(report.c9_bearing_angle_of_second_ellipse, 5)}°'
             )
             second = _instruction(
                 report.c10_instruction_library_for_second_ellipse_code,
@@ -181,7 +194,7 @@ def _range(report, evacuation):
                 'C',
             )
             if second and second != ja.INSTRUCTION['C'][1]:
-                lines.append(f'第2楕円内の指示：{second}')
+                lines.append(f'第2楕円内の指示{"（参考）" if cleared else ""}：{second}')
     if evacuation is not None:
         shape = _ellipse(
             evacuation.lat, evacuation.lon, evacuation.semi_major_km, evacuation.semi_minor_km, evacuation.azimuth
@@ -194,12 +207,16 @@ def _range(report, evacuation):
 
 def _quantities(report):
     """D1-D4 (B4 earthquake: magnitude, intensity, direction and distance to the epicentre) in Japanese."""
+    camf = report.camf
     lines = []
-    magnitude = report.d1_magnitude_on_richter_scale
-    if magnitude:
-        lines.append('マグニチュード：' + magnitude.split(' - ')[0].replace(' and greater', '以上').replace('-', '〜'))
-    if report.d2_seismic_coefficient:
-        lines.append('震度：' + report.d2_seismic_coefficient.replace(' weak', '弱').replace(' strong', '強'))
+    if report.d1_magnitude_on_richter_scale is not None:
+        defined = _int(camf.d1) in d1_magnitude_on_richter_scale
+        magnitude = report.d1_magnitude_on_richter_scale.split(' - ')[0].replace(' and greater', '以上')
+        lines.append('マグニチュード：' + (magnitude.replace('-', '〜') if defined else _UNDEFINED))
+    if report.d2_seismic_coefficient is not None:
+        defined = _int(camf.d2) in d2_seismic_coefficient
+        intensity = report.d2_seismic_coefficient.replace(' weak', '弱').replace(' strong', '強')
+        lines.append('震度：' + (intensity if defined else _UNDEFINED))
     if report.d3_azimuth_from_centre_of_main_ellipse_to_epicentre is not None:
         lines.append(f'震央の方位（受信値）：{_number(report.d3_azimuth_from_centre_of_main_ellipse_to_epicentre)}°')
     distance = report.d4_vector_length_between_centre_of_main_ellipse_and_epicentre
@@ -216,25 +233,32 @@ def _has_other_quantities(report):
     )
 
 
-def dcx_body(report, *, evacuation=None, note=None):
-    """Everything after the header: facts, then ■ sections for instructions and ranges."""
+def dcx_body(report, *, evacuation=None):
+    """Everything after the header: facts, then ■ sections for instructions and ranges.
+
+    A clear (A1=3) may still carry the instruction that applied before it. That is shown as a
+    reference, so a reader does not take it for a new instruction.
+    """
+    cleared = _int(report.camf.a1) == _CLEAR
+    received = _instructions(report)
+    # "No instruction" needs no caveat; any other instruction under a clear is history.
+    reference = cleared and any(item != ja.NO_INSTRUCTION for item in received)
+    instructions = (
+        '■ 通報に含まれる指示（解除のため参考情報で、行動を促すものではありません）' if reference else '■ 指示'
+    )
     lines = _facts(report)
     for title, items in (
-        ('■ 指示', _instructions(report)),
-        ('■ 範囲（受信値）', _range(report, evacuation)),
+        (instructions, received),
+        ('■ 範囲（受信値）', _range(report, evacuation, cleared)),
         ('■ ハザードの詳細（受信値）', _quantities(report)),
     ):
         if items:
             lines.extend(('', title))
             lines.extend(f'・{item}' for item in items)
-    notes = [note] if note else []
     if _has_other_quantities(report):
-        notes.append('ハザードの定量情報（D欄）を含みますが、本文には示していません。')
-    if notes:
-        lines.append('')
-        lines.extend(notes)
+        lines.extend(('', 'ハザードの定量情報（D欄）を含みますが、本文には示していません。'))
     return '\n'.join(lines)
 
 
-def dcx_text(report, *, evacuation=None, note=None):
-    return dcx_header(report) + '\n' + dcx_body(report, evacuation=evacuation, note=note)
+def dcx_text(report, *, evacuation=None):
+    return dcx_header(report) + '\n' + dcx_body(report, evacuation=evacuation)

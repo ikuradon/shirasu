@@ -199,11 +199,11 @@ class DcxEvacuationMessageTests(unittest.TestCase):
                 report = evacuation_report((24, 2, state))
                 text = report_message(report)
                 self.assertTrue(text.startswith(marker + '\n避難先（第2楕円）の指定を含む通報です。\n'))
-                self.assertIn('主範囲内の人への既定指示（IC-A-03）：危険区域を直ちに離れ、', text)
+                self.assertIn('主範囲内の人への既定の指示：危険区域を直ちに離れ、', text)
                 self.assertIn('受信した第2楕円で指定された避難先へ移動し、', text)
                 self.assertIn('ラジオなどで案内・情報を確認する、という内容です。', text)
                 self.assertIn(
-                    'その範囲内への別の指示がないことと、主範囲内の人への既定指示がないことは異なります。', text
+                    'その範囲内への別の指示がないことと、主範囲内の人への既定の指示がないことは異なります。', text
                 )
                 self.assertIn('重なる区域では、主範囲の指示が優先します。', text)
                 supplement = text.split('受信内容（', 1)[0]
@@ -223,7 +223,7 @@ class DcxEvacuationMessageTests(unittest.TestCase):
         text = report_message(evacuation_report((24, 2, 3)))
         self.assertTrue(text.startswith('【海外災害情報】解除\n避難先（第2楕円）の指定を含む通報です。\n'))
         supplement = text.split('受信内容（', 1)[0]
-        self.assertIn('既定指示（IC-A-03）の設定が含まれています。', supplement)
+        self.assertIn('既定の指示の設定が含まれています。', supplement)
         self.assertIn('解除の通知であり、新たな避難行動を促すものとして扱いません。', supplement)
         self.assertNotIn('直ちに', supplement)
         self.assertNotIn('移動し、', supplement)
@@ -253,7 +253,7 @@ class DcxEvacuationMessageTests(unittest.TestCase):
         for fields in (((80, 16, 65535),), ((214, 6, 63),), ((113, 5, 31), (118, 5, 31), (131, 2, 3), (133, 3, 7))):
             with self.subTest(fields=fields):
                 report = evacuation_report(*fields)
-                self.assertIn('主範囲内の人への既定指示（IC-A-03）', report_message(report))
+                self.assertIn('主範囲内の人への既定の指示', report_message(report))
 
     def test_unreviewed_libraries_and_other_secondary_configurations_get_no_default_instruction(self):
         for fields in (((66, 1, 1),), ((67, 3, 1),), ((141, 5, 1),), ((141, 5, 17),), ((141, 5, 31),), ((129, 2, 3),)):
@@ -262,7 +262,7 @@ class DcxEvacuationMessageTests(unittest.TestCase):
                 text = report_message(report)
                 self.assertEqual(text, post_message(dcx_text(report), (report.nmea,), hashtags=report_hashtags(report)))
                 self.assertNotIn('IC-A-03', text)
-                self.assertNotIn('既定指示', text)
+                self.assertNotIn('既定の指示', text)
 
     def test_public_recording_keeps_the_decoder_text_of_other_dcr_and_writes_dcx_in_japanese(self):
         checked = 0
@@ -296,7 +296,7 @@ class MtInfoEvacuationMessageTests(unittest.TestCase):
                     self.assertIn(f'通報対象者への追加指示：{action}、という内容です。', text)
                     self.assertIn('中心 北緯41.757292°・東経140.701261°', text)
                     self.assertIn('半長軸0.535km・半短軸0.535km、方位-37.96875°（東0°・北向き正）', text)
-                    self.assertIn('A11の指示も送られている場合は、追加指示と併せて参照します。', text)
+                    self.assertIn('通報にほかの指示が含まれる場合は、追加指示と併せて参照します。', text)
                     supplement = text.split('受信内容（', 1)[0]
                     for invented in ('IC-A-03', '優先', '画像', '添付', '安全区域', '安全な場所', '経路', 'あなた'):
                         self.assertNotIn(invented, supplement)
