@@ -103,7 +103,7 @@ def plan_posts(records, *, nankai_topics=False):
         typhoons = TyphoonCollector(box, wait_seconds=WAIT_SECONDS, collect=True)
 
         def append_batch(collector, batch, kind, text, now):
-            result = collector.complete(batch, _PREVIEW_EVENT, 'offline-' + batch.key, now)
+            result = collector.complete(batch, [(batch.key, _PREVIEW_EVENT, 'offline-' + batch.key)], now)
             if result != 'queued':
                 raise ValueError(f'Offline {kind} batch could not be queued: {result}')
             try:

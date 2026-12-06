@@ -216,7 +216,9 @@ class BackupTests(unittest.TestCase):
             self.assertNotIn('受信中', text)
             self.assertEqual(text.count('\nNMEA: '), len(chunks))
             event = EventBuilder(Kind(1), text).finalize(self.keys)
-            self.assertEqual(resumed.complete(batch, event.as_json(), event.id().to_hex(), 1001), 'queued')
+            self.assertEqual(
+                resumed.complete(batch, [(batch.key, event.as_json(), event.id().to_hex())], 1001), 'queued'
+            )
             self.assertEqual(restored.next_due(1001)['event_json'], event.as_json())
         self.mutate_archive("UPDATE nankai_reports SET nmea = 'invalid'")
         with self.assertRaises(ValueError):

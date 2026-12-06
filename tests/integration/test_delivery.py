@@ -270,6 +270,27 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_duplicate_is_suppressed(reconnected, DCR_NMEA, 2)
         self.assertEqual(len(self.relay.events), 2)
 
+    async def test_channel_gets_normal_reports_after_kind_1_and_training_reports_only(self):
+        channel_id = 'cd' * 32
+        self.settings['SHIRASU_CHANNEL_ID'] = channel_id
+        writer = await self.start_daemon()
+        await self.send_report(writer, MARINE_NMEA)
+        post, copy = await self.next_event(), await self.next_event()
+        self.assertEqual((post['kind'], copy['kind']), (1, 42))
+        self.assertEqual(copy['tags'], [['e', channel_id, self.settings['SHIRASU_RELAY_URLS'], 'root'], *post['tags']])
+        self.assertEqual((copy['content'], copy['created_at']), (post['content'], post['created_at']))
+        # DCR_NMEA is a training report: only its channel copy is sent.
+        await self.send_report(writer, DCR_NMEA)
+        drill = await self.next_event()
+        self.assertEqual(drill['kind'], 42)
+        self.assertIn(['t', '訓練'], drill['tags'])
+        await self.wait_for(
+            lambda: len(self.records()) == 3 and all(row['state'] == 'sent' for row in self.records()),
+            'channel ACK commits',
+        )
+        self.assertEqual([row['key'].endswith(':channel') for row in self.records()], [False, True, True])
+        self.assertEqual(len(self.relay.events), 3)
+
     async def test_relay_disconnect_before_ack_retries_the_same_signed_event(self):
         self.relay.mode = 'disconnect_once'
         writer = await self.start_daemon()

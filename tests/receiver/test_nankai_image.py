@@ -126,7 +126,7 @@ class NankaiImageTests(unittest.TestCase):
             missing = collector.due(180)
             self.assertEqual(missing.mode, 'missing')
             self.assertEqual(nankai_topic_entries(missing), ())
-            self.assertEqual(collector.complete(missing, '{}', 'missing-event', 180), 'queued')
+            self.assertEqual(collector.complete(missing, [(missing.key, '{}', 'missing-event')], 180), 'queued')
             collector.accept(self.reports[-1], 181)
             complete = collector.due(181)
             self.assertTrue(complete.update)

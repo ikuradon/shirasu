@@ -15,7 +15,7 @@ import azarashi
 from azarashi.reports.dcr import Typhoon
 
 from shirasu.common import DEFAULT_COLLECTION_WAIT_SECONDS, JST, finite_timestamp
-from shirasu.outbox import report_key
+from shirasu.outbox import check_events, report_key
 from shirasu.reports.publication import post_message, report_hashtags
 
 
@@ -452,11 +452,10 @@ class TyphoonCollector:
                 group['deadline'],
             )
 
-    def complete(self, batch, event_json, event_id, now):
-        """Commit the signed summary and close its raw points in one transaction."""
+    def complete(self, batch, events, now):
+        """Commit the signed summary (events as in outbox.check_events) and close its points in one transaction."""
         now = finite_timestamp(now)
-        if not all(isinstance(v, str) and v for v in (event_json, event_id)):
-            raise ValueError('A signed event and its ID are required')
+        events = check_events(batch.key, events)
         with self.connection:
             self._maintain(now)
             self.outbox.maintain_in_transaction(now)
@@ -472,7 +471,7 @@ class TyphoonCollector:
             if not existing and self.outbox.pending_count() - len(members) >= self.outbox.max_pending:
                 return 'full'
             if not existing:
-                self.outbox.insert_in_transaction(batch.key, event_json, event_id, now)
+                self.outbox.insert_events_in_transaction(events, now)
             self.connection.execute(
                 """
                 UPDATE typhoon_reports SET state = 'done'
@@ -492,7 +491,7 @@ class TyphoonCollector:
     def fail(self, batch, sign, now):
         """Give up a collection that cannot be summarized; post its new points one by one.
 
-        sign(row) returns (event_json, event_id), or None to drop a point.
+        sign(row) returns the events of its post (outbox.check_events), or None to drop a point.
         Points already in an earlier summary stay saved for deduplication, and
         later points of the issuance are posted singly (accept returns 'text').
         A saved point that no longer decodes is removed so backups still verify;
@@ -529,7 +528,7 @@ class TyphoonCollector:
                 if row['state'] == 'pending':
                     signed = sign(row)
                     if signed is not None:
-                        self.outbox.save_in_transaction(row['report_key'], *signed, now)
+                        self.outbox.save_in_transaction(row['report_key'], signed, now)
             self.connection.execute(
                 """
                 UPDATE typhoon_reports SET state = 'done' WHERE identity = ? AND group_key = ? AND state = 'pending'

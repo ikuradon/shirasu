@@ -20,13 +20,16 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = {'commit': 'a' * 40, 'working_tree': True}
 # SHA-256 of the sorted, newline-joined file paths in published candidate
 # manifests: flat schema 1 from images-v5-r1/r2, schema 3 from images-v5-r3 to r6,
-# schema 4 from images-v5-r7, schema 5 from images-v5-r8.
+# schema 4 from images-v5-r7, schema 5 from images-v5-r8, schema 6 from images-v5-r9.
 PUBLISHED_PATHS_SHA256 = {
     'flat': 'c14966a72d52e8008c2d425a55f4df011fca796184d2cdcb389a2d1da800dad2',
     3: '875c45e146ab1d2602ec2c0baa9e4136623dd548114fa1414b745ec35d7cc7a8',
     4: '8ae4987a31bf31b9a9828885d5bf8967f85f58c27705da2e8af0b78c63dc3948',
     5: 'e0f57b4c42009feaa3eee1b4b54221c95a2bcf59331d7c07f8fef9214b8b66e2',
+    6: 'f3b0e54d5bf9723364f7aa1f1b0c1ce2fa9898a150c88763244ed6319ccac04d',
 }
+# The generation profile of images-v5-r9 (schema 6).
+SCHEMA6_PROFILE_SHA256 = '7dc495fbd9a9bbc9ab1ccbcd290ecb144666e5bf840eab370c2a744cc749af5a'
 # The generation profile of every published release (schemas 1 to 5).
 PUBLISHED_PROFILE_SHA256 = '318bf4f070ca5e4eeb016592e1d7e5a7bde592c47b4e4e468d731474f448c305'
 
@@ -96,7 +99,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         result = candidate.verify_bundle(self.output)
         self.assertEqual(result['source'], SOURCE)
         self.assertEqual(
-            (result['schema_version'], result['candidate_version'], result['rollback_version']), (6, 'v5', 'v4')
+            (result['schema_version'], result['candidate_version'], result['rollback_version']), (7, 'v5', 'v4')
         )
         actual = {str(path.relative_to(self.output)) for path in self.output.rglob('*') if path.is_file()}
         self.assertEqual(actual, set(result['files']) | {candidate.MANIFEST_NAME})
@@ -299,7 +302,8 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
             self.assertNotIn('receiver/' + name, self.manifest()['files'])
         self.assertEqual(hashlib.sha256(candidate.SCHEMA5_PROFILE.encode()).hexdigest(), PUBLISHED_PROFILE_SHA256)
         self.assertEqual(candidate.candidate_profile(5), candidate.SCHEMA5_PROFILE)
-        self.assertEqual(candidate.candidate_profile(6), candidate.CANDIDATE_PROFILE)
+        self.assertEqual(candidate.candidate_profile(6), candidate.SCHEMA6_PROFILE)
+        self.assertEqual(hashlib.sha256(candidate.candidate_profile(6).encode()).hexdigest(), SCHEMA6_PROFILE_SHA256)
         # A new bundle cannot pass with the old profile, which has no v6.
         for package in ('images', 'receiver'):
             (self.output / package / 'shirasu/images/versions.py').write_text(candidate.SCHEMA5_PROFILE)
@@ -416,7 +420,8 @@ print(json.dumps({'topics': [p.supports_nankai_topic for p in publishers],
         original = self.manifest()
         for changed in (
             {'schema_version': True},
-            {'schema_version': 7},
+            {'schema_version': 8},
+            {'schema_version': 6},
             {'schema_version': 5},
             {'schema_version': 4},
             {'candidate_version': 'v6'},
@@ -457,6 +462,22 @@ class ReceiverFilesTests(unittest.TestCase):
         # A module left out imports in tests but not in the released image.
         modules = {path.relative_to(ROOT).as_posix() for path in (ROOT / 'shirasu').rglob('*.py')}
         self.assertEqual(modules - set(candidate.RECEIVER_FILES), set())
+
+    def test_published_schema_6_keeps_its_files(self):
+        # images-v5-r9, as published: the channel module came after it.
+        self.assertEqual(paths_sha256(candidate._names(schema_version=6)), PUBLISHED_PATHS_SHA256[6])
+        self.assertIn('receiver/shirasu/channel.py', candidate._names())
+        self.assertNotIn('receiver/shirasu/channel.py', candidate._names(schema_version=6))
+        # Frozen on their own: a later change to the current lists or profile leaves schema 6 as published.
+        with (
+            patch.object(candidate, 'RECEIVER_FILES', ('shirasu/later.py',)),
+            patch.object(candidate.images, 'FILES', ('image_service/later.py',)),
+            patch.object(candidate, 'CANDIDATE_PROFILE', 'changed'),
+        ):
+            self.assertEqual(paths_sha256(candidate._names(schema_version=6)), PUBLISHED_PATHS_SHA256[6])
+            self.assertEqual(
+                hashlib.sha256(candidate.candidate_profile(6).encode()).hexdigest(), SCHEMA6_PROFILE_SHA256
+            )
 
 
 if __name__ == '__main__':

@@ -84,7 +84,7 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
             return nankai.waiting_count(), typhoons.pending_count()
 
         def batch_post(collector, batch, kind, text, now):
-            result = collector.complete(batch, _PREVIEW_EVENT, 'offline-' + batch.key, now)
+            result = collector.complete(batch, [(batch.key, _PREVIEW_EVENT, 'offline-' + batch.key)], now)
             if result == 'duplicate':
                 # A conflicting Nankai page can start a fresh generation and
                 # then return to an already-published complete body. complete

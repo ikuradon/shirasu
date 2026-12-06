@@ -9,6 +9,7 @@ import azarashi
 
 from shirasu.common import JST, clean_text
 from shirasu.health import HEARTBEAT_STALE_SECONDS, delivery_error_active
+from shirasu.outbox import CHANNEL_SUFFIX
 
 
 STATES = {'pending': '送信待ち', 'sent': '送信済み', 'expired': '期限切れ', 'rejected': '拒否', 'corrupt': '破損'}
@@ -75,6 +76,18 @@ def _delivery_error(snapshot):
     return error if delivery_error_active(snapshot) else '解消済み: ' + error
 
 
+def _channel_rows(snapshot):
+    """The channel copies among the counts above (each count is of delivery events), when there are any."""
+    channel = snapshot.get('channel_counts') or {}
+    if not any(channel.values()):
+        return []
+    text = ' / '.join(f'{label} {channel.get(state, 0)}件' for state, label in STATE_LABELS)
+    return [('うちチャンネル', text)]
+
+
+STATE_LABELS = (('pending', '送信待ち'), ('expired', '期限切れ'), ('rejected', '拒否'))
+
+
 def format_status(snapshot, now):
     """Render a saved snapshot; never imply stale connections are current."""
     state = snapshot['status']
@@ -99,6 +112,7 @@ def format_status(snapshot, now):
         ('期限切れ', f'{counts.get("expired", 0)}件'),
         ('拒否', f'{counts.get("rejected", 0)}件'),
         ('破損', f'{counts.get("corrupt", 0)}件'),
+        *_channel_rows(snapshot),
         ('保存失敗', f'{state.get("dropped_full", 0)}件'),
         ('テキストのみで投稿', f'{state.get("text_fallbacks", 0)}件'),
         ('投稿できず破棄', f'{state.get("discarded_reports", 0)}件'),
@@ -141,12 +155,23 @@ def _report_description(record):
         return '不明', '不明'
 
 
+def _destination(record):
+    """Where the saved event goes: the NIP-28 channel (kind 42 copy) or the kind 1 post."""
+    return 'channel' if str(record.get('key', '')).endswith(CHANNEL_SUFFIX) else 'post'
+
+
+def _label(record):
+    label = record.get('report_label') or record['report_type']
+    return label + '（チャンネル）' if record.get('destination') == 'channel' else label
+
+
 def prepare_history(history):
     """Add report types and labels without exposing full signed events or mutating input."""
     records = []
     for original in history['events']:
         record = {name: value for name, value in original.items() if name != 'event_json'}
         record['report_type'], record['report_label'] = _report_description(original)
+        record['destination'] = _destination(original)
         records.append(record)
     return dict(history, events=records)
 
@@ -156,6 +181,7 @@ def prepare_event(detail):
     original = detail['event']
     record = {name: value for name, value in original.items() if name != 'event_json'}
     record['report_type'], record['report_label'] = _report_description(original)
+    record['destination'] = _destination(original)
     record['content'] = None
     record['content_error'] = None
     try:
@@ -218,7 +244,7 @@ def format_event(detail):
     record = detail['event']
     rows = [
         ('イベントID', record['event_id']),
-        ('通報種別', record.get('report_label') or record['report_type']),
+        ('通報種別', _label(record)),
         ('配送状態', STATES.get(record['state'], record['state'])),
         ('受信日時(JST)', _datetime(record['created_at'])),
         ('送信日時(JST)', '未送信' if record['sent_at'] is None else _datetime(record['sent_at'])),
@@ -251,7 +277,7 @@ def format_history(history):
     rows = [
         [
             _datetime(record['created_at']),
-            record.get('report_label') or record['report_type'],
+            _label(record),
             STATES.get(record['state'], record['state']),
             str(record['attempts']),
             str(record['event_id'])[:12],
