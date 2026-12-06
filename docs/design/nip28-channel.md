@@ -36,7 +36,7 @@
 kind 40 の `content`（`channel.channel_content`）:
 
 ```json
-{"name":"しらす","about":"みちびき（QZSS）の災危通報を受信して流す非公式のボットのチャンネル。通常の通報に加えて、訓練・試験の通報もここに流します。https://shirasu.yabu.me/","picture":"https://shirasu.yabu.me/icon-1024.png","relays":["wss://yabu.me"]}
+{"name":"しらす 災危通報","about":"みちびき（QZSS）の災危通報を受信して流す非公式のチャンネル。訓練・試験の通報も流します","picture":"https://shirasu.yabu.me/icon-1024.png","relays":["wss://yabu.me"]}
 ```
 
 - `relays` は `SHIRASU_RELAY_URLS` のうち、利用者情報・パス・クエリ・フラグメントのない ws/wss の URL だけ（秘密を出さない）。
@@ -108,7 +108,7 @@ Fumi さんの確認: kind 1 と 30078 は日本の IP から通る。kind 40・
 ## 8. 決めてほしいこと
 
 1. yabu.me の許可リストに kind 40・41・42 を入れてもらうか（入れてからチャンネルを作るのが安全）。
-2. kind 40 の `name`・`about` の文面。
+2. kind 40 の `name`・`about` の文面（2026-12-06 決定: 2章の文面）。
 3. kind 41 を今後出すか（今は出さない）。
 4. 版の分からない・一致しない DCX の A1=0 を、通常扱い（kind 1 にも出す）のままにするか（今の実装。`UNKNOWN_VERSION_DCX_TEST_IS_TRAINING`）。
 5. サイトの読み方（5章）でよいか（写しも `limit` に数えるので、1ページで読める通報が減る）。
