@@ -16,7 +16,7 @@ from azarashi.reports import dcr
 from shirasu import service as main
 from shirasu.outbox import report_key
 from shirasu.reports import tags as machine
-from shirasu.reports.publication import report_hashtags
+from shirasu.reports.tags import report_hashtags
 from tests.posting_helpers import display_tags, hashtag_tags, machine_tags
 from tests.qzqsm_samples import decode_reports, frames, manifest, reference_time
 from tests.receiver import test_main as service_helpers

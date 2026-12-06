@@ -6,7 +6,7 @@ inside a bulletin, attachment URL or raw NMEA record are not indexed.
 
 # Posts before 2026-12 ended with this notice; it is only read back now.
 LEGACY_ATTRIBUTION = '出典・利用条件：https://github.com/ikuradon/shirasu/blob/main/licenses/README.md'
-_DCR_TAGS = {
+DCR_TAGS = {
     'Typhoon': '台風',
     'Hypocenter': '地震',
     'SeismicIntensity': '地震',
@@ -20,28 +20,30 @@ _DCR_TAGS = {
     'Marine': '海上警報',
     'NankaiTroughEarthquake': '南海トラフ',
 }
-_DCX_TAGS = {'LAlert': 'Lアラート', 'JAlert': 'Jアラート', 'MTInfo': '自治体情報', 'OutsideJapan': '海外災害情報'}
-_DISPLAY_TAGS = {value.lower(): value for value in ('QZSS', *_DCR_TAGS.values(), *_DCX_TAGS.values(), '訓練')}
+DCX_TAGS = {'LAlert': 'Lアラート', 'JAlert': 'Jアラート', 'MTInfo': '自治体情報', 'OutsideJapan': '海外災害情報'}
+# Prefectures in JIS X 0401 order (1 = 北海道 ... 47 = 沖縄県), as the machine tag ISO-3166-2 JP-xx counts them.
+PREFECTURES = (
+    '北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県', '茨城県', '栃木県', '群馬県',
+    '埼玉県', '千葉県', '東京都', '神奈川県', '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県',
+    '岐阜県', '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県',
+    '鳥取県', '島根県', '岡山県', '広島県', '山口県', '徳島県', '香川県', '愛媛県', '高知県', '福岡県',
+    '佐賀県', '長崎県', '熊本県', '大分県', '宮崎県', '鹿児島県', '沖縄県',
+)  # fmt: skip
+NATIONWIDE = '全国'
+# A report naming more prefectures than this gets #全国 instead of the names. The one place to change it.
+MAX_PREFECTURE_HASHTAGS = 10
+_AREA_TAGS = (*PREFECTURES, NATIONWIDE)
+_DISPLAY_TAGS = {
+    value.lower(): value for value in ('QZSS', *DCR_TAGS.values(), *DCX_TAGS.values(), '訓練', *_AREA_TAGS)
+}
 
 
-def report_hashtags(report):
-    """Choose a report-family tag without inferring a hazard from free text."""
-    # Footer inspection does not need the decoder in image/release packages.
-    from azarashi.reports import dcr, dcx
-
-    kind = type(report)
-    dcr_tags = {getattr(dcr, name): label for name, label in _DCR_TAGS.items()}
-    dcx_tags = {getattr(dcx, name): label for name, label in _DCX_TAGS.items()}
-    if isinstance(report, dcr.Base):
-        training = type(report.report_classification_no) is int and report.report_classification_no == 7
-        label = dcr_tags.get(kind)
-        return ('QZSS',) + ((label,) if label else ()) + (('訓練',) if training else ())
-    if kind in dcx_tags:
-        camf = report.camf
-        known_version = type(camf.vn) is int and camf.vn in (0, 1) and report.dcx_version == camf.vn
-        training = known_version and type(camf.a1) is int and camf.a1 == 0
-        return ('QZSS', dcx_tags[kind]) + (('訓練',) if training else ())
-    return ('QZSS',)
+def area_hashtags(prefectures):
+    """Prefecture names in JIS order for JIS prefecture numbers, or #全国 above MAX_PREFECTURE_HASHTAGS."""
+    numbers = sorted({number for number in prefectures if type(number) is int and 1 <= number <= len(PREFECTURES)})
+    if len(numbers) > MAX_PREFECTURE_HASHTAGS:
+        return (NATIONWIDE,)
+    return tuple(PREFECTURES[number - 1] for number in numbers)
 
 
 def _hashtags(values):
@@ -52,13 +54,20 @@ def _hashtags(values):
         canonical = _DISPLAY_TAGS[value.lower()]
         if canonical not in result:
             result.append(canonical)
-    if result and (
-        result[0] != 'QZSS'
-        or len(result) > 3
-        or ('訓練' in result and result[-1] != '訓練')
-        or len([value for value in result if value not in ('QZSS', '訓練')]) > 1
-    ):
-        raise ValueError('Use QZSS, at most one report type, and an optional training tag')
+    if result:
+        kinds = [value for value in result if value not in ('QZSS', '訓練') and value not in _AREA_TAGS]
+        areas = [value for value in result if value in _AREA_TAGS]
+        training = [value for value in result if value == '訓練']
+        numbers = [PREFECTURES.index(value) for value in areas if value != NATIONWIDE]
+        # QZSS, at most one report type, its areas (#全国 alone, or prefectures in JIS order), then #訓練.
+        # The count is not limited here: a post written under another MAX_PREFECTURE_HASHTAGS stays readable.
+        if (
+            result != ['QZSS', *kinds, *areas, *training]
+            or len(kinds) > 1
+            or (NATIONWIDE in areas and len(areas) > 1)
+            or numbers != sorted(numbers)
+        ):
+            raise ValueError('Use QZSS, at most one report type, its areas in JIS order, and an optional training tag')
     return tuple(result)
 
 

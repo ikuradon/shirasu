@@ -63,8 +63,8 @@ from shirasu.outbox import (
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
 from shirasu.reports.nankai import NankaiCollector, late_page_message, nankai_page_message, nankai_summary
-from shirasu.reports.publication import message_hashtags, post_message, report_hashtags
-from shirasu.reports.tags import nankai_tags, report_tags
+from shirasu.reports.publication import message_hashtags, post_message
+from shirasu.reports.tags import nankai_tags, report_hashtags, report_tags
 from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 from shirasu.status_event import STATUS_IDENTIFIER, STATUS_KIND, StatusPublisher, receiver_version
 

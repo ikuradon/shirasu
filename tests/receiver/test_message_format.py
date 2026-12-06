@@ -14,7 +14,7 @@ from azarashi.reports import dcr, dcx
 from shirasu.reports import dcx_ja as ja
 from shirasu.reports.dcx_text import dcx_text
 from shirasu.reports.format import post_message, report_message
-from shirasu.reports.publication import report_hashtags
+from shirasu.reports.tags import report_hashtags
 from tests.qzqsm_samples import decode_reports, manifest
 from tests.receiver.test_dcx_instructions import evacuation_report, mtinfo_report
 

@@ -17,8 +17,9 @@ import math
 from azarashi.definitions.qzss.dcx.ex1_target_area_code import ex1_target_area_code_ja
 from azarashi.reports import dcr, dcx
 
+from shirasu.channel import is_training_report
 from shirasu.outbox import report_key
-from shirasu.reports.publication import report_hashtags
+from shirasu.reports.publication import DCR_TAGS, DCX_TAGS, area_hashtags
 
 
 SCHEMA = '1'
@@ -409,10 +410,35 @@ def report_tags(reports):
             _dcx(tags, report, report_key(report))
         else:
             raise ValueError('Unsupported report for machine tags')
-        # The same rule as the #訓練 hashtag.
-        if '訓練' in report_hashtags(report):
+        if is_training_report(report):
             tags.label(FLAG, 'training')
     return bounded(tags)
+
+
+def report_prefectures(report):
+    """The JIS prefecture numbers the machine tags name for one report (labels ``ISO-3166-2``: ``JP-xx``)."""
+    tags = _Tags()
+    if isinstance(report, dcr.Base):
+        _dcr(tags, report, report_key(report))
+    elif type(report) in DCX_TYPES:
+        _dcx(tags, report, report_key(report))
+    else:
+        raise ValueError('Unsupported report for machine tags')
+    return sorted(int(value.removeprefix('JP-')) for value in tags.labels.get(PREFECTURE, ()))
+
+
+def report_hashtags(report):
+    """The footer hashtags: QZSS, the report family, its prefectures, and 訓練; never an inferred hazard."""
+    dcr_labels = {getattr(dcr, name): label for name, label in DCR_TAGS.items()}
+    dcx_labels = {getattr(dcx, name): label for name, label in DCX_TAGS.items()}
+    label = dcr_labels.get(type(report)) if isinstance(report, dcr.Base) else dcx_labels.get(type(report))
+    if label is None:
+        return ('QZSS', *(('訓練',) if is_training_report(report) else ()))
+    try:
+        areas = area_hashtags(report_prefectures(report))
+    except ValueError:
+        areas = ()  # Areas the machine tags cannot read are left out; a hashtag is never a reason not to post.
+    return ('QZSS', label, *areas, *(('訓練',) if is_training_report(report) else ()))
 
 
 def nankai_tags(issuance, report_keys):

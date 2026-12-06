@@ -6,7 +6,8 @@ from shirasu.common import JST
 from shirasu.reports import dcx_ja as ja
 from shirasu.reports.dcx import MtInfoEvacuationError, is_evacuation_destination, mtinfo_evacuation
 from shirasu.reports.dcx_text import dcx_body, dcx_header, dcx_text
-from shirasu.reports.publication import post_message, report_hashtags
+from shirasu.reports.publication import post_message
+from shirasu.reports.tags import report_hashtags
 
 
 def report_header(report, title):

@@ -74,7 +74,8 @@ const LEGACY_ATTRIBUTION = /^出典・利用条件：/;
 /** A bot post (kind 1, or a training post of the channel: isPost; already verified) as the page shows it. */
 export function parse(e) {
   const ts = e.tags.filter((t) => t[0] === 't').map((t) => String(t[1] ?? ''));
-  const type = ts.find((t) => t !== 'qzss' && t !== '訓練') || '';
+  // The family is the one `t` tag of the fixed vocabulary; the area and 訓練 tags around it are not.
+  const type = ts.find((t) => TYPES.includes(t)) || '';
   const imeta = e.tags.find((t) => t[0] === 'imeta');
   const im = {};
   if (imeta) {

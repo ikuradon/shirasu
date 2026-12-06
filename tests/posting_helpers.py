@@ -1,6 +1,7 @@
 """Shared expectations for signed post metadata and formatter suffixes."""
 
-from shirasu.reports.publication import message_hashtags, report_hashtags
+from shirasu.reports.publication import message_hashtags
+from shirasu.reports.tags import report_hashtags
 
 
 def hashtag_tags(event):
