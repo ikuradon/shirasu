@@ -146,21 +146,14 @@ class MarineBatch:
     update: bool
     created_at: float
     deadline: float
+    # The entries for the image, or none when they would show a pair the post does not list.
+    # Decided in due() from the stored pairs, without decoding: a damaged message fails only the summary.
+    image_entries: tuple[tuple[str, int], ...] = ()
 
     def row_pairs(self, row):
         """The listed pairs one saved message of the round holds, for posting it on its own."""
         listed = set(self.pairs)
         return tuple(pair for pair in _row_pairs(row) if pair in listed)
-
-    @property
-    def image_entries(self):
-        """The entries for the image, or none when they would show a pair the post does not list."""
-        held = {pair for nmea, ms in self.entries for pair in self._entry_pairs(nmea, ms)}
-        return self.entries if held == set(self.pairs) else ()
-
-    @staticmethod
-    def _entry_pairs(nmea, ms):
-        return marine_pairs(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC)))
 
     @property
     def reports(self):
@@ -438,7 +431,7 @@ class MarineCollector:
             ON CONFLICT(identity,group_key) DO UPDATE SET
                 opened_at = COALESCE(opened_at, excluded.opened_at),
                 deadline = MAX(COALESCE(opened_at, excluded.opened_at), MIN(
-                    COALESCE(opened_at, excluded.opened_at) + ?, MAX(last_seen, excluded.last_seen) + ?
+                    COALESCE(opened_at, excluded.opened_at) + ?, excluded.last_seen + ?
                 )),
                 last_seen = MAX(last_seen, excluded.last_seen)
         """,
@@ -520,16 +513,20 @@ class MarineCollector:
                         + ':'.join(sorted(row['report_key'] for row in rows))
                     ).encode()
                 ).hexdigest()
+                members = [row for row in pending if listed.intersection(_row_pairs(row))]
+                entries = tuple((row['nmea'], row['received_ms']) for row in members)
+                held = {pair for row in members for pair in _row_pairs(row)}
                 return MarineBatch(
                     key,
                     group['group_key'],
                     tuple(row['report_key'] for row in pending),
-                    tuple((row['nmea'], row['received_ms']) for row in pending if listed.intersection(_row_pairs(row))),
+                    entries,
                     shown,
                     int(group['stream_key']),
                     bool(group['batches']),
                     min(row['created_at'] for row in pending),
                     group['deadline'],
+                    entries if held == listed else (),
                 )
 
     def complete(self, batch, events, now):

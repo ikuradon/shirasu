@@ -412,8 +412,9 @@ class MarineCollectorTests(unittest.TestCase):
         box, collector = self.open(wait=30)
         collector.accept(frame(0), 100)
         collector.accept(frame(1), 10)  # The clock went back 90 s.
-        batch = collector.due(130)
-        self.assertEqual(batch.deadline, 130)
+        # Due at the wait after the new message, but never before the round opened.
+        self.assertIsNone(collector.due(99))
+        self.assertEqual(collector.due(100).deadline, 100)
         validate_storage(box.connection)
 
     def test_collected_messages_never_expire_before_they_are_posted(self):
@@ -666,6 +667,34 @@ class MarineServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(marine_areas(alone), {('21', '2000')})
         self.assertEqual(image_tags(alone), [])  # Its message also holds a collected pair.
         self.assertEqual(self.service.accept(frame(0, slots((21, 2000)), at=41)), 'duplicate')
+
+    async def test_a_stored_message_that_no_longer_decodes_falls_back_without_stopping_posting(self):
+        await self.receive_all(range(3))  # 5110 / 5110+5120 / 5120
+        # Damage the middle message as stored: the decoder rejects it from now on.
+        with self.outbox.connection:
+            self.outbox.connection.execute(
+                'UPDATE marine_reports SET nmea = ? WHERE nmea = ?', (FRAMES[1][:-2] + '00', FRAMES[1])
+            )
+        self.clock.now = 1000
+        events = await self.sent()  # No exception escapes publish_one.
+        # Its valid siblings are posted one by one, and its pairs with them.
+        self.assertEqual([event.content() for event in events], [main.report_message(frame(i)) for i in (0, 2)])
+        self.assertEqual(image_tags(events[0]), [])
+        self.assertEqual(self.outbox.connection.execute('SELECT COUNT(*) FROM marine_reports').fetchone()[0], 2)
+        # A restart does not fail on it again, and other reports keep posting.
+        self.open()
+        self.clock.now = 1100
+        self.assertEqual(await self.sent(), [])
+        weather = azarashi.decode(WEATHER_NMEA, timestamp=datetime(2026, 11, 8, tzinfo=UTC))
+        self.assertEqual(self.service.accept(weather), 'queued')
+        self.assertEqual(len(await self.sent()), 1)
+        # A later message of that issuance with a new pair is posted on its own.
+        self.assertEqual(self.service.accept(frame(3, at=1200)), 'queued')
+        (later,) = await self.sent()
+        self.assertIn('・女島南西海上', later.content())
+        verify_backup_copy = Path(self.directory.name) / 'after.sqlite3'
+        create_backup(self.path, verify_backup_copy)
+        verify_backup(verify_backup_copy)
 
     async def test_backups_verify_with_a_collection_in_progress(self):
         await self.receive_all(range(2))
