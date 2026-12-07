@@ -679,10 +679,17 @@ class Service:
                 include_image = False
             elif result != 'immediate':
                 return self._collected(result)
+        return self._post_alone(report, page, include_image, now)
+
+    def _post_alone(self, report, page, include_image, now):
         event = self._report_event(report, page, include_image)
         if event is None:
             return 'failed'
-        return self._enqueue(report, report_key(report), event, now)
+        result = self._enqueue(report, report_key(report), event, now)
+        if not page and result == 'queued' and isinstance(report, dcr.Marine):
+            # A message of a collected issuance posted on its own: its pairs are posted now.
+            self.marine.posted_alone(report, now)
+        return result
 
     def _collected(self, result):
         """Act on a collector's answer for a report it kept (or refused as full)."""
@@ -804,7 +811,7 @@ class Service:
                 self.marine,
                 batch,
                 lambda: marine_summary(batch),
-                # The image shows every message of the post: the whole issuance, or an addendum's messages.
+                # The image and machine tags come from the messages that hold a listed pair, whole.
                 batch.entries,
                 lambda row: self._text(_saved_report(row)),
                 'marine',

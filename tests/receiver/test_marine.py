@@ -59,8 +59,12 @@ EXPECTED_TEXT = (
 # Encoded fields (bit offset, width, value) of a DCR marine message.
 TRAINING = (14, 3, 7)
 CORRECTION = (41, 2, 1)
-CANCELLATION = (41, 2, 2)
 MINUTE = 35
+
+
+def minute(value):
+    """Another issue time of the same day (as another office's issuance would have)."""
+    return (MINUTE, 6, value)
 
 
 def slots(*pairs):
@@ -184,66 +188,137 @@ class MarineCollectorTests(unittest.TestCase):
         first = self.complete(collector, 160)
         late = frame(0, slots((11, 5110), (20, 5120)), at=600)
         self.assertEqual(collector.accept(late, 600), 'buffered')
-        # Messages of the addendum with only posted pairs join it.
+        # A message with only posted pairs adds nothing to the addendum.
         covered = frame(1, slots((11, 5130), (11, 5120)), at=620)
-        self.assertEqual(collector.accept(covered, 620), 'buffered')
-        batch = collector.due(620 + DEFAULT_MARINE_WAIT_SECONDS)
+        self.assertEqual(collector.accept(covered, 620), 'duplicate')
+        batch = collector.due(600 + DEFAULT_MARINE_WAIT_SECONDS)
         self.assertTrue(batch.update)
         self.assertNotEqual(batch.key, first.key)
-        self.assertEqual(batch.entries, ((late.nmea, RECEIVED_MS + 600_000), (covered.nmea, RECEIVED_MS + 620_000)))
+        self.assertEqual(batch.entries, ((late.nmea, RECEIVED_MS + 600_000),))
+        self.assertEqual(batch.pairs, ((20, 5120),))
         text = marine_summary(batch)
         self.assertEqual(
             body_lines(text)[:6],
             [
                 '【追加】【海上警報】発表（通常）',
                 '発表時刻：12月7日 11:35 JST',
-                '同じ発表のうち、先の投稿になかった警報・海域です。',
+                '同じ発表のうち、先の投稿になかった警報・解除と海域です。',
                 '',
                 '■ 海上風警報',
                 '・長崎西海上',
             ],
         )
         self.assertEqual(sum(line.startswith('・') for line in body_lines(text)), 1)
-        self.assertEqual(text.partition('\n---\n')[2].splitlines(), ['NMEA: ' + late.nmea, 'NMEA: ' + covered.nmea])
+        self.assertEqual(text.partition('\n---\n')[2].splitlines(), ['NMEA: ' + late.nmea])
         self.complete(collector, 680, 'addendum')
         self.assertEqual(box.pending_count(), 2)
         validate_storage(box.connection)
 
-    def test_a_correction_supersedes_the_collected_issue_and_later_issue_messages(self):
+    def test_a_correction_supersedes_only_the_regions_it_names(self):
         box, collector = self.open()
-        collector.accept(frame(0), 0)
-        collector.accept(frame(1), 20)
-        corrected = frame(2, (CORRECTION,))
+        collector.accept(frame(0), 0)  # 濃霧 5110
+        collector.accept(frame(1), 20)  # 濃霧 5110, 5120
+        corrected = frame(2, (CORRECTION,))  # 濃霧 5120, corrected
         self.assertEqual(collector.accept(corrected, 40), 'buffered')
-        self.assertEqual(collector.accept(frame(3), 60), 'duplicate')  # The issue is obsolete now.
-        batch = collector.due(100)
-        self.assertEqual(batch.entries, ((corrected.nmea, RECEIVED_MS + 40_000),))
-        self.assertTrue(body_lines(marine_summary(batch))[0].startswith('【海上警報】訂正'))
-        self.assertIsNone(collector.due(10_000) if self.complete(collector, 100) else None)
+        # A later issue message of another region is still collected and posted.
+        self.assertEqual(collector.accept(frame(3), 60), 'buffered')  # 濃霧 5130
+        # One whose only region the correction names is not.
+        self.assertEqual(collector.accept(frame(0, slots((20, 5120)), at=61), 61), 'duplicate')
+        correction = self.complete(collector, 100)
+        self.assertEqual(correction.entries, ((corrected.nmea, RECEIVED_MS + 40_000),))
+        self.assertTrue(body_lines(marine_summary(correction))[0].startswith('【海上警報】訂正'))
+        issue = collector.due(120)
+        self.assertEqual(issue.pairs, ((11, 5110), (11, 5130)))
+        self.assertEqual(issue.entries, tuple((FRAMES[i], RECEIVED_MS + 20_000 * i) for i in (0, 1, 3)))
+        self.assertEqual(
+            [line for line in body_lines(marine_summary(issue)) if line.startswith('・')],
+            ['・済州島西海上', '・女島南西海上'],
+        )
+        self.complete(collector, 120, 'issue')
+        self.assertEqual(box.pending_count(), 2)
         validate_storage(box.connection)
 
-    def test_a_cancellation_after_the_post_is_posted_and_suppresses_late_issue_messages(self):
-        box, collector = self.open()
-        for index in range(6):
-            collector.accept(frame(index), 20 * index)
-        self.complete(collector, 160)
-        cancel = frame(0, (CANCELLATION,), at=300)
-        self.assertEqual(collector.accept(cancel, 300), 'buffered')
-        batch = collector.due(360)
-        self.assertEqual(body_lines(marine_summary(batch))[0], '【取消】海上警報（通常）')
-        self.complete(collector, 360, 'cancel')
-        self.assertEqual(collector.accept(frame(0, slots((10, 1010)), at=400), 400), 'duplicate')
-        self.assertEqual(box.pending_count(), 2)
-
-    def test_a_newer_issuance_makes_late_messages_of_the_older_one_obsolete(self):
+    def test_a_newer_issuance_supersedes_only_late_older_pairs_of_its_regions(self):
         _, collector = self.open()
         collector.accept(frame(0), 0)
         self.complete(collector, 60)
-        newer = frame(0, ((MINUTE, 6, 36),), at=3600)
-        self.assertEqual(collector.accept(newer, 3600), 'buffered')
-        self.assertEqual(collector.accept(frame(5, at=3601), 3601), 'duplicate')
-        batch = collector.due(3660)
-        self.assertEqual(batch.entries, ((newer.nmea, RECEIVED_MS + 3_600_000),))
+        newer = frame(0, (minute(36),), at=3000)  # 濃霧 5110 at 11:36
+        self.assertEqual(collector.accept(newer, 3000), 'buffered')
+        self.assertEqual(collector.accept(frame(5, at=3001), 3001), 'duplicate')  # 風 5110 of 11:35
+        self.assertEqual(collector.accept(frame(3, at=3002), 3002), 'buffered')  # 濃霧 5130 of 11:35
+        self.assertEqual(self.complete(collector, 3060).entries, ((newer.nmea, RECEIVED_MS + 3_000_000),))
+        late = self.complete(collector, 3062, 'late')
+        self.assertEqual((late.update, late.pairs), (True, ((11, 5130),)))
+
+    def test_interleaved_issuances_of_other_offices_lose_no_pair(self):
+        box, collector = self.open()
+        # Two offices' issuances, a minute apart, for other regions, arrive interleaved.
+        west = [frame(index) for index in range(3)]  # 11:35: 5110, 5120
+        east = [
+            frame(0, (minute(36), *slots(*pairs)), at=index)
+            for index, pairs in enumerate((((21, 1010), (21, 1020)), ((11, 1030),), ((0, 1040),)))
+        ]
+        for step, message in enumerate((west[0], east[0], west[1], east[1], west[2], east[2])):
+            self.assertEqual(collector.accept(message, step), 'buffered')
+        box.close()
+        box, collector = self.open()  # A restart in between loses nothing either.
+        first, second = self.complete(collector, 70, 'west'), self.complete(collector, 70, 'east')
+        self.assertEqual(first.pairs, ((11, 5110), (11, 5120)))
+        self.assertEqual(second.pairs, ((21, 1010), (21, 1020), (11, 1030), (0, 1040)))
+        self.assertEqual(len(first.entries) + len(second.entries), 6)
+        self.assertEqual(collector.pending_count(), 0)
+        validate_storage(box.connection)
+
+    def test_a_clear_is_shown_apart_from_the_warnings(self):
+        _, collector = self.open()
+        for index in range(6):
+            collector.accept(frame(index), 20 * index)
+        self.complete(collector, 160)
+        # The next issuance clears 済州島西海上 (Dw=0) and keeps 長崎西海上.
+        clear = frame(0, (minute(40), *slots((11, 5120), (0, 5110))), at=600)
+        self.assertEqual(clear.marine_warning_codes[:2], ['海上濃霧警報', '海上警報解除'])
+        self.assertEqual(collector.accept(clear, 600), 'buffered')
+        # A late message of the older issuance for the cleared region is not posted.
+        self.assertEqual(collector.accept(frame(5, at=601), 601), 'duplicate')
+        batch = self.complete(collector, 700)
+        self.assertEqual(
+            body_lines(marine_summary(batch))[2:-2],
+            ['', '■ 海上濃霧警報', '・長崎西海上', '', '■ 海上警報解除', '・済州島西海上'],
+        )
+
+    def test_a_clear_replaces_an_earlier_warning_of_its_region_in_the_same_issuance(self):
+        _, collector = self.open()
+        collector.accept(frame(0, slots((0, 5130), (11, 5110)), at=0), 0)
+        collector.accept(frame(0, slots((21, 5120), (21, 5130)), at=1), 1)
+        collector.accept(frame(0, slots((0, 5120)), at=2), 2)
+        batch = collector.due(62)
+        # 5120: warned, then cleared → only the clear. 5130: cleared, then warned → only the warning.
+        self.assertEqual(batch.pairs, ((11, 5110), (21, 5130), (0, 5120)))
+        self.assertEqual(
+            body_lines(marine_summary(batch))[2:-2],
+            [
+                *('', '■ 海上濃霧警報', '・済州島西海上'),
+                *('', '■ 海上強風警報', '・女島南西海上'),
+                *('', '■ 海上警報解除', '・長崎西海上'),
+            ],
+        )
+
+    def test_a_round_wholly_superseded_closes_without_a_post(self):
+        _, collector = self.open()
+        collector.accept(frame(0), 0)
+        collector.accept(frame(0, (minute(36),), at=1), 1)
+        # The 11:35 round is due first, but 11:36 names its only region: it closes unposted.
+        self.assertIsNone(collector.due(60))
+        self.assertEqual(collector.pending_count(), 1)
+        newer = self.complete(collector, 61)
+        self.assertEqual(newer.entries, ((mutated(FRAMES[0], (minute(36),)), RECEIVED_MS + 1000),))
+        self.assertIsNone(collector.due(1000))
+        self.assertEqual(collector.pending_count(), 0)
+
+    def test_the_cancellation_information_type_is_not_a_marine_issuance(self):
+        _, collector = self.open()
+        # Information type 2 is not defined for marine warnings: posted as received.
+        self.assertEqual(collector.accept(frame(0, ((41, 2, 2),)), 0), 'immediate')
 
     def test_a_training_issuance_is_collected_apart_from_the_regular_one(self):
         _, collector = self.open()
@@ -272,7 +347,12 @@ class MarineCollectorTests(unittest.TestCase):
         for index in range(MAX_BATCH_REPORTS):
             self.assertEqual(collector.accept(frame(0, slots((21, 1000 + index)), at=index), index), 'buffered')
         self.assertEqual(collector.accept(frame(0, slots((21, 1000)), at=40), 40), 'duplicate')
-        self.assertEqual(collector.accept(frame(0, slots((21, 2000)), at=41), 41), 'immediate')
+        alone = frame(0, slots((21, 2000)), at=41)
+        self.assertEqual(collector.accept(alone, 41), 'immediate')
+        # Once posted on its own, its pairs are known: another message with them is not posted again.
+        collector.posted_alone(alone, 41)
+        self.assertEqual(collector.accept(frame(0, slots((21, 2000), (21, 1000)), at=42), 42), 'duplicate')
+        self.assertEqual(len(collector.due(1000).entries), MAX_BATCH_REPORTS)
 
     def test_messages_that_are_not_collected_are_left_to_the_caller(self):
         _, collector = self.open()
@@ -290,15 +370,28 @@ class MarineCollectorTests(unittest.TestCase):
         box.max_age_seconds = 60
         with self.assertRaises(ValueError):
             MarineCollector(box, 60)
-        # A short delivery lifetime: the round closes at the wait, before its messages expire.
-        self.assertEqual(MarineCollector(box, 30).limit_seconds, 30)
+        # A short delivery lifetime does not shorten the round: collected messages do not expire.
+        self.assertEqual(MarineCollector(box, 30).limit_seconds, MAX_COLLECTION_SECONDS)
 
-    def test_pending_messages_expire_with_the_delivery_lifetime(self):
-        box, collector = self.open(max_age_seconds=3600)
+    def test_the_deadline_is_the_wait_after_the_last_message_and_inclusive(self):
+        _, collector = self.open(wait=30)
         collector.accept(frame(0), 0)
-        collector.maintain(3600)
-        self.assertEqual(collector.pending_count(), 0)
-        self.assertIsNone(collector.due(3600))
+        collector.accept(frame(1), 25)
+        self.assertIsNone(collector.due(54.999))
+        self.assertEqual(collector.due(55).deadline, 55)
+
+    def test_collected_messages_never_expire_before_they_are_posted(self):
+        box, collector = self.open(wait=60, max_age_seconds=120)
+        for index in range(6):
+            collector.accept(frame(index), 20 * index)
+        box.close()
+        # Stopped long past the deadline and the delivery lifetime: posted on restart.
+        box, collector = self.open(wait=60, max_age_seconds=120)
+        collector.maintain(10_000)
+        self.assertEqual(collector.pending_count(), 6)
+        batch = collector.due(10_000)
+        self.assertEqual(marine_summary(batch), EXPECTED_TEXT)
+        self.complete(collector, 10_000)
         validate_storage(box.connection)
 
     def test_a_backup_copy_holds_the_collection_and_can_resume(self):
@@ -321,10 +414,14 @@ class MarineCollectorTests(unittest.TestCase):
         for statement in (
             "UPDATE marine_reports SET nmea = 'invalid'",
             "UPDATE marine_reports SET report_key = 'incorrect'",
+            "UPDATE marine_reports SET pairs = '[[11,5120]]'",
+            'UPDATE marine_groups SET deadline = opened_at + 301',
+            'UPDATE marine_groups SET deadline = opened_at - 1',
+            'UPDATE marine_groups SET information_type = 2',
             'UPDATE marine_groups SET deadline = NULL',
             'UPDATE marine_groups SET opened_at = NULL',
             "UPDATE marine_groups SET stream_key = '7'",
-            "UPDATE marine_groups SET state = 'superseded'",
+            "UPDATE marine_reports SET state = 'done'",
             'UPDATE marine_groups SET batches = -1',
             "UPDATE metadata SET value = '9' WHERE name = 'marine_schema_version'",
             'DROP TABLE marine_reports',
@@ -455,11 +552,15 @@ class MarineServiceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main, 'marine_summary', side_effect=ValueError('broken')):
             events = await self.sent()
         self.assertEqual([event.content() for event in events], [main.report_message(frame(i)) for i in range(2)])
-        # Later messages of that issuance are posted on their own, without an image.
-        self.assertEqual(self.service.accept(frame(2, at=1001)), 'queued')
+        # Later messages of that issuance with a new pair are posted on their own, without an image.
+        self.assertEqual(self.service.accept(frame(2, at=1001)), 'duplicate')  # Its pair was posted.
+        self.assertEqual(self.service.accept(frame(3, at=1002)), 'queued')
         (event,) = await self.sent()
         self.assertEqual(image_tags(event), [])
         self.assertEqual(sum(line.startswith('・') for line in event.content().splitlines()), 1)
+        # Its pair is known now: the same pair in another message is not posted again.
+        self.assertEqual(self.service.accept(frame(0, slots((11, 5130), (11, 5110)), at=1003)), 'duplicate')
+        self.assertEqual(await self.sent(), [])
 
     async def test_backups_verify_with_a_collection_in_progress(self):
         await self.receive_all(range(2))

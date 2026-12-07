@@ -177,6 +177,8 @@ def plan_posts(records, *, nankai_topics=False):
                 text = report_message(report)
                 key = report_key(report)
                 result = box.enqueue(key, _PREVIEW_EVENT, 'offline-' + key, 0)
+                if result == 'queued' and marine is not None and isinstance(report, dcr.Marine):
+                    marine.posted_alone(report, 0)
                 if result == 'queued':
                     entries = ((report.nmea, round(report.timestamp.timestamp() * 1000)),)
                     enabled = not isinstance(report, dcr.NankaiTroughEarthquake) and _image_eligible(entries)

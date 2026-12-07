@@ -197,6 +197,8 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
                 elif result == 'immediate':
                     text, key = report_message(report), report_key(report)
                     result = box.enqueue(key, _PREVIEW_EVENT, 'offline-' + key, now)
+                    if result == 'queued' and isinstance(report, dcr.Marine):
+                        marine.posted_alone(report, now)
                     if result == 'queued':
                         entries = ((report.nmea, round(report.timestamp.timestamp() * 1000)),)
                         enabled = not isinstance(report, dcr.NankaiTroughEarthquake) and _image_eligible(entries)
