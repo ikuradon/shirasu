@@ -18,7 +18,7 @@ from shirasu.channel import Channel
 from shirasu.images.protocol import parse_path
 from shirasu.images.publication import ImagePublisher
 from shirasu.outbox import Outbox, read_status, report_key
-from shirasu.reports.format import marine_pairs
+from shirasu.reports.format import marine_pairs, report_message
 from shirasu.reports.marine import (
     DEFAULT_MARINE_WAIT_SECONDS,
     MAX_BATCH_REPORTS,
@@ -86,6 +86,15 @@ def frame(index=0, changes=(), at=None):
 
 def body_lines(text):
     return text.partition('\n---\n')[0].splitlines()
+
+
+def marine_areas(event):
+    """The (warning, region) pairs of an event's marine area tags."""
+    return {(tag[2], code) for tag in machine_tags(event) if tag[:2] == ['area', 'marine'] for code in tag[3:]}
+
+
+def region_name(code):
+    return frame(0, slots((21, code))).marine_forecast_regions[0]
 
 
 class MarineCollectorTests(unittest.TestCase):
@@ -286,22 +295,40 @@ class MarineCollectorTests(unittest.TestCase):
             ['', '■ 海上濃霧警報', '・長崎西海上', '', '■ 海上警報解除', '・済州島西海上'],
         )
 
-    def test_a_clear_replaces_an_earlier_warning_of_its_region_in_the_same_issuance(self):
-        _, collector = self.open()
-        collector.accept(frame(0, slots((0, 5130), (11, 5110)), at=0), 0)
-        collector.accept(frame(0, slots((21, 5120), (21, 5130)), at=1), 1)
-        collector.accept(frame(0, slots((0, 5120)), at=2), 2)
-        batch = collector.due(62)
-        # 5120: warned, then cleared → only the clear. 5130: cleared, then warned → only the warning.
-        self.assertEqual(batch.pairs, ((11, 5110), (21, 5130), (0, 5120)))
+    def test_a_warning_and_a_clear_of_one_region_in_one_issuance_are_both_listed_in_any_order(self):
+        # Nothing tells which of two messages of one issuance is newer: both are shown.
+        expected = ['', '■ 海上濃霧警報', '・済州島西海上', '', '■ 海上警報解除', '・済州島西海上']
+        for order in (((11, 5110), (0, 5110)), ((0, 5110), (11, 5110))):
+            with self.subTest(order=order):
+                self.path.unlink(missing_ok=True)
+                box, collector = self.open()
+                for step, pair in enumerate(order):
+                    collector.accept(frame(0, slots(pair), at=step), step)
+                batch = self.complete(collector, 61)
+                self.assertEqual(set(batch.pairs), {(11, 5110), (0, 5110)})
+                self.assertEqual(body_lines(marine_summary(batch))[2:-2], expected)
+                box.close()
+
+    def test_a_warning_and_a_clear_of_one_region_in_one_message_are_both_listed(self):
+        message = frame(0, slots((0, 5110), (11, 5110)))
         self.assertEqual(
-            body_lines(marine_summary(batch))[2:-2],
-            [
-                *('', '■ 海上濃霧警報', '・済州島西海上'),
-                *('', '■ 海上強風警報', '・女島南西海上'),
-                *('', '■ 海上警報解除', '・長崎西海上'),
-            ],
+            body_lines(report_message(message))[2:-2],
+            ['', '■ 海上濃霧警報', '・済州島西海上', '', '■ 海上警報解除', '・済州島西海上'],
         )
+
+    def test_a_pair_left_out_of_a_post_is_not_counted_as_posted(self):
+        _, collector = self.open()
+        # 11:35 濃霧 5110 and 5130 in one message; 11:36 names 5110 first and is posted.
+        collector.accept(frame(0, slots((11, 5110), (11, 5130)), at=0), 0)
+        collector.accept(frame(0, (minute(36), *slots((0, 5110))), at=1), 1)
+        older = self.complete(collector, 60, 'older')
+        self.assertEqual(older.pairs, ((11, 5130),))
+        self.assertEqual(older.image_entries, ())  # The message also holds the cleared region.
+        self.complete(collector, 61, 'newer')
+        shown = collector.connection.execute(
+            'SELECT shown FROM marine_reports WHERE nmea = ?', (mutated(FRAMES[0], slots((11, 5110), (11, 5130))),)
+        ).fetchone()
+        self.assertEqual(shown['shown'], '[[11,5130]]')
 
     def test_a_round_wholly_superseded_closes_without_a_post(self):
         _, collector = self.open()
@@ -350,7 +377,8 @@ class MarineCollectorTests(unittest.TestCase):
         alone = frame(0, slots((21, 2000)), at=41)
         self.assertEqual(collector.accept(alone, 41), 'immediate')
         # Once posted on its own, its pairs are known: another message with them is not posted again.
-        collector.posted_alone(alone, 41)
+        self.assertEqual(collector.alone_pairs(alone), ((21, 2000),))
+        collector.posted_alone(alone, 41, ((21, 2000),))
         self.assertEqual(collector.accept(frame(0, slots((21, 2000), (21, 1000)), at=42), 42), 'duplicate')
         self.assertEqual(len(collector.due(1000).entries), MAX_BATCH_REPORTS)
 
@@ -379,6 +407,14 @@ class MarineCollectorTests(unittest.TestCase):
         collector.accept(frame(1), 25)
         self.assertIsNone(collector.due(54.999))
         self.assertEqual(collector.due(55).deadline, 55)
+
+    def test_a_clock_set_back_never_puts_the_deadline_before_the_round_opened(self):
+        box, collector = self.open(wait=30)
+        collector.accept(frame(0), 100)
+        collector.accept(frame(1), 10)  # The clock went back 90 s.
+        batch = collector.due(130)
+        self.assertEqual(batch.deadline, 130)
+        validate_storage(box.connection)
 
     def test_collected_messages_never_expire_before_they_are_posted(self):
         box, collector = self.open(wait=60, max_age_seconds=120)
@@ -415,6 +451,7 @@ class MarineCollectorTests(unittest.TestCase):
             "UPDATE marine_reports SET nmea = 'invalid'",
             "UPDATE marine_reports SET report_key = 'incorrect'",
             "UPDATE marine_reports SET pairs = '[[11,5120]]'",
+            "UPDATE marine_reports SET shown = '[[11,5110]]'",
             'UPDATE marine_groups SET deadline = opened_at + 301',
             'UPDATE marine_groups SET deadline = opened_at - 1',
             'UPDATE marine_groups SET information_type = 2',
@@ -477,6 +514,14 @@ class MarineServiceTests(unittest.IsolatedAsyncioTestCase):
             self.clock.now = 20 * index
             self.assertEqual(self.service.accept(frame(index, changes)), 'buffered')
             self.assertFalse(await self.service.publish_one())
+
+    async def receive_newer_clear(self):
+        """The real 11:35 issuance, then an 11:36 message that clears 済州島西海上."""
+        for index in range(6):
+            self.clock.now = index
+            self.assertEqual(self.service.accept(frame(index, at=index)), 'buffered')
+        self.clock.now = 6
+        self.assertEqual(self.service.accept(frame(0, (minute(36), *slots((0, 5110))), at=6)), 'buffered')
 
     async def sent(self):
         events = []
@@ -561,6 +606,66 @@ class MarineServiceTests(unittest.IsolatedAsyncioTestCase):
         # Its pair is known now: the same pair in another message is not posted again.
         self.assertEqual(self.service.accept(frame(0, slots((11, 5130), (11, 5110)), at=1003)), 'duplicate')
         self.assertEqual(await self.sent(), [])
+
+    async def test_a_newer_clear_keeps_the_cleared_area_out_of_an_older_post_its_image_and_tags(self):
+        # 11:36 clears 済州島西海上 while 11:35 is still collected.
+        await self.receive_newer_clear()
+        self.clock.now = 1000
+        older, clear = await self.sent()
+        self.assertIn('■ 海上警報解除', clear.content())
+        self.assertEqual(body_lines(older.content())[2:-2], ['', '■ 海上濃霧警報', '・長崎西海上', '・女島南西海上'])
+        # Its messages also name 済州島西海上: no image, and no area tag for it.
+        self.assertEqual(image_tags(older), [])
+        self.assertEqual(marine_areas(older), {('11', '5120'), ('11', '5130')})
+        self.assertNotIn(['l', 'marine:5110', 'shirasu.area'], machine_tags(older))
+
+    async def test_the_fallback_posts_only_unsuperseded_pairs_and_unposted_pairs_stay_new(self):
+        await self.receive_newer_clear()
+        self.clock.now = 65  # Only 11:35 is due.
+        with patch.object(main, 'marine_summary', side_effect=ValueError('broken')):
+            events = await self.sent()
+        # Frames 1 to 4 hold 長崎西海上 or 女島南西海上; frames 0 and 5 name only the cleared area.
+        self.assertEqual(len(events), 4)
+        for event in events:
+            self.assertNotIn('済州島西海上', body_lines(event.content()))
+            self.assertNotIn(('11', '5110'), marine_areas(event))
+            self.assertNotIn(('20', '5110'), marine_areas(event))
+
+    async def test_a_message_that_cannot_be_posted_in_the_fallback_leaves_its_pairs_unposted(self):
+        await self.receive_all(range(3, 4))  # 女島南西海上
+        self.clock.now = 1000
+        with (
+            patch.object(main, 'marine_summary', side_effect=ValueError('broken')),
+            patch.object(main, 'marine_message', side_effect=ValueError('broken')),
+        ):
+            self.assertEqual(await self.sent(), [])
+        # The pair was never shown: another message with it is posted.
+        self.assertEqual(self.service.accept(frame(4, at=1001)), 'queued')
+        (event,) = await self.sent()
+        self.assertIn('・女島南西海上', event.content())
+
+    async def test_a_training_fallback_goes_to_the_channel_only(self):
+        self.open(channel=Channel('ab' * 32, 'wss://relay.example.test'))
+        await self.receive_all(range(2), (TRAINING,))
+        self.clock.now = 1000
+        with patch.object(main, 'marine_summary', side_effect=ValueError('broken')):
+            events = await self.sent()
+        self.assertEqual([event.kind().as_u16() for event in events], [42, 42])
+
+    async def test_the_33rd_message_is_posted_alone_with_only_its_new_pairs(self):
+        self.outbox.max_pending = 100
+        for index in range(MAX_BATCH_REPORTS):
+            self.clock.now = index
+            self.assertEqual(self.service.accept(frame(0, slots((21, 1000 + index)), at=index)), 'buffered')
+        self.clock.now = 40
+        self.assertEqual(self.service.accept(frame(0, slots((21, 1000), (21, 2000)), at=40)), 'queued')
+        (alone,) = await self.sent()
+        self.assertEqual(
+            [line for line in body_lines(alone.content()) if line.startswith('・')], ['・' + region_name(2000)]
+        )
+        self.assertEqual(marine_areas(alone), {('21', '2000')})
+        self.assertEqual(image_tags(alone), [])  # Its message also holds a collected pair.
+        self.assertEqual(self.service.accept(frame(0, slots((21, 2000)), at=41)), 'duplicate')
 
     async def test_backups_verify_with_a_collection_in_progress(self):
         await self.receive_all(range(2))

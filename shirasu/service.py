@@ -61,7 +61,14 @@ from shirasu.outbox import (
 )
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
-from shirasu.reports.marine import DEFAULT_MARINE_WAIT_SECONDS, MarineCollector, marine_summary, saved_report
+from shirasu.reports.marine import (
+    DEFAULT_MARINE_WAIT_SECONDS,
+    MarineCollector,
+    image_matches,
+    marine_message,
+    marine_summary,
+    saved_report,
+)
 from shirasu.reports.nankai import NankaiCollector, late_page_message, nankai_page_message, nankai_summary
 from shirasu.reports.publication import message_hashtags, post_message
 from shirasu.reports.tags import nankai_tags, report_hashtags, report_tags
@@ -673,22 +680,25 @@ class Service:
                 include_image = False
             elif result != 'immediate':
                 return self._collected(result)
+        marine = None
         if not page and isinstance(report, dcr.Marine):
             result = self.marine.accept(report, now)
             if result == 'text':
                 include_image = False
             elif result != 'immediate':
                 return self._collected(result)
-        return self._post_alone(report, page, include_image, now)
+            # A message of a collected issuance lists only its pairs not posted nor superseded.
+            marine = self.marine.alone_pairs(report)
+        return self._post_alone(report, page, include_image, now, marine)
 
-    def _post_alone(self, report, page, include_image, now):
-        event = self._report_event(report, page, include_image)
+    def _post_alone(self, report, page, include_image, now, marine=None):
+        event = self._report_event(report, page, include_image, marine)
         if event is None:
             return 'failed'
         result = self._enqueue(report, report_key(report), event, now)
-        if not page and result == 'queued' and isinstance(report, dcr.Marine):
-            # A message of a collected issuance posted on its own: its pairs are posted now.
-            self.marine.posted_alone(report, now)
+        if marine is not None and result == 'queued':
+            # Its listed pairs are posted now.
+            self.marine.posted_alone(report, now, marine)
         return result
 
     def _collected(self, result):
@@ -699,18 +709,31 @@ class Service:
             self.wake.set()
         return result
 
-    def _report_event(self, report, page, include_image):
-        """Sign one report on its own, falling back to plain text; None when it cannot be published."""
+    def _report_event(self, report, page, include_image, marine=None):
+        """Sign one report on its own, falling back to plain text; None when it cannot be published.
+
+        ``marine`` names the pairs a marine message's post lists: body, area tags and image show only those.
+        """
         entries: tuple = ()
+        if marine is not None and not image_matches((report,), marine):
+            include_image = False  # The image would show a pair the post does not list.
         if self.images is not None and include_image:
             # On failure _build_event records the error and preserves the text.
             with contextlib.suppress(Exception):
                 entries = (image_entry(report),)
-        machine_tags = self._machine_tags(lambda: report_tags((report,)))
+        machine_tags = self._machine_tags(lambda: report_tags((report,), marine=marine))
         try:
-            message = late_page_message(report) if page else report_message(report)
+            if marine is not None:
+                message = marine_message(report, marine)
+            else:
+                message = late_page_message(report) if page else report_message(report)
             event = self._build_event(message, entries, include_image=include_image, machine_tags=machine_tags)
         except Exception:
+            if marine is not None:
+                # The decoder's text would list pairs that were posted or superseded.
+                logger.exception('Marine message discarded; it cannot be formatted')
+                self._count('discarded_reports')
+                return None
             # One malformed report must not stop reception of every other
             # report; only a failure to save stops the receiver.
             logger.exception('Report could not be formatted report=%s; publishing text only', type(report).__name__)
@@ -811,13 +834,13 @@ class Service:
                 self.marine,
                 batch,
                 lambda: marine_summary(batch),
-                # The image and machine tags come from the messages that hold a listed pair, whole.
-                batch.entries,
-                lambda row: self._text(_saved_report(row)),
+                # Body, image and area tags show the same pairs: no image if its messages hold others.
+                batch.image_entries,
+                lambda row: marine_message(_saved_report(row), batch.row_pairs(row)),
                 'marine',
                 self.clock(),
-                lambda: report_tags(batch.reports),
-                lambda row: report_tags((_saved_report(row),)),
+                lambda: report_tags(batch.reports, marine=batch.pairs),
+                lambda row: report_tags((_saved_report(row),), marine=batch.row_pairs(row)),
                 training=lambda: training,
                 row_training=lambda row: training,
             )

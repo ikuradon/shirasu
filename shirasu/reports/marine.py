@@ -11,14 +11,20 @@ An issuance is the stream (report classification: training is its own), the
 issue time (with its year) and the information type (0 issue, 1 correction).
 Messages carry no issuing office, so offices that issue at the same minute
 share an issuance; their pairs are simply unioned. A clear is the pair
-(0, region) (Dw=0, 海上警報解除) and is kept apart from that region's warnings.
+(0, region) (Dw=0, 海上警報解除) and is listed apart from the warnings; when one
+issuance has both a warning and a clear for a region, both are listed, since
+nothing tells which is newer.
 
 Nothing collected expires or is dropped unposted, except what a newer issuance
 of the same stream (a later issue time, or a correction of the same one)
 supersedes, and that only region by region: a pair is left out when a newer
 issuance names its region. After a post, a new message whose pairs were all
 posted is dropped; one with a new pair starts an addendum that lists only the
-new pairs.
+new pairs. A pair counts as posted only once a post listed it.
+
+The body, the machine tags' areas and the image show the same pairs: tags are
+made for the listed pairs only, and the image is left out when its messages
+hold any pair the body does not list.
 """
 
 from dataclasses import dataclass
@@ -32,7 +38,7 @@ from azarashi.reports.dcr import Marine
 
 from shirasu.common import finite_timestamp
 from shirasu.outbox import check_events, report_key
-from shirasu.reports.format import MARINE_CLEAR, marine_pairs, marine_text
+from shirasu.reports.format import marine_pairs, marine_text
 from shirasu.reports.publication import post_message
 from shirasu.reports.tags import report_hashtags
 
@@ -48,7 +54,8 @@ STREAMS = ('1', '2', '3', '7')
 # DCR marine information types: 0 issue, 1 correction (a clear is Dw=0, not a type).
 INFORMATION_TYPES = (0, 1)
 GROUP_STATES = ('active', 'failed')
-REPORT_STATES = ('pending', 'done', 'superseded')
+# done: closed; its 'shown' column holds the pairs a post actually listed from it.
+REPORT_STATES = ('pending', 'done')
 
 
 def _aware(value):
@@ -96,38 +103,33 @@ def _encode_pairs(pairs):
     return json.dumps([list(pair) for pair in pairs], separators=(',', ':'))
 
 
+def _load_pairs(text):
+    return tuple((code, region) for code, region in json.loads(text))
+
+
 def _row_pairs(row):
-    return tuple((code, region) for code, region in json.loads(row['pairs']))
+    return _load_pairs(row['pairs'])
+
+
+def _row_shown(row):
+    return _load_pairs(row['shown'])
+
+
+def marine_message(report, pairs):
+    """A post of one marine message that lists only ``pairs`` (those not posted or superseded)."""
+    if not pairs or not set(pairs) <= set(marine_pairs(report)):
+        raise ValueError('A marine post requires pairs of its message')
+    text = marine_text((report,), include=pairs)
+    return post_message(text, (report.nmea,), hashtags=report_hashtags(report))
+
+
+def image_matches(reports, pairs):
+    """Whether an image of these messages would show exactly the listed pairs."""
+    return {pair for report in reports for pair in marine_pairs(report)} == set(pairs)
 
 
 def _decode(row):
     return azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, UTC))
-
-
-def effective_pairs(messages):
-    """The pairs an issuance stands at, from its messages' pairs in received order.
-
-    A clear (0, region) replaces that region's earlier warnings, and a later
-    warning replaces an earlier clear, so a region is never shown as both
-    warned and cleared because of two messages. Order is first appearance.
-    """
-    state: dict[int, list[int]] = {}
-    order: dict[tuple[int, int], None] = {}
-    for pairs in messages:
-        codes: dict[int, list[int]] = {}
-        for code, region in pairs:
-            codes.setdefault(region, [])
-            if code not in codes[region]:
-                codes[region].append(code)
-            order.setdefault((code, region), None)
-        for region, listed in codes.items():
-            if MARINE_CLEAR in listed:
-                state[region] = listed
-            else:
-                kept = [code for code in state.get(region, []) if code != MARINE_CLEAR]
-                state[region] = kept + [code for code in listed if code not in kept]
-    current = {(code, region) for region, codes in state.items() for code in codes}
-    return tuple(pair for pair in order if pair in current)
 
 
 @dataclass(frozen=True)
@@ -144,6 +146,21 @@ class MarineBatch:
     update: bool
     created_at: float
     deadline: float
+
+    def row_pairs(self, row):
+        """The listed pairs one saved message of the round holds, for posting it on its own."""
+        listed = set(self.pairs)
+        return tuple(pair for pair in _row_pairs(row) if pair in listed)
+
+    @property
+    def image_entries(self):
+        """The entries for the image, or none when they would show a pair the post does not list."""
+        held = {pair for nmea, ms in self.entries for pair in self._entry_pairs(nmea, ms)}
+        return self.entries if held == set(self.pairs) else ()
+
+    @staticmethod
+    def _entry_pairs(nmea, ms):
+        return marine_pairs(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC)))
 
     @property
     def reports(self):
@@ -210,9 +227,10 @@ class MarineCollector:
                     nmea TEXT NOT NULL,
                     received_ms INTEGER NOT NULL,
                     pairs TEXT NOT NULL,
+                    shown TEXT NOT NULL DEFAULT '[]',
                     created_at REAL NOT NULL,
                     last_seen REAL NOT NULL,
-                    state TEXT NOT NULL CHECK(state IN ('pending','done','superseded')),
+                    state TEXT NOT NULL CHECK(state IN ('pending','done')),
                     PRIMARY KEY(identity, report_key)
                 )
             """)
@@ -330,41 +348,52 @@ class MarineCollector:
 
     def _standing(self, metadata, now):
         """What the issuance's state decides for a new message, or None to collect it."""
-        group = metadata.group_key
         known = self.connection.execute(
-            'SELECT state FROM marine_groups WHERE identity = ? AND group_key = ?', (self.identity, group)
+            'SELECT state FROM marine_groups WHERE identity = ? AND group_key = ?', (self.identity, metadata.group_key)
         ).fetchone()
         if known is not None:
-            self._touch(group, now)
-        posted: set[tuple[int, int]] = set()
-        collected: set[tuple[int, int]] = set()
-        count = 0
-        for row in self.connection.execute(
-            """
-            SELECT pairs, state FROM marine_reports
-            WHERE identity = ? AND group_key = ? AND state IN ('pending','done')
-        """,
-            (self.identity, group),
-        ):
-            pairs = set(_row_pairs(row))
-            if row['state'] == 'done':
-                posted |= pairs
-            else:
-                collected |= pairs
-                count += 1
-        covered = self._covered(metadata.stream, metadata.issued_at, metadata.information)
-        new = {pair for pair in metadata.pairs if pair not in posted and pair[1] not in covered}
+            self._touch(metadata.group_key, now)
+        new, collected, count = self._new_pairs(metadata)
         if not new:
             return 'duplicate'  # Posted already, or superseded region by region.
         if known is not None and known['state'] == 'failed':
             return 'text'
         if count >= MAX_BATCH_REPORTS:
             # Messages beyond one image's limit: a new pair is posted on its own.
-            return 'duplicate' if new <= collected else 'immediate'
+            return 'duplicate' if set(new) <= collected else 'immediate'
         return None
 
-    def posted_alone(self, report, now):
-        """Record a message of a collected issuance that the caller posted on its own: its pairs are now posted."""
+    def _new_pairs(self, metadata):
+        """The message's pairs not yet posted nor superseded, the pairs collected, and how many messages wait."""
+        posted: set[tuple[int, int]] = set()
+        collected: set[tuple[int, int]] = set()
+        count = 0
+        for row in self.connection.execute(
+            'SELECT pairs, shown, state FROM marine_reports WHERE identity = ? AND group_key = ?',
+            (self.identity, metadata.group_key),
+        ):
+            if row['state'] == 'done':
+                posted.update(_row_shown(row))
+            else:
+                collected.update(_row_pairs(row))
+                count += 1
+        covered = self._covered(metadata.stream, metadata.issued_at, metadata.information)
+        new = tuple(pair for pair in metadata.pairs if pair not in posted and pair[1] not in covered)
+        return new, collected, count
+
+    def alone_pairs(self, report):
+        """For a message accept told the caller to post on its own: the pairs its post lists."""
+        try:
+            metadata = _metadata(report)
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return None
+        with self.connection:
+            new, collected, _ = self._new_pairs(metadata)
+        # Pairs still collected are listed by their round's post.
+        return tuple(pair for pair in new if pair not in collected)
+
+    def posted_alone(self, report, now, pairs):
+        """Record a message of a collected issuance the caller posted on its own, listing ``pairs``."""
         now = finite_timestamp(now)
         try:
             metadata = _metadata(report)
@@ -382,8 +411,8 @@ class MarineCollector:
             self.connection.execute(
                 """
                 INSERT OR IGNORE INTO marine_reports
-                    (identity,report_key,group_key,nmea,received_ms,pairs,created_at,last_seen,state)
-                VALUES (?,?,?,?,?,?,?,?,'done')
+                    (identity,report_key,group_key,nmea,received_ms,pairs,shown,created_at,last_seen,state)
+                VALUES (?,?,?,?,?,?,?,?,?,'done')
             """,
                 (
                     self.identity,
@@ -392,6 +421,7 @@ class MarineCollector:
                     report.nmea,
                     metadata.received_ms,
                     _encode_pairs(metadata.pairs),
+                    _encode_pairs(pair for pair in metadata.pairs if pair in set(pairs)),
                     now,
                     now,
                 ),
@@ -407,7 +437,9 @@ class MarineCollector:
             VALUES (?,?,?,?,?,?,?,?,?,'active')
             ON CONFLICT(identity,group_key) DO UPDATE SET
                 opened_at = COALESCE(opened_at, excluded.opened_at),
-                deadline = MIN(COALESCE(opened_at, excluded.opened_at) + ?, excluded.last_seen + ?),
+                deadline = MAX(COALESCE(opened_at, excluded.opened_at), MIN(
+                    COALESCE(opened_at, excluded.opened_at) + ?, MAX(last_seen, excluded.last_seen) + ?
+                )),
                 last_seen = MAX(last_seen, excluded.last_seen)
         """,
             (
@@ -452,14 +484,11 @@ class MarineCollector:
         ).fetchall()
 
     def _shown(self, group, rows):
-        """The pairs a round lists: where the issuance stands, less pairs posted or superseded."""
-        posted = {pair for row in rows if row['state'] == 'done' for pair in _row_pairs(row)}
+        """The pairs a round lists: every collected pair once, less pairs posted or superseded."""
+        posted = {pair for row in rows if row['state'] == 'done' for pair in _row_shown(row)}
         covered = self._covered(group['stream_key'], group['issued_at'], group['information_type'])
-        return tuple(
-            pair
-            for pair in effective_pairs(_row_pairs(row) for row in rows)
-            if pair not in posted and pair[1] not in covered
-        )
+        collected = _unique(pair for row in rows if row['state'] == 'pending' for pair in _row_pairs(row))
+        return tuple(pair for pair in collected if pair not in posted and pair[1] not in covered)
 
     def due(self, now):
         now = finite_timestamp(now)
@@ -480,7 +509,7 @@ class MarineCollector:
                 shown = self._shown(group, rows)
                 if not shown:
                     # A newer issuance has named every region of the round: nothing is left to post.
-                    self._close(group['group_key'], now, (), 'active')
+                    self._close(group['group_key'], now, (), 'active', counted=False)
                     continue
                 listed = set(shown)
                 key = hashlib.sha256(
@@ -521,23 +550,20 @@ class MarineCollector:
                 return 'full'
             if not existing:
                 self.outbox.insert_events_in_transaction(events, now)
-            posted = {
-                row['report_key']
-                for row in self._rows(batch.group_key)
-                if (row['nmea'], row['received_ms']) in set(batch.entries)
-            }
-            self._close(batch.group_key, now, posted, 'active')
+            self._close(batch.group_key, now, batch.pairs, 'active')
             return 'duplicate' if existing else 'queued'
 
-    def _close(self, group, now, posted, state):
-        """Close a round: its posted messages become done, the others (wholly superseded) are kept as such."""
+    def _close(self, group, now, listed, state, *, counted=True, unposted=()):
+        """Close a round: each pending message is done, recording the pairs a post listed from it."""
+        listed = set(listed)
         for row in self.connection.execute(
-            "SELECT report_key FROM marine_reports WHERE identity = ? AND group_key = ? AND state = 'pending'",
+            "SELECT * FROM marine_reports WHERE identity = ? AND group_key = ? AND state = 'pending'",
             (self.identity, group),
         ).fetchall():
+            shown = () if row['report_key'] in unposted else [pair for pair in _row_pairs(row) if pair in listed]
             self.connection.execute(
-                'UPDATE marine_reports SET state = ? WHERE identity = ? AND report_key = ?',
-                ('done' if row['report_key'] in posted else 'superseded', self.identity, row['report_key']),
+                "UPDATE marine_reports SET state = 'done', shown = ? WHERE identity = ? AND report_key = ?",
+                (_encode_pairs(shown), self.identity, row['report_key']),
             )
         self.connection.execute(
             """
@@ -545,25 +571,30 @@ class MarineCollector:
                 last_seen = MAX(last_seen, ?)
             WHERE identity = ? AND group_key = ?
         """,
-            (1 if posted else 0, state, now, self.identity, group),
+            (1 if counted else 0, state, now, self.identity, group),
         )
 
     def fail(self, batch, sign, now):
-        """Give up a round that cannot be summarized; post its new messages one by one.
+        """Give up a round that cannot be summarized; post its messages one by one.
 
-        sign(row) returns the events of its post (outbox.check_events), or None to drop a message.
-        Later messages of the issuance with a new pair are posted singly (accept returns 'text').
-        A saved message that no longer decodes is removed so backups still verify;
-        returns how many unpublished messages were removed.
+        Each message is posted listing only its pairs the round lists (batch.row_pairs),
+        so nothing posted or superseded is shown; one without such a pair is not posted.
+        sign(row) returns the events of its post (outbox.check_events), or None when it
+        cannot be made: its pairs then do not count as posted. Later messages of the
+        issuance with a new pair are posted singly (accept returns 'text'). A saved
+        message that no longer decodes is removed so backups still verify; returns how
+        many unpublished messages were removed.
         """
         now = finite_timestamp(now)
         removed = 0
+        unposted = set()
         with self.connection:
             group = self.connection.execute(
                 'SELECT * FROM marine_groups WHERE identity = ? AND group_key = ?', (self.identity, batch.group_key)
             ).fetchone()
-            posted = set()
             for row in self._rows(batch.group_key):
+                if row['state'] != 'pending':
+                    continue
                 try:
                     _check_stored(row, group)
                 except ValueError:
@@ -571,15 +602,14 @@ class MarineCollector:
                         'DELETE FROM marine_reports WHERE identity = ? AND report_key = ?',
                         (self.identity, row['report_key']),
                     )
-                    removed += row['state'] == 'pending'
+                    removed += 1
                     continue
-                if row['state'] == 'pending':
-                    # Every collected message is posted: if in doubt, post.
-                    posted.add(row['report_key'])
-                    signed = sign(row)
-                    if signed is not None:
-                        self.outbox.save_in_transaction(row['report_key'], signed, now)
-            self._close(batch.group_key, now, posted, 'failed')
+                signed = sign(row) if batch.row_pairs(row) else None
+                if signed is None:
+                    unposted.add(row['report_key'])
+                else:
+                    self.outbox.save_in_transaction(row['report_key'], signed, now)
+            self._close(batch.group_key, now, batch.pairs, 'failed', unposted=unposted)
         return removed
 
 
@@ -593,6 +623,7 @@ def _check_stored(row, group):
         report = _decode(row)
         metadata = _metadata(report)
         pairs = _row_pairs(row)
+        _row_shown(row)
     except Exception as error:
         raise ValueError('Cannot decode stored marine report') from error
     if (
@@ -602,6 +633,8 @@ def _check_stored(row, group):
         or metadata.issued_at != group['issued_at']
         or metadata.information != group['information_type']
         or metadata.pairs != pairs
+        or not set(_row_shown(row)) <= set(pairs)
+        or (row['state'] == 'pending' and _row_shown(row))
         or report_key(report) != row['report_key']
     ):
         raise ValueError('Stored marine report does not match its identity or group')
@@ -628,6 +661,7 @@ STORAGE_COLUMNS = {
         'nmea',
         'received_ms',
         'pairs',
+        'shown',
         'created_at',
         'last_seen',
         'state',

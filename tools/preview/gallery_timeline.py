@@ -96,7 +96,7 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
                 raise ValueError(f'Offline {kind} batch could not be queued: {result}')
             try:
                 indexes = tuple(accepted[entry] for entry in batch.entries)
-                entries = batch.entries if kind != 'nankai' else ()
+                entries = () if kind == 'nankai' else batch.image_entries if kind == 'marine' else batch.entries
                 if kind == 'nankai' and nankai_topics:
                     try:
                         entries = nankai_topic_entries(batch)
@@ -198,7 +198,7 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
                     text, key = report_message(report), report_key(report)
                     result = box.enqueue(key, _PREVIEW_EVENT, 'offline-' + key, now)
                     if result == 'queued' and isinstance(report, dcr.Marine):
-                        marine.posted_alone(report, now)
+                        marine.posted_alone(report, now, marine.alone_pairs(report) or ())
                     if result == 'queued':
                         entries = ((report.nmea, round(report.timestamp.timestamp() * 1000)),)
                         enabled = not isinstance(report, dcr.NankaiTroughEarthquake) and _image_eligible(entries)

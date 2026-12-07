@@ -118,7 +118,7 @@ def plan_posts(records, *, nankai_topics=False):
                 indexes = tuple(accepted[entry] for entry in batch.entries)
             except KeyError as error:
                 raise ValueError('A collected post lost its original input') from error
-            entries = batch.entries if kind != 'nankai' else ()
+            entries = () if kind == 'nankai' else batch.image_entries if kind == 'marine' else batch.entries
             if kind == 'nankai' and nankai_topics:
                 try:
                     entries = nankai_topic_entries(batch)
@@ -178,7 +178,7 @@ def plan_posts(records, *, nankai_topics=False):
                 key = report_key(report)
                 result = box.enqueue(key, _PREVIEW_EVENT, 'offline-' + key, 0)
                 if result == 'queued' and marine is not None and isinstance(report, dcr.Marine):
-                    marine.posted_alone(report, 0)
+                    marine.posted_alone(report, 0, marine.alone_pairs(report) or ())
                 if result == 'queued':
                     entries = ((report.nmea, round(report.timestamp.timestamp() * 1000)),)
                     enabled = not isinstance(report, dcr.NankaiTroughEarthquake) and _image_eligible(entries)
