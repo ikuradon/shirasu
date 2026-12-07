@@ -325,7 +325,7 @@ class Outbox:
     # ``with outbox.connection:``. The methods issue no BEGIN, COMMIT or
     # ROLLBACK. Python's sqlite3 opens an implicit transaction on the first
     # write, so a call outside such a block leaves its write uncommitted until
-    # someone else commits. The collectors (reports.nankai, reports.typhoon)
+    # someone else commits. The collectors (reports.nankai, reports.typhoon, reports.marine)
     # share this connection and use them to save a collection and its event
     # atomically: an exception in the caller's block discards both.
     def maintain_in_transaction(self, now):
@@ -446,7 +446,7 @@ class Outbox:
         """,
             (self.identity,),
         ).fetchone()[0]
-        for table in ('typhoon_reports', 'nankai_reports'):
+        for table in ('typhoon_reports', 'nankai_reports', 'marine_reports'):
             if self.connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
             ).fetchone():

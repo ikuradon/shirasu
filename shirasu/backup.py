@@ -176,10 +176,12 @@ def verify_backup(path):
         # Collections share this database and must survive a restore too.
         # Imported here, not at the top: the backup worker's --health and the
         # metrics exporter import this module and must stay free of the decoder.
+        from shirasu.reports.marine import validate_storage as validate_marine_storage
         from shirasu.reports.nankai import validate_storage as validate_nankai_storage
         from shirasu.reports.typhoon import validate_storage as validate_typhoon_storage
 
         validate_typhoon_storage(connection)
+        validate_marine_storage(connection)
         validate_nankai_storage(connection)
         created_at = _created_at(connection)
         identity = _identity(identity)

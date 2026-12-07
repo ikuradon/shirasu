@@ -204,7 +204,7 @@ def _posts(case, published_version, *, preview_only=False, id_prefix='', embedde
     for index, post in enumerate(posts, 1):
         indexes = post.get('record_indexes')
         if (
-            post.get('kind') not in ('single', 'typhoon', 'nankai')
+            post.get('kind') not in ('single', 'typhoon', 'nankai', 'marine')
             or not isinstance(post.get('text'), str)
             or not isinstance(indexes, list)
             or not indexes

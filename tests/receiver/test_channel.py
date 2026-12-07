@@ -19,7 +19,7 @@ from shirasu.backup import create_backup, verify_backup
 from shirasu.metrics import Collector
 from shirasu.outbox import Outbox, channel_key, check_events, post_keys, read_status
 from tests.receiver.test_cli_main import CliTestCase
-from tests.receiver.test_main import MARINE_NMEA, Clock
+from tests.receiver.test_main import WEATHER_NMEA, Clock
 from tests.receiver.test_nankai_publication import isolate_assembly, nankai_page
 from tests.receiver.test_outbox import signed_note
 
@@ -146,7 +146,7 @@ class TrainingReportTests(unittest.TestCase):
 
     def test_dcr_classification_7_is_training(self):
         self.assertTrue(channel.is_training_report(azarashi.decode(TRAINING_NMEA, timestamp=RECEIVED_AT)))
-        self.assertFalse(channel.is_training_report(azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT)))
+        self.assertFalse(channel.is_training_report(azarashi.decode(WEATHER_NMEA, timestamp=RECEIVED_AT)))
 
     def test_dcx_a1_test_with_a_known_version_is_training(self):
         for nmea in (DCX_TEST_V0, DCX_TEST_V1, JALERT_TEST):
@@ -276,7 +276,7 @@ class ChannelServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vectors(copy), [['e', CHANNEL_ID, RELAY, 'root'], *vectors(post)])
 
     async def test_a_normal_report_goes_to_kind_1_then_the_channel(self):
-        report = azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT)
+        report = azarashi.decode(WEATHER_NMEA, timestamp=RECEIVED_AT)
         self.assertEqual(self.service.accept(report), 'queued')
         (key, post), (copy_key, copy) = self.saved()
         self.assertEqual(copy_key, channel_key(key))
@@ -309,7 +309,7 @@ class ChannelServiceTests(unittest.IsolatedAsyncioTestCase):
             patch.object(self.nostr, 'build_channel_event', side_effect=RuntimeError('signer')),
             patch.object(main, 'logger'),
         ):
-            result = self.service.accept(azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT))
+            result = self.service.accept(azarashi.decode(WEATHER_NMEA, timestamp=RECEIVED_AT))
         self.assertEqual(result, 'failed')
         self.assertEqual(self.service.state['discarded_reports'], 1)
         self.assertEqual(self.saved(), [])
@@ -425,7 +425,7 @@ class SavedEventsTests(unittest.IsolatedAsyncioTestCase):
 
     def test_events_saved_before_the_channel_follow_the_rule_once_it_is_set(self):
         before = self.service(with_channel=False)
-        before.accept(azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT))
+        before.accept(azarashi.decode(WEATHER_NMEA, timestamp=RECEIVED_AT))
         before.accept(azarashi.decode(TRAINING_NMEA, timestamp=RECEIVED_AT))
         sent = azarashi.decode(DCX_TEST_V1, timestamp=RECEIVED_AT)
         before.accept(sent)
@@ -458,7 +458,7 @@ class SavedEventsTests(unittest.IsolatedAsyncioTestCase):
 
     def test_a_backup_with_channel_events_verifies_and_restores(self):
         service = self.service()
-        service.accept(azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT))
+        service.accept(azarashi.decode(WEATHER_NMEA, timestamp=RECEIVED_AT))
         service.accept(azarashi.decode(TRAINING_NMEA, timestamp=RECEIVED_AT))
         backup = self.root / 'backup.sqlite3'
         summary = create_backup(self.root / 'state.sqlite3', backup)
@@ -470,7 +470,7 @@ class SavedEventsTests(unittest.IsolatedAsyncioTestCase):
 
     def test_status_and_metrics_count_delivery_events_and_tell_the_channel_apart(self):
         service = self.service()
-        service.accept(azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT))
+        service.accept(azarashi.decode(WEATHER_NMEA, timestamp=RECEIVED_AT))
         service.accept(azarashi.decode(TRAINING_NMEA, timestamp=RECEIVED_AT))
         service.save_status()
         path = self.root / 'state.sqlite3'

@@ -34,7 +34,8 @@ from shirasu.status_event import StatusPublisher
 
 ROOT = Path(__file__).resolve().parents[2]
 DCR_NMEA = '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05'
-MARINE_NMEA = '$QZQSM,58,53ADF5A111800283FC5083541042820D5047EA17994309A8622000113240198*7B'
+# A one-message report posted at once (a marine warning waits for the rest of its issuance).
+WEATHER_NMEA = '$QZQSM,57,C6AD54E0170001B02EE0B03E800000000000000000000000000000101089374*08'
 
 
 def ubx_frame(sentence):
@@ -259,7 +260,7 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         writer.close()
         await writer.wait_closed()
         reconnected = await asyncio.wait_for(self.gpsd.accepted.get(), timeout=10)
-        await self.send_report(reconnected, MARINE_NMEA)
+        await self.send_report(reconnected, WEATHER_NMEA)
         second = await self.next_event()
         await self.wait_for(
             lambda: len(self.records()) == 2 and all(row['state'] == 'sent' for row in self.records()),
@@ -274,7 +275,7 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         channel_id = 'cd' * 32
         self.settings['SHIRASU_CHANNEL_ID'] = channel_id
         writer = await self.start_daemon()
-        await self.send_report(writer, MARINE_NMEA)
+        await self.send_report(writer, WEATHER_NMEA)
         post, copy = await self.next_event(), await self.next_event()
         self.assertEqual((post['kind'], copy['kind']), (1, 42))
         self.assertEqual(copy['tags'], [['e', channel_id, self.settings['SHIRASU_RELAY_URLS'], 'root'], *post['tags']])
@@ -297,7 +298,7 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.send_report(writer, DCR_NMEA)
         first = await self.next_event()
         # Intake remains live while the first event has no acknowledgment.
-        await self.send_report(writer, MARINE_NMEA)
+        await self.send_report(writer, WEATHER_NMEA)
         await self.wait_for(lambda: len(self.records()) == 2, 'second durable report')
 
         async with asyncio.timeout(30):
@@ -326,7 +327,7 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.wait_for(lambda: 'Relay connected' in self.log_path.read_text(), 'connection log')
 
         await self.relay.go_offline()
-        await self.send_report(writer, MARINE_NMEA)
+        await self.send_report(writer, WEATHER_NMEA)
         # The first send can still wait for an ACK (10 s) and the SDK reports
         # "relay not connected" only after a failed reconnection attempt
         # (every 10 s, plus up to 3 s of jitter): leave room for both.
@@ -381,7 +382,7 @@ class DeliveryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         sent = await self.next_event()
         await self.wait_for(lambda: self.records()[0]['state'] == 'sent', 'sent event before backup')
         self.relay.mode = 'hold'
-        await self.send_report(writer, MARINE_NMEA)
+        await self.send_report(writer, WEATHER_NMEA)
         pending = await self.next_event()
         records = self.records()
         self.assertEqual([row['state'] for row in records], ['sent', 'pending'])
@@ -430,7 +431,7 @@ class StatusEventIntegrationTests(unittest.IsolatedAsyncioTestCase):
         status = asyncio.create_task(StatusPublisher(self.nostr, self.service, 'test').publish_once())
         held = await asyncio.wait_for(self.relay.received.get(), timeout=10)
         self.assertEqual((held['kind'], held['tags']), (30078, [['d', 'shirasu/status']]))
-        for nmea in (DCR_NMEA, MARINE_NMEA):
+        for nmea in (DCR_NMEA, WEATHER_NMEA):
             self.assertEqual(self.service.accept(azarashi.decode(nmea)), 'queued')
             # Well inside the held send's 10 s OK timeout: delivery does not wait for it.
             self.assertTrue(await asyncio.wait_for(self.service.publish_one(), timeout=3))

@@ -17,6 +17,7 @@ from azarashi.reports import dcr, dcx
 from shirasu.images.nankai import nankai_topic_entries
 from shirasu.outbox import Outbox, report_key
 from shirasu.reports.format import report_message
+from shirasu.reports.marine import DEFAULT_MARINE_WAIT_SECONDS, MarineCollector, marine_summary
 from shirasu.reports.nankai import NankaiCollector, nankai_summary
 from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 from tools.preview.gallery_posts import (
@@ -78,6 +79,7 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
     with _isolated_decoder(), Outbox(':memory:', 'offline-gallery-timeline') as box:
         nankai = NankaiCollector(box, wait_seconds=WAIT_SECONDS)
         typhoons = TyphoonCollector(box, wait_seconds=WAIT_SECONDS, collect=True)
+        marine = MarineCollector(box, DEFAULT_MARINE_WAIT_SECONDS)
         next_poll = 0
 
         def counts():
@@ -114,12 +116,16 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
             while True:
                 nankai.maintain(now)
                 typhoons.maintain(now)
+                marine.maintain(now)
                 batch = nankai.due(now)
                 if batch is not None:
                     batch_post(nankai, batch, 'nankai', nankai_summary(batch), now)
                 batch = typhoons.due(now)
                 if batch is not None:
                     batch_post(typhoons, batch, 'typhoon', typhoon_summary(batch.reports, update=batch.update), now)
+                batch = marine.due(now)
+                if batch is not None:
+                    batch_post(marine, batch, 'marine', marine_summary(batch), now)
                 box.maintain(now)
                 delivery = box.next_due(now)
                 if delivery is None:
@@ -146,11 +152,13 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
                     WHERE identity=? AND state='active' AND notified=0
                     UNION ALL SELECT deadline FROM typhoon_groups
                     WHERE identity=? AND state='active'
+                    UNION ALL SELECT deadline FROM marine_groups
+                    WHERE identity=? AND state='active'
                     UNION ALL SELECT first_at + ? FROM nankai_groups
                     WHERE identity=? AND state='active'
                 ) WHERE at IS NOT NULL
             """,
-                (box.identity, box.identity, box.max_age_seconds, box.identity),
+                (box.identity, box.identity, box.identity, box.max_age_seconds, box.identity),
             ).fetchone()
             return None if row[0] is None else max(int(row[0]), next_poll)
 
@@ -177,9 +185,12 @@ def plan_timeline(records, arrival_seconds, *, until_seconds=None, nankai_topics
                     raise ValueError(f'Unsupported posting input {index}')
                 nankai.maintain(now)
                 typhoons.maintain(now)
+                marine.maintain(now)
                 result = nankai.accept(report, now)
                 if result == 'immediate':
                     result = typhoons.accept(report, now)
+                if result == 'immediate' and isinstance(report, dcr.Marine):
+                    result = marine.accept(report, now)
                 if result == 'buffered':
                     entry = report.nmea, round(report.timestamp.timestamp() * 1000)
                     accepted[entry] = index

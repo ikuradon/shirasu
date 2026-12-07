@@ -30,6 +30,13 @@ from shirasu.reports.nankai import NankaiCollector, nankai_summary
 from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 
 
+# A retained packaged receiver from before marine collection posts each marine message on its own.
+try:
+    from shirasu.reports.marine import DEFAULT_MARINE_WAIT_SECONDS, MarineCollector, marine_summary
+except ImportError:
+    MarineCollector = None  # type: ignore[assignment,misc]
+
+
 WAIT_SECONDS = 180
 MAX_INPUTS = 1000
 # Collectors store opaque event strings. This marker cannot be mistaken for a
@@ -101,6 +108,7 @@ def plan_posts(records, *, nankai_topics=False):
     with _isolated_decoder(), Outbox(':memory:', 'offline-gallery-posts') as box:
         nankai = NankaiCollector(box, wait_seconds=WAIT_SECONDS)
         typhoons = TyphoonCollector(box, wait_seconds=WAIT_SECONDS, collect=True)
+        marine = None if MarineCollector is None else MarineCollector(box, DEFAULT_MARINE_WAIT_SECONDS)
 
         def append_batch(collector, batch, kind, text, now):
             result = collector.complete(batch, [(batch.key, _PREVIEW_EVENT, 'offline-' + batch.key)], now)
@@ -125,6 +133,8 @@ def plan_posts(records, *, nankai_topics=False):
             while True:
                 nankai.maintain(now)
                 typhoons.maintain(now)
+                if marine is not None:
+                    marine.maintain(now)
                 found = False
                 batch = nankai.due(now)
                 if batch is not None:
@@ -133,6 +143,10 @@ def plan_posts(records, *, nankai_topics=False):
                 batch = typhoons.due(now)
                 if batch is not None:
                     append_batch(typhoons, batch, 'typhoon', typhoon_summary(batch.reports, update=batch.update), now)
+                    found = True
+                batch = None if marine is None else marine.due(now)
+                if batch is not None:
+                    append_batch(marine, batch, 'marine', marine_summary(batch), now)
                     found = True
                 if not found:
                     return
@@ -148,9 +162,13 @@ def plan_posts(records, *, nankai_topics=False):
                 raise ValueError(f'Unsupported posting input {index}')
             nankai.maintain(0)
             typhoons.maintain(0)
+            if marine is not None:
+                marine.maintain(0)
             result = nankai.accept(report, 0)
             if result == 'immediate':
                 result = typhoons.accept(report, 0)
+            if result == 'immediate' and marine is not None and isinstance(report, dcr.Marine):
+                result = marine.accept(report, 0)
             if result == 'buffered':
                 # Only accepted records replace provenance. Repeated satellite
                 # transmissions do not overwrite the collector's first entry.

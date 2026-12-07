@@ -62,7 +62,8 @@ else:
 
 NMEA = {
  'webp': '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05',
- 'png': '$QZQSM,58,53ADF5A111800283FC5083541042820D5047EA17994309A8622000113240198*7B',
+ # A one-message report: a marine warning would wait for the rest of its issuance.
+ 'png': '$QZQSM,57,C6AD54E0170001B02EE0B03E800000000000000000000000000000101089374*08',
 }
 settings = main.Settings.load(config)
 assert settings.state_path == '/data/shirasu.sqlite3'

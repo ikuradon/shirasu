@@ -25,41 +25,47 @@ FRAMES = (
 )
 
 
+def mutated(nmea, changes=(), satellite=None):
+    """Change actual encoded fields of a QZQSM sentence and recalculate both protocol checksums."""
+    if not changes and satellite is None:
+        return nmea
+    _, original_satellite, encoded = nmea.split('*')[0].split(',')
+    value = int(encoded + '0', 16)
+
+    def set_bits(offset, width, field):
+        nonlocal value
+        shift = 256 - offset - width
+        mask = ((1 << width) - 1) << shift
+        value = (value & ~mask) | (field << shift)
+
+    for offset, width, field in changes:
+        set_bits(offset, width, field)
+    data = value.to_bytes(32, 'big')
+    crc = 0
+    remaining = 226
+    for byte in data[:28] + bytes((data[28] & 0xC0,)):
+        crc ^= byte << 16
+        for _ in range(8):
+            crc <<= 1
+            if crc & 0x1000000:
+                crc ^= 0x1864CFB
+            remaining -= 1
+            if not remaining:
+                break
+    set_bits(226, 24, crc & 0xFFFFFF)
+    body = f'QZQSM,{satellite or original_satellite},{value.to_bytes(32, "big").hex()[:-1].upper()}'
+    checksum = 0
+    for char in body:
+        checksum ^= ord(char)
+    return f'${body}*{checksum:02X}'
+
+
 def report(index=0, changes=(), received_ms=None, satellite=None):
     """Mutate actual encoded fields and recalculate both protocol checksums."""
     ms, nmea = FRAMES[index]
-    if changes or satellite is not None:
-        _, original_satellite, encoded = nmea.split('*')[0].split(',')
-        value = int(encoded + '0', 16)
-
-        def set_bits(offset, width, field):
-            nonlocal value
-            shift = 256 - offset - width
-            mask = ((1 << width) - 1) << shift
-            value = (value & ~mask) | (field << shift)
-
-        for offset, width, field in changes:
-            set_bits(offset, width, field)
-        data = value.to_bytes(32, 'big')
-        crc = 0
-        remaining = 226
-        for byte in data[:28] + bytes((data[28] & 0xC0,)):
-            crc ^= byte << 16
-            for _ in range(8):
-                crc <<= 1
-                if crc & 0x1000000:
-                    crc ^= 0x1864CFB
-                remaining -= 1
-                if not remaining:
-                    break
-        set_bits(226, 24, crc & 0xFFFFFF)
-        body = f'QZQSM,{satellite or original_satellite},{value.to_bytes(32, "big").hex()[:-1].upper()}'
-        checksum = 0
-        for char in body:
-            checksum ^= ord(char)
-        nmea = f'${body}*{checksum:02X}'
     return azarashi.decode(
-        nmea, timestamp=datetime.fromtimestamp((ms if received_ms is None else received_ms) / 1000, UTC)
+        mutated(nmea, changes, satellite),
+        timestamp=datetime.fromtimestamp((ms if received_ms is None else received_ms) / 1000, UTC),
     )
 
 

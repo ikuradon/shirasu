@@ -337,10 +337,16 @@ async def switch_and_retry(modules, cases, candidate, rollback):
                 topics = images is not None and images.supports_nankai_topic
                 (post,) = plan_posts(case.records, nankai_topics=topics)
                 entries = tuple(case.records[index] for index in post.image_record_indexes) if images else ()
-                for entry in case.records:
-                    require(await accept(service, decode(entry)) in ('queued', 'buffered'), 'new stage was not queued')
+                results = [await accept(service, decode(entry)) for entry in case.records]
+                require(all(result in ('queued', 'buffered') for result in results), 'new stage was not queued')
                 transport.fail = True
-                require(await service.publish_one(), 'simulated delivery failure did not attempt a post')
+                attempted = await service.publish_one()
+                if not attempted and 'buffered' in results:
+                    # A collected report (a marine warning waits for the rest of
+                    # its issuance) is posted after its wait.
+                    clock.now += 300
+                    attempted = await service.publish_one()
+                require(attempted, 'simulated delivery failure did not attempt a post')
                 event = transport.attempts[-1]
                 require(box.snapshot(clock())['counts']['pending'] == 1, 'failed event was not retained')
                 transitions.append(
