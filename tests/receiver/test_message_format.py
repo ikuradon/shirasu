@@ -68,13 +68,19 @@ class MessageFormatTests(unittest.TestCase):
         )
         self.assertEqual(report_message(self.report), expected)
 
-    def test_groups_keep_first_warning_order_and_all_repeated_region_entries(self):
+    def test_groups_keep_first_warning_order_and_each_region_once(self):
+        # A message repeats pairs to fill its eight slots; a post names each once.
         self.entries([20, 10, 20, 10, 20], [1040, 1020, 1050, 1050, 1040])
         text = report_message(self.report)
-        self.assertIn('■ 海上風警報\n・宗谷海峡\n・北海道西方海上\n・宗谷海峡', text)
+        self.assertIn('■ 海上風警報\n・宗谷海峡\n・北海道西方海上\n\n', text)
         self.assertIn('■ 海上着氷警報\n・サハリン西方海上\n・北海道西方海上', text)
         self.assertLess(text.index('■ 海上風警報'), text.index('■ 海上着氷警報'))
-        self.assertEqual(sum(line.startswith('・') for line in text.splitlines()), 5)
+        self.assertEqual(sum(line.startswith('・') for line in text.splitlines()), 4)
+
+    def test_a_region_under_two_warnings_is_named_under_each(self):
+        self.entries([11, 11, 11, 11, 20, 20, 20, 20], [5130] * 4 + [5110] * 4)
+        text = report_message(self.report)
+        self.assertIn('■ 海上濃霧警報\n・女島南西海上\n\n■ 海上風警報\n・済州島西海上\n\n#QZSS', text)
 
     def test_warning_code_and_label_both_remain_part_of_group_identity(self):
         self.entries([7, 8, 7], [1020, 1040, 1050], labels=['未定義', '未定義', '異なる表示'])

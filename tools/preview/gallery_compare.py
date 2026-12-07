@@ -333,7 +333,7 @@ def _validate(manifest, reader):
                     _fail('投稿項目が不正です')
                 indexes = post.get('record_indexes')
                 if (
-                    post.get('kind') not in ('single', 'typhoon', 'nankai')
+                    post.get('kind') not in ('single', 'typhoon', 'nankai', 'marine')
                     or not isinstance(post.get('text'), str)
                     or type(post.get('image_enabled')) is not bool
                     or not isinstance(indexes, list)

@@ -25,7 +25,16 @@ def report_header(report, title):
     return f'{markers}{title}{suffix}'
 
 
-def _marine_text(report):
+# Warning code (Dw) 0: 海上警報解除, the clear of a region.
+MARINE_CLEAR = 0
+
+
+def marine_pairs(report):
+    """The (warning code, region code) pairs of one marine report, in slot order.
+
+    A message fills its eight slots by repeating pairs, and one issuance spreads
+    its pairs over several messages; both are deduplicated by the callers.
+    """
     # Never let a malformed pair of arrays silently discard a warning or region.
     lengths = {
         len(values)
@@ -38,21 +47,52 @@ def _marine_text(report):
     }
     if len(lengths) != 1:
         raise ValueError('Marine warning codes and regions must have equal lengths')
-    if report.report_time is None or report.report_time.utcoffset() is None:
+    return tuple(zip(report.marine_warning_codes_raw, report.marine_forecast_regions_raw, strict=True))
+
+
+def marine_text(reports, *, include=None, addendum=False):
+    """One post's text for marine reports of one issuance.
+
+    Each (warning, region) pair appears once, in the order first received; the
+    regions are grouped under their warning, and clears (warning code 0,
+    海上警報解除) come last in their own section. Only pairs in ``include`` are
+    listed when it is given; an ``addendum`` says it holds only pairs not posted
+    before.
+    """
+    reports = tuple(reports)
+    if not reports:
+        raise ValueError('At least one marine report is required')
+    first = reports[0]
+    if first.report_time is None or first.report_time.utcoffset() is None:
         raise ValueError('Marine report time must be timezone-aware')
-    at = report.report_time.astimezone(JST)
-    lines = [report_header(report, '海上警報'), f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST']
+    at = first.report_time.astimezone(JST)
+    header = report_header(first, '海上警報')
+    lines = [('【追加】' + header) if addendum else header, f'発表時刻：{at.month}月{at.day}日 {at:%H:%M} JST']
+    if addendum:
+        lines.append('同じ発表のうち、先の投稿になかった警報・解除と海域です。')
+    wanted = None if include is None else set(include)
+    seen = set()
     groups: dict[tuple, list] = {}
-    for code, label, region in zip(
-        report.marine_warning_codes_raw, report.marine_warning_codes, report.marine_forecast_regions, strict=True
-    ):
-        # Retain both code and label: unknown or distinct codes must not merge
-        # merely because their display labels happen to be identical.
-        groups.setdefault((code, label), []).append(region)
-    for (_, label), regions in groups.items():
+    for report in reports:
+        pairs = marine_pairs(report)
+        for (code, region_code), label, region in zip(
+            pairs, report.marine_warning_codes, report.marine_forecast_regions, strict=True
+        ):
+            if (code, region_code) in seen or (wanted is not None and (code, region_code) not in wanted):
+                continue
+            seen.add((code, region_code))
+            # Retain both code and label: unknown or distinct codes must not merge
+            # merely because their display labels happen to be identical.
+            groups.setdefault((code, label), []).append(region)
+    # A clear is never listed under a warning: its section follows the warnings.
+    for (_, label), regions in sorted(groups.items(), key=lambda item: item[0][0] == MARINE_CLEAR):
         lines.extend(('', f'■ {label}'))
         lines.extend(f'・{region}' for region in regions)
     return '\n'.join(lines)
+
+
+def _marine_text(report):
+    return marine_text((report,))
 
 
 def _nankai_text(report):

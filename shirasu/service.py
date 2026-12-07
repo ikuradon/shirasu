@@ -5,7 +5,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 import contextlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 import fcntl
 import hashlib
 import logging
@@ -18,7 +18,6 @@ import threading
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-import azarashi
 from azarashi.reports import dcr, dcx
 from nostr_sdk import (
     ClientBuilder,
@@ -62,6 +61,14 @@ from shirasu.outbox import (
 )
 from shirasu.receiver import GpsdReceiver
 from shirasu.reports.format import report_message
+from shirasu.reports.marine import (
+    DEFAULT_MARINE_WAIT_SECONDS,
+    MarineCollector,
+    image_matches,
+    marine_message,
+    marine_summary,
+    saved_report,
+)
 from shirasu.reports.nankai import NankaiCollector, late_page_message, nankai_page_message, nankai_summary
 from shirasu.reports.publication import message_hashtags, post_message
 from shirasu.reports.tags import nankai_tags, report_hashtags, report_tags
@@ -89,6 +96,7 @@ class Settings:
     images: ImagePublisher | None = None
     typhoon_wait_seconds: float = DEFAULT_COLLECTION_WAIT_SECONDS
     nankai_wait_seconds: float = DEFAULT_COLLECTION_WAIT_SECONDS
+    marine_wait_seconds: float = DEFAULT_MARINE_WAIT_SECONDS
     # The public status event (shirasu.status_event); off unless SHIRASU_STATUS_EVENT=1.
     status_event: bool = False
     # The NIP-28 channel (shirasu.channel) from SHIRASU_CHANNEL_ID; None posts kind 1 only.
@@ -120,6 +128,7 @@ class Settings:
             images=ImagePublisher.from_environment(values),
             typhoon_wait_seconds=float(get('SHIRASU_TYPHOON_WAIT_SECONDS', cls.typhoon_wait_seconds)),
             nankai_wait_seconds=float(get('SHIRASU_NANKAI_WAIT_SECONDS', cls.nankai_wait_seconds)),
+            marine_wait_seconds=float(get('SHIRASU_MARINE_WAIT_SECONDS', cls.marine_wait_seconds)),
             status_event=switch(values, 'SHIRASU_STATUS_EVENT', cls.status_event),
             channel=channel_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
             channel_relay=channel_relay_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
@@ -146,6 +155,12 @@ class Settings:
             or (settings.retry_max_age and settings.nankai_wait_seconds >= settings.retry_max_age)
         ):
             raise ValueError('Nankai wait must be 1..300 seconds and shorter than the retry lifetime')
+        if (
+            not math.isfinite(settings.marine_wait_seconds)
+            or not 1 <= settings.marine_wait_seconds <= 300
+            or (settings.retry_max_age and settings.marine_wait_seconds >= settings.retry_max_age)
+        ):
+            raise ValueError('Marine wait must be 1..300 seconds and shorter than the retry lifetime')
         if not settings.retry_max_age:
             logger.warning(
                 'SHIRASU_RETRY_MAX_AGE_SECONDS is 0: the retry time limit is disabled; an undelivered '
@@ -242,6 +257,7 @@ def settings_fingerprint(settings):
         'read_timeout': settings.read_timeout,
         'typhoon_wait_seconds': settings.typhoon_wait_seconds,
         'nankai_wait_seconds': settings.nankai_wait_seconds,
+        'marine_wait_seconds': settings.marine_wait_seconds,
         'status_event': 'enabled' if settings.status_event else 'disabled',
         'channel': 'disabled'
         if settings.channel is None
@@ -346,8 +362,8 @@ class Nostr:
 
 
 def _saved_report(row):
-    """Decode a saved typhoon point again, at its saved receipt time."""
-    return azarashi.decode(row['nmea'], timestamp=datetime.fromtimestamp(row['received_ms'] / 1000, UTC))
+    """Decode a saved typhoon point or marine message again, at its saved receipt time."""
+    return saved_report(row)
 
 
 def is_publishable(report):
@@ -365,6 +381,7 @@ class Service:
         images=None,
         typhoon_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
         nankai_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
+        marine_wait_seconds=DEFAULT_MARINE_WAIT_SECONDS,
         channel=None,
     ):
         self.nostr = nostr
@@ -377,6 +394,8 @@ class Service:
         self.typhoons = None
         if images is not None or TyphoonCollector.has_saved_state(outbox):
             self.typhoons = TyphoonCollector(outbox, wait_seconds=typhoon_wait_seconds, collect=images is not None)
+        # Always on, like Nankai: one issuance is spread over several messages, with or without images.
+        self.marine = MarineCollector(outbox, wait_seconds=marine_wait_seconds)
         self.wake = asyncio.Event()
         # Per collection kind: failed signing attempts and when to try again.
         self.signing_failures = {}
@@ -616,10 +635,15 @@ class Service:
         self.state['last_delivery_error_at'] = self.clock()
         logger.error('Outbox full; received report could not be saved')
 
-    def _enqueue(self, report, key, event, now):
+    def _maintain_collections(self, now):
+        # Capacity is shared by signed events and the durable collectors.
         self.nankai.maintain(now)
         if self.typhoons is not None:
             self.typhoons.maintain(now)
+        self.marine.maintain(now)
+
+    def _enqueue(self, report, key, event, now):
+        self._maintain_collections(now)
         try:
             events = self._post_events(key, event, is_training_report(report))
         except Exception:
@@ -640,10 +664,7 @@ class Service:
         self.state['last_received'] = now
         if not is_publishable(report):
             return 'ignored'
-        # Capacity is shared by signed events and both durable collectors.
-        self.nankai.maintain(now)
-        if self.typhoons is not None:
-            self.typhoons.maintain(now)
+        self._maintain_collections(now)
         result = self.nankai.accept(report, now)
         if result not in ('immediate', 'page'):
             return self._collected(result)
@@ -659,10 +680,26 @@ class Service:
                 include_image = False
             elif result != 'immediate':
                 return self._collected(result)
-        event = self._report_event(report, page, include_image)
+        marine = None
+        if not page and isinstance(report, dcr.Marine):
+            result = self.marine.accept(report, now)
+            if result == 'text':
+                include_image = False
+            elif result != 'immediate':
+                return self._collected(result)
+            # A message of a collected issuance lists only its pairs not posted nor superseded.
+            marine = self.marine.alone_pairs(report)
+        return self._post_alone(report, page, include_image, now, marine)
+
+    def _post_alone(self, report, page, include_image, now, marine=None):
+        event = self._report_event(report, page, include_image, marine)
         if event is None:
             return 'failed'
-        return self._enqueue(report, report_key(report), event, now)
+        result = self._enqueue(report, report_key(report), event, now)
+        if marine is not None and result == 'queued':
+            # Its listed pairs are posted now.
+            self.marine.posted_alone(report, now, marine)
+        return result
 
     def _collected(self, result):
         """Act on a collector's answer for a report it kept (or refused as full)."""
@@ -672,18 +709,31 @@ class Service:
             self.wake.set()
         return result
 
-    def _report_event(self, report, page, include_image):
-        """Sign one report on its own, falling back to plain text; None when it cannot be published."""
+    def _report_event(self, report, page, include_image, marine=None):
+        """Sign one report on its own, falling back to plain text; None when it cannot be published.
+
+        ``marine`` names the pairs a marine message's post lists: body, area tags and image show only those.
+        """
         entries: tuple = ()
+        if marine is not None and not image_matches((report,), marine):
+            include_image = False  # The image would show a pair the post does not list.
         if self.images is not None and include_image:
             # On failure _build_event records the error and preserves the text.
             with contextlib.suppress(Exception):
                 entries = (image_entry(report),)
-        machine_tags = self._machine_tags(lambda: report_tags((report,)))
+        machine_tags = self._machine_tags(lambda: report_tags((report,), marine=marine))
         try:
-            message = late_page_message(report) if page else report_message(report)
+            if marine is not None:
+                message = marine_message(report, marine)
+            else:
+                message = late_page_message(report) if page else report_message(report)
             event = self._build_event(message, entries, include_image=include_image, machine_tags=machine_tags)
         except Exception:
+            if marine is not None:
+                # The decoder's text would list pairs that were posted or superseded.
+                logger.exception('Marine message discarded; it cannot be formatted')
+                self._count('discarded_reports')
+                return None
             # One malformed report must not stop reception of every other
             # report; only a failure to save stops the receiver.
             logger.exception('Report could not be formatted report=%s; publishing text only', type(report).__name__)
@@ -698,12 +748,11 @@ class Service:
 
     async def publish_one(self):
         now = self.clock()
-        self.nankai.maintain(now)
-        if self.typhoons is not None:
-            self.typhoons.maintain(now)
+        self._maintain_collections(now)
         self._summarize_nankai(now)
         if self.typhoons is not None:
             self._summarize_typhoons(self.typhoons)
+        self._summarize_marine()
         maintenance = self.outbox.maintain(self.clock())
         if maintenance['expired']:
             logger.warning('Expired %s undelivered reports; retry deadline reached', maintenance['expired'])
@@ -772,6 +821,30 @@ class Service:
                 row_training=lambda row: is_training_report(_saved_report(row)),
             )
 
+    def _summarize_marine(self):
+        """Sign the first due marine warning post into the outbox, if any."""
+        batch = None
+        if self.clock() >= self.signing_retry_at.get('marine', 0):
+            batch = self.marine.due(self.clock())
+            if batch is None:  # Idle: forget this kind's waiting-summary log markers.
+                self._forget_full_summaries('marine')
+        if batch is not None:
+            training = batch.classification == 7
+            self._summarize(
+                self.marine,
+                batch,
+                lambda: marine_summary(batch),
+                # Body, image and area tags show the same pairs: no image if its messages hold others.
+                batch.image_entries,
+                lambda row: marine_message(_saved_report(row), batch.row_pairs(row)),
+                'marine',
+                self.clock(),
+                lambda: report_tags(batch.reports, marine=batch.pairs),
+                lambda row: report_tags((_saved_report(row),), marine=batch.row_pairs(row)),
+                training=lambda: training,
+                row_training=lambda row: training,
+            )
+
     async def _send(self, record, event):
         """Send the outbox head once and record the outcome."""
         try:
@@ -828,6 +901,7 @@ class Service:
             self.state['typhoon_buffered_reports'] = self.typhoons.pending_count()
         else:
             self.state['typhoon_buffered_reports'] = 0
+        self.state['marine_buffered_reports'] = self.marine.pending_count()
         self.outbox.set_status_many({**self.state, 'heartbeat': now}, now)
 
     async def monitor(self):
@@ -941,6 +1015,7 @@ async def run(settings, stop=None):
                 images=settings.images,
                 typhoon_wait_seconds=settings.typhoon_wait_seconds,
                 nankai_wait_seconds=settings.nankai_wait_seconds,
+                marine_wait_seconds=settings.marine_wait_seconds,
                 channel=settings.channel,
             )
             service.adopt_channel()

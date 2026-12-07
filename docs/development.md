@@ -9,7 +9,7 @@
 | gpsd接続・受信 | `shirasu/receiver.py` |
 | 再送・重複抑制・保存形式 | `shirasu/outbox.py` |
 | 投稿本文・DCXの指示・機械が読めるタグ | `shirasu/reports/format.py`、`shirasu/reports/dcx.py`、`shirasu/reports/tags.py` |
-| 台風・南海トラフの集約 | `shirasu/reports/typhoon.py`、`shirasu/reports/nankai.py` |
+| 台風・南海トラフ・海上警報の集約 | `shirasu/reports/typhoon.py`、`shirasu/reports/nankai.py`、`shirasu/reports/marine.py` |
 | 画像URL・ALT | `shirasu/images/protocol.py`、`publication.py`、`alt.py` |
 | 状態CLI・監視・バックアップ・稼働状況の公開 | `shirasu/inspection.py`、`health.py`、`metrics.py`、`backup*.py`、`status_event.py` |
 | 画像HTTP API | `image_service/app.py` |

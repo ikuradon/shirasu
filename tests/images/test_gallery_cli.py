@@ -208,7 +208,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertNotIn('post_text', row)
         (post,) = row['posts']
         self.assertEqual(post['record_indexes'], [0])
-        self.assertEqual(post['kind'], 'single')
+        self.assertEqual(post['kind'], 'marine')
         self.assertEqual(post['images'], row['images'])
         records = json.loads((self.output / row['records_path']).read_text(encoding='utf-8'))
         self.assertEqual([(r['nmea'], r['received_ms']) for r in records], list(self.case.records))
