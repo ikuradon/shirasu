@@ -171,7 +171,7 @@ CSP は今のまま（同じオリジンだけ）です。
 ### 地図のデータ（`map/`）
 
 ```sh
-npm ci --prefix tools/assets/site-map           # 開発時だけ: mapshaper 0.6.121 と依存を package-lock.json のとおりに
+npm ci --prefix tools/assets/site-map           # 開発時だけ: mapshaper 0.8.19 と依存を package-lock.json のとおりに
 python3 tools/assets/prepare_site_map.py         # vendor/jma/ と vendor/natural-earth/ から site/map/ を作り直す
 python3 tools/assets/prepare_site_map.py --check # 作り直して、入っているものと1バイトずつ比べる（CI でも実行）
 ```
