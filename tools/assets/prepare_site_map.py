@@ -30,7 +30,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / 'site' / 'map'
-MAPSHAPER = 'mapshaper@0.6.121'
+MAPSHAPER = 'mapshaper@0.8.19'
 # The development tools, pinned with their dependencies (package-lock.json).
 TOOLS = ROOT / 'tools' / 'assets' / 'site-map'
 MAPSHAPER_BIN = TOOLS / 'node_modules' / '.bin' / 'mapshaper'
