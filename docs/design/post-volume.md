@@ -166,6 +166,11 @@ CREATE TABLE IF NOT EXISTS post_threads (
 - 設定 `SHIRASU_CHANNEL_ONLY_REPEATS`（既定 1）。0 なら 2.2・2.3 を使わず今までどおり（記録もしない）。
 - チャンネルだけの投稿は C の元の投稿として記録しない（1.2 のとおり）。その続報は元がないのでトップレベルになりうる（kind 1 に出る場合）。
 - 判定の材料（電文の値・記録）が読めない・例外のときは kind 1（今までどおり）にし、`volume_failures` を数える。SQLite の失敗は止める。
+- **記録は、それを作った kind 1 が届かなければ消す**: 各行は最後にその内容を kind 1 で出した outbox の行のキー（`kind1_key`）を持ち、その行が拒否・期限切れ・破損になれば（C の `post_threads` と同じ箇所で）その行を消す。
+  チャンネルだけの投稿は `kind1_key` を変えない。これでリレーの障害で kind 1 が届かなかった警報は、次の発表で kind 1 に出る。
+- チャンネルだけの投稿は `post_threads` に記録しない。そのため、その後の kind 1 の解除は、もっと前の kind 1 に返信するか（7日以内）、トップレベルになる（受け入れる）。
+- チャンネルだけの投稿は kind 42 がリレーに受け付けられることに頼る（[nip28-channel.md 7章](nip28-channel.md#7-yabume-の書き込みの方針)。拒否されると公開の場所に出ない。`channel_rejected_events` で分かる）。
+- **公開の順序**: サイトの変更（`isPost` が `channel-only` の写しを表示する）を受信機より先に公開する。逆だと、その間チャンネルだけの警報がサイトに出ない。
 
 ### 2.2 海上警報（M2）
 
@@ -184,6 +189,7 @@ CREATE TABLE IF NOT EXISTS marine_volume (
     pairs TEXT NOT NULL,               -- 今の発表で投稿した（警報, 海域）の和集合（JSON）
     kind1 INTEGER NOT NULL,            -- 今の発表の最初の回を kind 1 に出したか
     previous_pairs TEXT,               -- 前の発表の組（JSON）。なければ NULL
+    kind1_key TEXT NOT NULL,           -- 最後に kind 1 に出した海上の要約の outbox のキー
     updated_at REAL NOT NULL,
     PRIMARY KEY (identity, stream_key)
 )
@@ -198,6 +204,8 @@ CREATE TABLE IF NOT EXISTS marine_volume (
 | G が記録の発表と同じ（【追加】の回） | `previous_pairs` | 今の発表の最初の回を kind 1 に出していれば kind 1（C の F1 で返信になる）。そうでなければ ②③④ |
 | G が記録の発表より古い（遅れて届いた古い発表） | なし | 訂正なら kind 1、ほかはチャンネルだけ |
 
+- 「その日の最初の発表」は、定時・臨時を区別せず、その日（JST、発表時刻）に最初に投稿した発表（電文から定時かどうかは分からない）。通報区分ごとに数える。
+- 海上の取消（情報種別 2）は集約されず単独で出る（今までどおり kind 1）。そのとき同じ通報区分の行を消す（次の発表は「記録なし」で kind 1）。
 - 解除（Dw=0）は ③④ に数えない。すべて解除の回も同じ規則（その日の最初でなければチャンネルだけ）。
 - **記録の更新**は、要約を outbox に入れた（`queued`）のと同じトランザクションで、行き先に関係なく行う: G が新しければ `previous_pairs` ← `pairs`、`pairs` ← P、`kind1` ← 判定、G が同じなら `pairs` に P を足す。古い G では更新しない。
 - 再起動の前後で同じ（SQLite）。`maintain` で 7 日より古い行は消す。
@@ -217,41 +225,61 @@ CREATE TABLE IF NOT EXISTS weather_volume (
     sub_category INTEGER NOT NULL,     -- 細分（weather_related_disaster_sub_categories）
     state INTEGER NOT NULL,            -- 1 発表、2 解除
     seen_at REAL NOT NULL,             -- 最後に投稿した時刻（受信時刻）
+    kind1_key TEXT NOT NULL,           -- この（区域, 細分）を最後に kind 1 に出した outbox のキー
     PRIMARY KEY (identity, classification, region, sub_category)
 )
 ```
 
 - **再発表**: 投稿の（区域, 細分）の**すべて**に、同じ通報区分で状態 1 の記録があり、その `seen_at` が `WEATHER_REPEAT_SECONDS`（6 時間）以内。→ チャンネルだけ。1つでも新しい（区域, 細分）があれば kind 1。
+- 電文の値は `weather_forecast_regions_raw`・`weather_related_disaster_sub_categories_raw`・`weather_warning_state_raw`（azarashi 0.17.1）。
 - 記録の更新は、outbox に入れた（`queued`）のと同じトランザクションで、行き先に関係なく、投稿のすべての（区域, 細分）について状態と時刻を書く（解除も状態 2 として書く。解除の後の発表は kind 1）。7 日より古い行は消す。
+- **取消（情報種別 2）**は、その（区域, 細分）の行を消す（取り消された発表を「前の発表」にしない。次の発表は kind 1）。訂正（1）は kind 1 に出し、記録を書く。
 
-### 2.4 実データでの見込み（2026-12-10 07時〜12-17 07時 JST、wss://yabu.me のボットの kind 1 48 件に規則を当てた試算）
+### 2.4 実装の場所
+
+1. 行き先の判定と記録は既存のモジュールに置く（新しいモジュールは配布物一覧の版上げが要る。1.5 と同じ）: 判定は `shirasu/reports/marine.py`（海上）と `shirasu/reports/tags.py`（気象、電文の値を読む既存の場所）、表の作成・更新・消去は `shirasu/outbox.py`（`post_threads` と同じ）。
+2. チャンネルだけの合図: `Service._post_events` に `channel_only` を足す（`training` とは別。`#訓練` は足さない）。`Nostr.build_channel_event` が `channel_only` のとき `["L","shirasu.flag"]`（無ければ）と `["l","channel-only","shirasu.flag"]` を足す（機械タグの作成に失敗しても付く）。
+3. C との順序: 行き先を**署名の前に**決め、チャンネルだけなら `_thread` を引かない（返信のタグを作らない）。kind 1 なら今までどおり C の判定。
+4. トランザクション: `Outbox.enqueue_events` と `MarineCollector.complete` に記録の引数を足し、行を入れたのと同じトランザクションで書く（`queued` のときだけ）。`MarineBatch` に `issued_at`・`information_type` を足す（`due` で group の行から）。
+5. 消去: `mark_rejected`・`mark_corrupt`・`mark_failed`（期限・`MAX_ATTEMPTS`）・`maintain_in_transaction`（期限切れと7日）・`add_channel_copy(replace=True)` で、`kind1_key` が一致する行を消す（`post_threads` と同じ箇所）。
+6. バックアップ: `backup.py` は表があれば種類が table であること・列・主キー・値（空でない鍵、有限の時刻、JSON の組、0/1 の `kind1`、整数のコード）を確かめ、無い古いバックアップも受け付ける。
+7. 設定と数: `Settings` に `SHIRASU_CHANNEL_ONLY_REPEATS`（`--check-settings`・`settings_fingerprint`・`compose.yaml`・`.env.example`）。`volume_failures` と、チャンネルだけにした件数 `channel_only_reports` を状態・メトリクス（`shirasu_volume_failures_total`・`shirasu_channel_only_reports_total`）・`--status` に出す。
+8. サイト: `site/js/model.js` の `isPost` が、チャンネルの root を持ち `reply` のない kind 42 で、訓練**または** `channel-only` の旗を持つものを表示する（訓練としては数えない）。コメントと `docs/design/nip28-channel.md` 5章・`shirasu/channel.py` の説明も直す。
+
+### 2.5 実データでの見込み（2026-12-10 07時〜12-17 07時 JST、wss://yabu.me のボットの kind 1 48 件に規則を当てた試算）
 
 | 種類 | 今 | 規則の後 |
 | --- | --- | --- |
-| 海上警報 | 29 | 8（その日の最初 7、ほかに新しい種類 1。12-17 05:36 は暴風（22）も加わった） |
+| 海上警報 | 29 | 8（その日の最初 7、ほかに新しい種類 1。12-17 05:36 は暴風（22）も加わった）。期間の直前の 12-10 05:36 の発表を記録済みとした数で、記録なしから始めると 9 |
 | 気象 | 10 | 2（12-13 の鹿児島の2区域の最初の2件。残り 8 件は6時間以内の同じ区域・警報） |
 | ほか（Lアラート・震源・震度） | 9 | 9 |
 | 合計 | 48（1日 6.9） | 19（1日 2.7） |
 
 C の返信（Lアラートの解除など）はこの 19 件の中で、ホームから隠れる分がさらに減る。
 
-### 2.5 成功条件
+### 2.6 成功条件
 
 | ID | 条件 | 確かめ方 |
 | --- | --- | --- |
 | D1 | 海上: 2.2 の表の各行（その日の最初・訂正・新しい種類・暴風/台風の新しい組・記録なし・7日超・【追加】（最初の回が kind 1／チャンネル）・古い発表）が表どおりの行き先になる | 単体テスト（実データの電文） |
-| D2 | 気象: 6時間以内の同じ区域・細分はチャンネルだけ、新しい区域を含む・6時間超・解除の後・訂正・取消はkind 1 | 単体テスト（実データの電文） |
+| D2 | 気象: 6時間以内の同じ区域・細分はチャンネルだけ、新しい区域を含む・6時間超・解除の後・取消の後・訂正・取消はkind 1。海上の取消の後の発表は kind 1 | 単体テスト（実データの電文） |
+| D2b | 記録を作った kind 1 が拒否・期限切れ・破損になると、次の同じ発表は kind 1 | 単体テスト |
+| D2c | チャンネルだけの投稿は `post_threads` に書かない。`fail`・`immediate`・`text`・訓練の経路は今までどおり | 単体テスト |
 | D3 | チャンネルだけの投稿は kind 42 の1行だけで、`channel-only` の旗を持ち `#訓練` を持たない。ほかのタグ・本文は kind 1 に出す場合と同じ | 単体テスト |
 | D4 | チャンネル未設定、または設定 0 なら今までどおり kind 1（設定 0 では記録もしない） | 単体テスト |
 | D5 | 再起動の後も同じ判定。バックアップの検証・復元が表あり・なしの両方で通る | 単体テスト |
 | D6 | 判定の例外は kind 1 で投稿を止めない（`volume_failures`）。記録は `queued` のときだけ | 単体テスト |
 | D7 | サイトは `channel-only` の旗の kind 42 を表示する（訓練としては数えない） | site のテスト |
 | D8 | C の動き（1章）と既存のテスト・CI が変わらず通る | CI |
-| D9 | specification・operations・README・`.env.example`・`compose.yaml` に kind 1／チャンネルの出し分けと設定を書く | 差分の確認 |
+| D9 | specification・operations・README・`.env.example`・`compose.yaml`・`docs/design/nip28-channel.md` に kind 1／チャンネルの出し分け・設定・公開の順序を書く | 差分の確認 |
+
+テストの電文: 定時の海上（通報区分 3・情報種別 0）と気象の発表（状態 1）は 2026-12-10〜17 に公開された実際の電文を使う。訂正・取消・解除・暴風・古い発表・7日超などは実データに無いので、既存のテストと同じく作った電文を使う。
+実データの再生（海上 29 件・気象 10 件）で 2.5 の数（記録なしから海上 9、気象 2）になることもテストにする。
 
 ## 3. 戻し方
 
 - `SHIRASU_FOLLOW_UP_REPLIES=0` で再起動: 新しい続報はトップレベルに戻る。署名済み・送信済みの返信は変えない。
+- 公開の順序は2.1のとおりサイトが先。受信機だけ戻すときはサイトはそのままでよい。
 - `SHIRASU_CHANNEL_ONLY_REPEATS=0` で再起動: 海上警報・気象は全部 kind 1 に戻る。保存済みで未送信のチャンネルだけの写しはそのまま送られる。
 - 旧版へ戻す: `post_threads`・`marine_volume`・`weather_volume` は使われないだけ（消さなくてよい）。
 
