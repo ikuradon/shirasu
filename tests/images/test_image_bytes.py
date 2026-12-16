@@ -1,10 +1,14 @@
-"""Published URLs must keep returning the same bytes: v1-v6 PNG and v5-v6 w1.
+"""Published URLs must keep returning the same bytes: v1-v7 PNG and v5-v7 w1.
 
 v6 is v5 with the logo, so pull requests compare it on a sample (v6_sample):
 one case per category, a long legend, the cancellations over a map (their
 locator moves up for the logo) and the synthetic edges. Releases set
 SHIRASU_ALL_V6_IMAGE_BYTES=1 and compare every v6 image; the baseline always
 holds all of them.
+
+v7 draws marine warnings itself and is v6 for everything else, so its baseline
+holds the same sample, every marine case and issuances with a previous one
+(v7_cases); every run compares all of it.
 
 The SHA-256 baseline is recorded on amd64, the architecture of the image
 service in production; arm64 renders some of these images differently.
@@ -32,9 +36,10 @@ import unittest
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
-    from image_service import render, render_preview, render_v2, render_v3, render_v4, render_v6
+    from image_service import render, render_preview, render_v2, render_v3, render_v4, render_v6, render_v7
     from shirasu.images.publication import image_entry
     from tests.images.test_image_renderer import TYPHOON, change_fields
+    from tests.images.test_marine_v7 import CURRENT_FRAMES, PREVIOUS_FRAMES, issuance, national, recorded
     from tests.qzqsm_samples import decode_reports, manifest
     from tools.preview.gallery_catalog import load_cases
 
@@ -139,6 +144,24 @@ def v6_sample():
     )
 
 
+def v7_cases(every):
+    """The bundles compared as v7: the v6 sample, every marine case and issuances with a previous one."""
+    sample = set(v6_sample())
+    result = {slug: records for slug, records in every.items() if slug in sample or 'marine' in slug.lower()}
+    current, previous = national(30, 30)
+    result.update(
+        {
+            # The public recording's 11:35 issuance, compared with the 05:35 one.
+            'v7-marine-previous': tuple(recorded(CURRENT_FRAMES + PREVIOUS_FRAMES)),
+            'v7-marine-national-previous': (*issuance(current), *issuance(previous, hour=2, minute=35)),
+            # Areas only v7 can map: a wide code with a differently coloured member, and warning code 31.
+            'v7-marine-wide-member': tuple(issuance([(3100, 0), (3110, 11)])),
+            'v7-marine-other-warning': tuple(issuance([(2010, 31)])),
+        }
+    )
+    return result
+
+
 def image_hashes(*, all_v6=True):
     renderers = {
         'v1/png': lambda r: render.render(r).png,
@@ -151,10 +174,14 @@ def image_hashes(*, all_v6=True):
         'v6/w1': lambda r: render_v6.render_webp(r).data,
     }
     result, sample = {}, set(v6_sample())
-    for slug, records in cases().items():
+    every = cases()
+    for slug, records in every.items():
         for name, draw in renderers.items():
             if all_v6 or not name.startswith('v6/') or slug in sample:
                 result[f'{name}/{slug}'] = _hash(draw, records)
+    for slug, records in v7_cases(every).items():
+        result[f'v7/png/{slug}'] = _hash(lambda r: render_v7.render(r).png, records)
+        result[f'v7/w1/{slug}'] = _hash(lambda r: render_v7.render_webp(r).data, records)
     return result
 
 
