@@ -116,7 +116,7 @@ class FollowUpCase(unittest.IsolatedAsyncioTestCase):
             clock=self.clock,
             channel=channel,
             images=images,
-            channel_relay=HINT,
+            reply_relay=HINT,
             follow_up_replies=follow_up_replies,
         )
 
@@ -661,6 +661,18 @@ class SettingTests(unittest.TestCase):
         self.assertIn('follow_up_replies=enabled', main.settings_fingerprint(self.load()))
         with self.assertRaisesRegex(ValueError, 'SHIRASU_FOLLOW_UP_REPLIES'):
             self.load(SHIRASU_FOLLOW_UP_REPLIES='maybe')
+
+    def test_reply_hint_is_the_channel_relay_when_a_channel_is_configured(self):
+        self.assertEqual(self.load(SHIRASU_CHANNEL_ID=CHANNEL_ID).reply_relay, RELAY)
+        self.assertEqual(self.load(SHIRASU_CHANNEL_ID=CHANNEL_ID, SHIRASU_CHANNEL_RELAY=HINT).reply_relay, HINT)
+
+    def test_reply_hint_without_a_channel_is_the_relay_named_for_publication(self):
+        self.assertEqual(self.load(SHIRASU_CHANNEL_RELAY=HINT).reply_relay, HINT)
+
+    def test_reply_hint_without_either_is_empty_whatever_the_relays(self):
+        for values in ({}, {'SHIRASU_CHANNEL_RELAY': ' '}, {'SHIRASU_RELAY_URLS': 'ws://relay-internal:7777'}):
+            with self.subTest(values=values):
+                self.assertEqual(self.load(**values).reply_relay, '')
 
 
 if __name__ == '__main__':

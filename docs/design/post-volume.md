@@ -89,7 +89,7 @@ kind 1 の続報に、先頭へ次を足します（直接の返信なので NIP
 ["p", "<ボットの公開鍵>"]
 ```
 
-- リレーのヒントは `SHIRASU_CHANNEL_RELAY` と同じ値（`channel_relay_from_settings`。公開できる URL か空文字）。
+- リレーのヒントは、チャンネル設定時はチャンネルと同じリレー、未設定時は `SHIRASU_CHANNEL_RELAY` を明示したときだけその値、なければ空文字（`reply_relay_from_settings`）。チャンネルがないとき `SHIRASU_RELAY_URLS` からは選ばない（非公開のリレーを公開しないため）。
 - 本文に `nostr:` の参照は足しません（本文は今のまま）。
 - ほかのタグ（`t`、`imeta`、`L`/`l`、`area`、`qzqsm` など）の値と順序は変えません。
 
@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS post_threads (
   （新しいモジュールは配布物の一覧（release manifest）の版上げが要るため作らない。）
 - `shirasu/outbox.py`: `post_threads` の作成・記録・検索・消去（`*_in_transaction` の決まりに従う）。
 - `shirasu/service.py`: kind 1 を署名する前に元の投稿を引いてタグを足す（`Nostr.build_event` に `reply_to` を足す）。`build_channel_event` は NIP-10 の `e`・`p` を除く。
-  `Settings` に `SHIRASU_FOLLOW_UP_REPLIES`（`--check-settings`・`settings_fingerprint` にも出す）。リレーのヒント（`Settings.channel_relay`）を `Service` に渡す（チャンネル未設定でも使う）。
+  `Settings` に `SHIRASU_FOLLOW_UP_REPLIES`（`--check-settings`・`settings_fingerprint` にも出す）。リレーのヒント（`Settings.reply_relay`、1.3）を `Service` に渡す。
 - `shirasu/reports/marine.py`・`typhoon.py`・`nankai.py`: `complete` が記録する鍵を受け取り、kind 1 を入れたのと同じトランザクションで記録する。
 - `compose.yaml`・`.env.example`: `SHIRASU_FOLLOW_UP_REPLIES` を渡す・書く（compose は環境変数を1つずつ渡しているため）。
 - サイト（`site/`）: 変更なし（kind 1 はすべて表示、kind 42 で `reply` のあるものは表示しない今の規則のまま）。

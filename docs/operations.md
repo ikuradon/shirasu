@@ -206,7 +206,7 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
 | `MAX_PENDING` | `SHIRASU_MAX_PENDING` | 1000 |
 | （新設） | `SHIRASU_STATUS_EVENT`（`1`で[稼働状況の公開](#稼働状況の公開kind-30078)を有効にする） | 無効 |
 | （新設） | `SHIRASU_CHANNEL_ID`（[チャンネル](#チャンネルnip-28)のkind 40のID。空ならkind 1だけ） | 空 |
-| （新設） | `SHIRASU_CHANNEL_RELAY`（サイトが読むリレー。`e`タグと作成の確認に使う） | `SHIRASU_RELAY_URLS`の最初の公開できるURL |
+| （新設） | `SHIRASU_CHANNEL_RELAY`（サイトが読むリレー。`e`タグと作成の確認に使う） | `SHIRASU_RELAY_URLS`の最初の公開できるURL（チャンネル未設定時の[返信](#続報の返信)では空） |
 | （新設） | `SHIRASU_FOLLOW_UP_REPLIES`（[続報の返信](#続報の返信)。`0`で無効） | 有効 |
 | （環境変数のまま） | `SHIRASU_IMAGE_SIGNING_KEY`（秘密。`/run/secrets/shirasu_image_signing_key`か`SHIRASU_IMAGE_SIGNING_KEY_FILE`でも渡せる） | 空（画像なし） |
 
@@ -508,6 +508,7 @@ kind 42が拒否されてもkind 1の配送は止まりませんが、訓練は�
 | 続報（元が分かる） | 返信 | 写し（返信のタグなし） |
 | テスト・訓練（チャンネル設定時） | 出さない | 写しだけ |
 
+- 返信の`e`タグのリレーは公開されます。チャンネル設定時はチャンネルと同じリレー、未設定時は`SHIRASU_CHANNEL_RELAY`を設定したときだけその値で、設定がなければ空です（`SHIRASU_RELAY_URLS`からは選びません）。
 - 元の投稿は状態DBの表`post_threads`に7日間残ります。再起動や重複抑制（24時間）の後の解除も返信になります。
 - バックアップはこの表を含み、検証します。表のない古いバックアップもそのまま使えます。
 - `--status`の「返信にできず投稿」（メトリクスの`thread_failures_total`）は、返信先を調べられずトップレベルで出した数です。

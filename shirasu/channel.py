@@ -151,6 +151,19 @@ def channel_from_settings(values, relay_urls):
     return Channel(channel_id(str(value).strip()), channel_relay_from_settings(values, relay_urls))
 
 
+def reply_relay_from_settings(values, relay_urls):
+    """The relay hint of a follow-up reply's e tag: the channel's, else SHIRASU_CHANNEL_RELAY when set, else ''.
+
+    Without a channel it is never taken from SHIRASU_RELAY_URLS: the hint is published,
+    and a relay the operator did not name for publication may be a private one.
+    """
+    channel = channel_from_settings(values, relay_urls)
+    if channel is not None:
+        return channel.relay
+    relay = values.get('SHIRASU_CHANNEL_RELAY')
+    return relay_hint(str(relay)) if relay is not None and str(relay).strip() else ''
+
+
 def channel_content(relay_urls):
     """The kind 40 content (NIP-28: name, about, picture, relays), with only publishable relays."""
     relays = [relay for relay in (public_relay(url) for url in relay_urls.split(',') if url.strip()) if relay]

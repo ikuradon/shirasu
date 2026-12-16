@@ -45,6 +45,7 @@ from shirasu.channel import (
     channel_relay_from_settings,
     is_training_post,
     is_training_report,
+    reply_relay_from_settings,
 )
 from shirasu.common import DEFAULT_COLLECTION_WAIT_SECONDS, DEFAULT_STATE_PATH, state_path
 from shirasu.images.alt import DEFAULT_IMAGE_ALT, image_alt_text
@@ -110,8 +111,10 @@ class Settings:
     status_event: bool = False
     # The NIP-28 channel (shirasu.channel) from SHIRASU_CHANNEL_ID; None posts kind 1 only.
     channel: Channel | None = None
-    # The relay the site reads: the hint of e tags (channel and replies) and --create-channel's confirmation.
+    # The relay the site reads, for the channel's e tag and --create-channel's confirmation.
     channel_relay: str = ''
+    # The relay hint of follow-up replies (channel.reply_relay_from_settings); may be ''.
+    reply_relay: str = ''
     # Post a follow-up as a NIP-10 reply to its first post (docs/design/post-volume.md); SHIRASU_FOLLOW_UP_REPLIES.
     follow_up_replies: bool = True
 
@@ -144,6 +147,7 @@ class Settings:
             channel=channel_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
             channel_relay=channel_relay_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
             follow_up_replies=switch(values, 'SHIRASU_FOLLOW_UP_REPLIES', cls.follow_up_replies),
+            reply_relay=reply_relay_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
         )
         if (
             not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
@@ -406,12 +410,12 @@ class Service:
         nankai_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
         marine_wait_seconds=DEFAULT_MARINE_WAIT_SECONDS,
         channel=None,
-        channel_relay='',
+        reply_relay='',
         follow_up_replies=True,
     ):
         self.nostr = nostr
         self.channel = channel
-        self.channel_relay = channel_relay
+        self.reply_relay = reply_relay
         self.follow_up_replies = follow_up_replies
         self.outbox = outbox
         self.stop = stop
@@ -518,7 +522,7 @@ class Service:
         """build_event's arguments that make a follow-up reply to its root; none otherwise."""
         if thread is None or thread.root is None:
             return {}
-        return {'reply_to': (thread.root.event_id, self.channel_relay)}
+        return {'reply_to': (thread.root.event_id, self.reply_relay)}
 
     def _build_event(self, message, entries, *, include_image=True, machine_tags=(), reply=None):
         reply = reply or {}
@@ -1089,7 +1093,7 @@ async def run(settings, stop=None):
                 nankai_wait_seconds=settings.nankai_wait_seconds,
                 marine_wait_seconds=settings.marine_wait_seconds,
                 channel=settings.channel,
-                channel_relay=settings.channel_relay,
+                reply_relay=settings.reply_relay,
                 follow_up_replies=settings.follow_up_replies,
             )
             service.adopt_channel()
