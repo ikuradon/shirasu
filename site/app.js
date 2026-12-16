@@ -39,6 +39,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const now = () => Math.floor(Date.now() / 1000);
 const jst = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const jstTime = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
+const jstDate = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', weekday: 'short' });
 const jstMinute = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'long', timeStyle: 'short' });
 const jstFull = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'long', timeStyle: 'medium' });
 function ago(sec) {
@@ -64,6 +65,13 @@ const MARINE = '海上警報';
 const marineOnly = () => state.types.size === 1 && state.types.has(MARINE);
 const mapMuted = (family) => family === MARINE && !marineOnly();
 const mapColor = (family) => (mapMuted(family) ? 'var(--muted-marine)' : typeColor(family));
+
+/**
+ * The post that appeared last in the time-lapse (the newest of those drawn together), marked "いま"
+ * until the next one. From the plan, so a post taking its copy's place is followed.
+ */
+const playingPost = () => (state.play?.count ? state.play.plan.posts[state.play.count - 1] : null);
+const TAG_NOW = '<span class="tag-now">いま</span>';
 
 /** Re-render a container and give focus back to the element with the same data key. */
 function keepFocus(container, key, fn) {
@@ -93,7 +101,9 @@ const state = {
   q: view.q,
   period: view.period || ALL,   // the map's and the list's period (js/period.js)
   area: view.area,         // the area or mark chosen on the map (its key), kept in the URL
-  play: null,              // the time-lapse: {plan, at, rate, running, count, shown: Set of the ids played so far}
+  // The time-lapse: {plan, at, rate, running, count, batch: posts that appeared together last,
+  // shown: Set of the ids played so far}
+  play: null,
   bucket: null,            // index into the activity bars, or null
   bucketSize: 1,           // hours per bar (3 on narrow screens)
   shown: PAGE,
@@ -240,6 +250,9 @@ function cardFor(r) {
     if (reused) { li.classList.remove('new'); void li.offsetWidth; }   // restart the slide-in on a reused card
     li.classList.add('new');
   }
+  const playing = r.id === playingPost()?.id;
+  li.classList.toggle('playing', playing);
+  if (playing) li.setAttribute('aria-current', 'true'); else li.removeAttribute('aria-current');
   return li;
 }
 
@@ -255,7 +268,7 @@ function card(r) {
   li.innerHTML = `
     <div class="thumb">${r.image ? `<img loading="lazy" decoding="async" alt="" src="${esc(r.image)}">` : '<span class="noimg">画像なし</span>'}</div>
     <div class="card-body">
-      <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}${channelOnly(r) ? TAG_ONLY : ''}
+      <div class="meta">${TAG_NOW}<span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}${channelOnly(r) ? TAG_ONLY : ''}
         <time class="time" datetime="${new Date(r.created_at * 1000).toISOString()}" title="${esc(jstFull.format(r.created_at * 1000))}">${jst.format(r.created_at * 1000)}・${ago(r.created_at)}</time></div>
       <h3>${esc(r.title)}</h3>
       ${diff ? `<p class="marine-diff">${esc(diff)}</p>` : ''}
@@ -284,7 +297,7 @@ function foldRow({ stream, records }, cards) {
   const range = `${jst.format(records.at(-1).created_at * 1000)}〜${jst.format(newest.created_at * 1000)}`;
   const diff = diffOf(newest);
   li.innerHTML = `<button type="button" class="fold-btn" data-id="fold:${stream}" data-fold="${stream}" aria-expanded="${open}"${open ? ` aria-controls="fold-${stream}"` : ''}>
-      <span class="fold-title"><span class="type">${esc(label(MARINE))}</span>${newest.training ? '<span class="tag-train">訓練・試験</span>' : ''}
+      <span class="fold-title">${TAG_NOW}<span class="type">${esc(label(MARINE))}</span>${newest.training ? '<span class="tag-train">訓練・試験</span>' : ''}
         <b>定時の海上警報 ${records.length} 件</b> <span class="fold-range">（${range}）</span></span>
       ${diff ? `<span class="marine-diff">${esc(diff)}</span>` : ''}
     </button>${open ? `<ul class="cards fold-cards" id="fold-${stream}"></ul>` : ''}`;
@@ -295,6 +308,8 @@ function foldRow({ stream, records }, cards) {
     li.querySelector('ul').append(...inner);
   }
   if (records.some((r) => freshIds.has(r.id))) li.classList.add('new');
+  // A closed fold stands for the post inside that appeared last; an open one marks the card itself.
+  if (!open && records.some((r) => r.id === playingPost()?.id)) li.classList.add('playing');
   li.addEventListener('animationend', (ev) => { if (ev.animationName === 'flash') li.classList.remove('new'); });
   return li;
 }
@@ -430,12 +445,14 @@ function renderMap() {
   if (state.play?.running && wait > 0) { mapTimer = setTimeout(renderMap, wait); return; }
   mapShown = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true }));
   const tagged = mapShown.filter((r) => r.map);
-  // The marine colour follows the type filter, which can leave the posts drawn the same.
-  const key = `${marineOnly()}|${drawKey(tagged)}`;
+  // The marine colour follows the type filter, and the time-lapse's "いま" may move to a post with
+  // nothing to draw: both can leave the posts drawn the same.
+  const latest = playingPost()?.id ?? null;
+  const key = `${marineOnly()}|${latest}|${drawKey(tagged)}`;
   if (key !== mapKey) {
     mapKey = key;
     mapDrawnAt = performance.now();
-    reportMap.show(tagged, { glow: glowAges() });
+    reportMap.show(tagged, { glow: glowAges(), latest });
   }
   renderMapNote();
 }
@@ -632,6 +649,30 @@ function renderPlay() {
   // Before a play, the rate it would start with.
   const rate = play?.rate ?? playRate ?? defaultRate(planNow());
   document.querySelectorAll('[data-rate]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.rate) === rate)));
+  renderClock();
+}
+
+/** Text only when it changes: the clock is looked at 10 times a second. */
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/**
+ * The large date and time over the map while a time-lapse plays or is paused, with the count, the rate
+ * and the post that appeared last. For the eyes only (aria-hidden): #play-status and the slider's
+ * label say where the play is.
+ */
+function renderClock() {
+  const play = state.play;
+  $('#play-clock').hidden = !play;
+  if (!play) return;
+  const at = Math.floor(play.at) * 1000;
+  setText($('#clock-time'), `${jstDate.format(at)} ${jstTime.format(at)}`);
+  setText($('#clock-sub'), `${play.count}/${play.plan.posts.length}件・${$(`[data-rate="${play.rate}"]`).textContent}`);
+  const r = playingPost();
+  const more = play.batch > 1 ? `（ほか${play.batch - 1}件）` : '';
+  setText($('#clock-latest'), r ? `${label(r.type)}${r.training ? '（訓練・試験）' : ''} ${r.title}` : '');
+  setText($('#clock-more'), r ? more : '');
 }
 
 function setPeriod(period) {
@@ -694,16 +735,30 @@ let playLast = 0;
 const PLAY_TICK_MS = 100;        // the play head moves 10 times a second; the page redraws only when a post appears
 const PLAY_DRAWS_PER_SECOND = 4;
 let playDrawn = 0;
+// With reduced motion the play head still moves (the user started it), but only once a second.
+const tickDelay = () => (reduceMotion.matches ? 1000 : PLAY_TICK_MS);
 
 /** What a time-lapse started now would play. */
 const planNow = () => playPlan([...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true })),
   state.period, now());
 
+// A one-line hint on the first play, once per browser; every time where nothing can be stored.
+const HINT_KEY = 'shirasu-play-hint';
+function showPlayHint() {
+  try {
+    if (localStorage.getItem(HINT_KEY)) return;
+    localStorage.setItem(HINT_KEY, '1');
+  } catch { /* cannot remember: show it */ }
+  $('#play-hint').hidden = false;
+}
+$('#play-hint-close').addEventListener('click', () => { $('#play-hint').hidden = true; $('#play').focus(); });
+
 function startPlay() {
   if (state.play) { resumePlay(); return; }
   const plan = planNow();
   if (!plan.posts.length) { $('#play-status').textContent = 'この期間に再生できる通報はありません。'; toast('この期間の通報はありません'); return; }
-  state.play = { plan, at: plan.start, rate: playRate ?? defaultRate(plan), running: false, count: 0, shown: new Set() };
+  state.play = { plan, at: plan.start, rate: playRate ?? defaultRate(plan), running: false, count: 0, batch: 0, shown: new Set() };
+  showPlayHint();
   $('#play-status').textContent = `${plan.posts.length}件の通報をタイムラプスで再生します。`;
   resumePlay();
   render();
@@ -712,11 +767,11 @@ function startPlay() {
 function resumePlay() {
   const play = state.play;
   if (!play || play.running) return;
-  if (play.at >= play.plan.end) { play.at = play.plan.start; play.count = 0; play.shown.clear(); render(); }
+  if (play.at >= play.plan.end) { play.at = play.plan.start; play.count = 0; play.batch = 0; play.shown.clear(); render(); }
   play.running = true;
   playLast = performance.now();
   clearTimeout(playTimer);
-  playTimer = setTimeout(tickPlay, PLAY_TICK_MS);
+  playTimer = setTimeout(tickPlay, tickDelay());
   renderPlay();
 }
 
@@ -732,6 +787,8 @@ function stopPlay({ quiet = false, why = '' } = {}) {
   if (!state.play) return;
   clearTimeout(playTimer);
   state.play = null;
+  $('#play-hint').hidden = true;
+  renderClock();
   if (!quiet) {
     $('#play-status').textContent = `${why}タイムラプスを止めました。期間の全部を表示しています。`;
     // The buttons answer at once; the list and the map are drawn again after that frame.
@@ -746,14 +803,18 @@ function tickPlay() {
   const play = state.play;
   if (!play?.running) return;
   const t = performance.now();
-  // With reduced motion the play head still moves (the user started it), in whole seconds without transitions.
   const ms = Math.min(1000, t - playLast);
   playLast = t;
   play.at = advance(play.plan, play.at, ms, play.rate);
   const count = shownBy(play.plan, play.at);
   // Posts that appear close together are drawn together: at most PLAY_DRAWS_PER_SECOND redraws.
   if (count !== play.count && (t - playDrawn >= 1000 / PLAY_DRAWS_PER_SECOND || play.at >= play.plan.end)) {
-    for (const r of play.plan.posts.slice(play.count, count)) { freshIds.add(r.id); play.shown.add(r.id); markArrived(r.id); }
+    for (const r of play.plan.posts.slice(play.count, count)) {
+      play.shown.add(r.id);
+      // No slide-in or glow with reduced motion.
+      if (!reduceMotion.matches) { freshIds.add(r.id); markArrived(r.id); }
+    }
+    play.batch = count - play.count;
     play.count = count;
     playDrawn = t;
     render();
@@ -766,7 +827,7 @@ function tickPlay() {
     renderPlay();
     return;
   }
-  playTimer = setTimeout(tickPlay, reduceMotion.matches ? 1000 : PLAY_TICK_MS);
+  playTimer = setTimeout(tickPlay, tickDelay());
 }
 
 $('#play').addEventListener('click', () => (state.play?.running ? pausePlay() : startPlay()));
@@ -831,7 +892,6 @@ $('#now').addEventListener('click', (ev) => { const b = ev.target.closest('[data
 
 // ---- statistics ---------------------------------------------------------------
 const WEEKDAYS = ['月', '火', '水', '木', '金', '土', '日'];
-const jstDate = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', weekday: 'short' });
 let statsKey = '';
 
 function countCard(title, c, cov) {

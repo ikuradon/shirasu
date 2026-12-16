@@ -121,6 +121,10 @@
             </div>
           </div>
         </div>
+        <div class="play-hint" id="play-hint" hidden>
+          <span>地図の上の時計が再生中の時刻です。速さは「1秒＝…」で変えられます</span>
+          <button type="button" id="play-hint-close" aria-label="案内を閉じる">✕</button>
+        </div>
         <p class="sr" id="period-range"></p>
         <p class="sr" id="play-status" role="status"></p>
       </div>
@@ -132,6 +136,11 @@
       <div class="map-body">
         <div class="map-frame">
           <svg id="map" class="map" role="group" aria-label="通報の地図。区域や印を選ぶと、その通報の一覧が出ます"></svg>
+          <div class="play-clock" id="play-clock" aria-hidden="true" hidden>
+            <b id="clock-time"></b>
+            <span id="clock-sub"></span>
+            <span class="clock-post"><span id="clock-latest"></span><span id="clock-more"></span></span>
+          </div>
           <div class="map-zoom">
             <button type="button" data-zoom="in" aria-label="拡大">＋</button>
             <button type="button" data-zoom="out" aria-label="縮小">－</button>
