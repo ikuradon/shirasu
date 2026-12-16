@@ -26,7 +26,7 @@ from image_service.regional_reports import RegionNotice
 
 FILL_ALPHA = 0.32
 EDGE_WIDTH = 1.4
-NEW_EDGE, NEW_WIDTH = '#ffffff', 5.0
+NEW_EDGE, NEW_SHADOW, NEW_WIDTH = '#ffffff', '#161a1f', 5.0
 DROPPED_EDGE = '#c8d0d6'
 DASHES = (0, (4, 3))
 LEGEND_TEXT = '#161a1f'
@@ -91,7 +91,21 @@ def _paint(ax, plan, painted, dropped):
             areas[code] = artist
     for code in sorted(plan.new_areas):
         area = areas[code]
-        # Inside the area only, so a neighbour's edge is never covered.
+        # Inside the area only, so a neighbour's edge is never covered. A dark
+        # band inside the white one keeps the edge visible on light fills
+        # (wind is pale yellow), not only wider.
+        shadow = PathPatch(
+            area.get_path(),
+            transform=area.get_transform(),
+            facecolor='none',
+            edgecolor=NEW_SHADOW,
+            linewidth=NEW_WIDTH + 4,
+            joinstyle='round',
+            zorder=3.3,
+            gid=f'marine-new-shadow-{code}',
+        )
+        shadow.set_clip_path(area)
+        ax.add_patch(shadow)
         edge = PathPatch(
             area.get_path(),
             transform=area.get_transform(),

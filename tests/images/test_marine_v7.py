@@ -276,6 +276,11 @@ class DrawingTests(unittest.TestCase):
         previous = issuance([(1000, 21), (5110, 11)], hour=2, minute=35)
         figure, plan, texts = self.draw(issuance([(1010, 22), (1020, 21), (6030, 20)]), previous)
         self.assertEqual(self.gids(figure, 'marine-new-edge-'), ['marine-new-edge-1010', 'marine-new-edge-6030'])
+        # White on a dark band, so the edge also shows on the pale wind fill (6030).
+        self.assertEqual(self.gids(figure, 'marine-new-shadow-'), ['marine-new-shadow-1010', 'marine-new-shadow-6030'])
+        self.assertGreaterEqual(contrast(drawing.NEW_EDGE, kinds.COLORS[20]), 1.1)
+        self.assertGreaterEqual(contrast(drawing.NEW_SHADOW, kinds.COLORS[20]), 7)
+        self.assertGreaterEqual(contrast(drawing.NEW_EDGE, drawing.NEW_SHADOW), 7)
         dropped = self.gids(figure, 'marine-dropped-')
         self.assertEqual(dropped, [f'marine-dropped-{code}' for code in (1030, 1040, 1050, 5110)])
         for item in figure.axes[0].patches:
