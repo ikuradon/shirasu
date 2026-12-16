@@ -147,6 +147,22 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
+  test('the side list of a chosen sea area recolours with the only-marine filter', async () => {
+    const page = await open('');
+    await page.eval(`document.querySelector('#map-panel').scrollIntoView()`);
+    await page.until(`!!document.querySelector('#map .area.sea')`);
+    const key = await page.eval(`document.querySelector('#map .area.sea').dataset.key`);
+    await page.eval(`document.querySelector('#map-side [data-key="${key}"]').click()`);
+    const swatch = `document.querySelector('#map-side .map-items [data-f="海上警報"]')?.style.getPropertyValue('--c')`;
+    await page.until(`${swatch} === 'var(--muted-marine)'`);
+    await page.eval(`document.querySelector('.chip[data-type="海上警報"]').click()`);
+    await page.until(`${swatch} === 'var(--t-海上警報)'`);
+    await page.eval(`document.querySelector('.chip[data-type="海上警報"]').click()`);
+    await page.until(`${swatch} === 'var(--muted-marine)'`);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
   test('a shared link opens the same view and drops what does not parse', async () => {
     const page = await open('&period=6h&type=地震,津波,bogus&training=maybe&area=eew%3A46');
     assert.equal(await page.eval(attr('[data-preset="6"]', 'aria-pressed')), 'true');
