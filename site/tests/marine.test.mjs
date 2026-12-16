@@ -97,3 +97,11 @@ test('a single regular warning stays a card, so what a filter leaves is folded, 
   // The diff is over all the posts loaded, whatever the list shows.
   assert.deepEqual(diffOf([b, a], b), { added: 1, removed: 1, changed: 0 });
 });
+
+test('no diff against an issuance whose regular post is not loaded, only a 【追加】 one', () => {
+  const addendum = post(100, [['2', '1040']], { title: '【追加】【海上警報】発表（通常）' });
+  const next = post(200, [['20', '1010', '1030', '1050', '1110', '1120']]);
+  const last = post(300, [['20', '1010', '1030', '1050', '1110']]);
+  assert.equal(diffOf([last, next, addendum], next), null);
+  assert.deepEqual(diffOf([last, next, addendum], last), { added: 0, removed: 1, changed: 0 });
+});

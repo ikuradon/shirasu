@@ -26,11 +26,12 @@ export const streamOf = (r) => (r.training ? 'training' : 'real');
 
 /**
  * Sea area -> the codes warned there, for one issuance: the union over its posts (regular, 【追加】
- * and any other). `complete` is false when a post of it does not say all of its pairs.
+ * and any other). `complete` is false when a post of it does not say all of its pairs, or when its
+ * regular post is not among them (only a 【追加】 one: the loaded range was cut between the two).
  */
 function union(posts) {
   const areas = new Map();
-  let complete = true;
+  let complete = posts.some(isRegular);
   for (const r of posts) {
     const { pairs, truncated } = r.marine;
     if (!pairs || truncated) complete = false;
@@ -60,8 +61,7 @@ function compare(before, after) {
 /**
  * For each regular warning that can be compared, its id -> {added, removed, changed} against the
  * issuance before it in its stream. `records` are all the posts loaded, whatever the page shows.
- * No entry for a post without pairs or with some left out, for the oldest issuance loaded, or when
- * either issuance holds such a post (its union would be incomplete).
+ * No entry for the oldest issuance loaded, or when either issuance is incomplete (see union).
  */
 export function marineDiffs(records) {
   const streams = new Map();   // stream -> issued -> posts
