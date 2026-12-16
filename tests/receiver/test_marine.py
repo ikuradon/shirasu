@@ -16,7 +16,7 @@ from shirasu import service as main
 from shirasu.backup import create_backup, verify_backup
 from shirasu.channel import Channel
 from shirasu.images import protocol
-from shirasu.images.protocol import MAX_REPORTS, parse_path
+from shirasu.images.protocol import MAX_REPORTS, MAX_SPAN_MS, parse_path
 from shirasu.images.publication import ImagePublisher
 from shirasu.outbox import Outbox, read_status, report_key
 from shirasu.reports.format import marine_pairs, report_message
@@ -861,6 +861,16 @@ class MarinePreviousIssuanceTests(unittest.IsolatedAsyncioTestCase):
         self.clock.now = 1000 + DEFAULT_MARINE_WAIT_SECONDS
         (event,) = await self.sent()
         self.assertEqual([record[0] for record in self.image_records(event)], [current.nmea])
+
+    async def test_issuances_received_more_than_the_url_span_apart_are_not_compared(self):
+        # Kept longer than one URL's receipt times may span.
+        self.outbox.dedup_seconds = 3 * MAX_SPAN_MS / 1000
+        await self.previous()
+        at = MAX_SPAN_MS // 1000 + 3600
+        current, event = await self.issuance(at, [(41, slots((22, 5110)))])
+        stored = self.outbox.connection.execute('SELECT COUNT(*) FROM marine_reports').fetchone()[0]
+        self.assertEqual(stored, 3)  # The previous issuance is still there; only the span rules it out.
+        self.assertEqual(self.image_records(event), current)
 
     async def test_an_issuance_older_than_the_retention_is_not_compared(self):
         self.outbox.dedup_seconds = 3600
