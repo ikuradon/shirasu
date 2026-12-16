@@ -141,20 +141,9 @@ def _check_signature(row):
 
 def _check_threads(connection):
     """Check the reply targets (post_threads); a backup made before they existed has none."""
-    kind = connection.execute("SELECT type FROM sqlite_master WHERE name = 'post_threads'").fetchone()
-    if kind is None:
-        return
-    if kind['type'] != 'table':
-        raise ValueError('状態DBのテーブル構造が不正です')
-    columns = connection.execute('PRAGMA table_info(post_threads)').fetchall()
     expected = {'identity', 'thread_key', 'event_id', 'outbox_key', 'created_at', 'recorded_at'}
-    if not expected.issubset({row['name'] for row in columns}):
-        raise ValueError('状態DBに必要な列がありません')
-    if tuple(row['name'] for row in sorted(columns, key=lambda row: row['pk']) if row['pk']) != (
-        'identity',
-        'thread_key',
-    ):
-        raise ValueError('状態DBの主キーが不正です')
+    if not _table_columns(connection, 'post_threads', expected, ('identity', 'thread_key')):
+        return
     for row in connection.execute('SELECT * FROM post_threads'):
         _identity(row['identity'])
         if not isinstance(row['event_id'], str) or re.fullmatch('[0-9a-f]{64}', row['event_id']) is None:
@@ -163,6 +152,78 @@ def _check_threads(connection):
             raise ValueError('保存された返信先のキーが不正です')
         for name in ('created_at', 'recorded_at'):
             _finite(row[name], '返信先の日時')
+
+
+def _table_columns(connection, table, expected, primary):
+    """Whether an optional table exists; raise when it is not a table with these columns and key."""
+    kind = connection.execute('SELECT type FROM sqlite_master WHERE name = ?', (table,)).fetchone()
+    if kind is None:
+        return False
+    if kind['type'] != 'table':
+        raise ValueError('状態DBのテーブル構造が不正です')
+    columns = connection.execute(f'PRAGMA table_info({table})').fetchall()
+    if not expected.issubset({row['name'] for row in columns}):
+        raise ValueError('状態DBに必要な列がありません')
+    if tuple(row['name'] for row in sorted(columns, key=lambda row: row['pk']) if row['pk']) != primary:
+        raise ValueError('状態DBの主キーが不正です')
+    return True
+
+
+def _check_pairs(value):
+    try:
+        pairs = json.loads(value)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError('保存された海上警報の組が不正です') from error
+    if not isinstance(pairs, list) or not all(
+        isinstance(pair, list) and len(pair) == 2 and all(type(item) is int for item in pair) for pair in pairs
+    ):
+        raise ValueError('保存された海上警報の組が不正です')
+
+
+def _check_marine_volume(row):
+    _identity(row['identity'])
+    keys = ('stream_key', 'group_key', 'kind1_key')
+    if any(not isinstance(row[name], str) or not row[name] for name in keys):
+        raise ValueError('保存された海上警報の記録のキーが不正です')
+    if type(row['information_type']) is not int or row['kind1'] not in (0, 1):
+        raise ValueError('保存された海上警報の記録が不正です')
+    _check_pairs(row['pairs'])
+    if row['previous_pairs'] is not None:
+        _check_pairs(row['previous_pairs'])
+    for name in ('issued_at', 'updated_at'):
+        _finite(row[name], '海上警報の記録の日時')
+
+
+def _check_weather_volume(row):
+    _identity(row['identity'])
+    if any(type(row[name]) is not int for name in ('classification', 'region', 'sub_category', 'state')):
+        raise ValueError('保存された気象の記録が不正です')
+    if not isinstance(row['kind1_key'], str) or not row['kind1_key']:
+        raise ValueError('保存された気象の記録のキーが不正です')
+    _finite(row['seen_at'], '気象の記録の日時')
+
+
+# Each volume table: its columns, primary key and row check.
+_VOLUME_SCHEMAS = {
+    'marine_volume': (
+        'identity stream_key group_key issued_at information_type pairs kind1 previous_pairs kind1_key updated_at',
+        ('identity', 'stream_key'),
+        _check_marine_volume,
+    ),
+    'weather_volume': (
+        'identity classification region sub_category state seen_at kind1_key',
+        ('identity', 'classification', 'region', 'sub_category'),
+        _check_weather_volume,
+    ),
+}
+
+
+def _check_volumes(connection):
+    """Check the volume records; a backup made before they existed has none."""
+    for table, (columns, primary, check) in _VOLUME_SCHEMAS.items():
+        if _table_columns(connection, table, set(columns.split()), primary):
+            for row in connection.execute(f'SELECT * FROM {table}'):
+                check(row)
 
 
 def _count_events(connection, account):
@@ -210,6 +271,7 @@ def verify_backup(path):
         validate_marine_storage(connection)
         validate_nankai_storage(connection)
         _check_threads(connection)
+        _check_volumes(connection)
         created_at = _created_at(connection)
         identity = _identity(identity)
         accounts: dict[str, dict] = {}

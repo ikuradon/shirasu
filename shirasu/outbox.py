@@ -31,6 +31,10 @@ MAX_ATTEMPTS = 66
 EXPIRED_TOTAL = 'expired_reports_total'
 # How long a root post stays a target of follow-up replies (post_threads), counted from the root.
 THREAD_MAX_AGE_SECONDS = 7 * 86400
+# How long a record of what went to kind 1 (marine_volume, weather_volume) is compared with.
+VOLUME_MAX_AGE_SECONDS = 7 * 86400
+# Each volume table and its column holding when its row was last written.
+VOLUME_TABLES = {'marine_volume': 'updated_at', 'weather_volume': 'seen_at'}
 EVENTS_TABLE = """
     CREATE TABLE IF NOT EXISTS {} (
         identity TEXT NOT NULL,
@@ -92,6 +96,45 @@ class ThreadRoot:
     event_id: str
     outbox_key: str
     created_at: float
+
+
+@dataclass(frozen=True)
+class MarineState:
+    """A stream's row of marine_volume: the newest issuance posted and the one before it."""
+
+    stream_key: str
+    group_key: str
+    issued_at: float
+    information_type: int
+    # The (warning, region) pairs the issuance's posts listed.
+    pairs: tuple[tuple[int, int], ...]
+    # Whether its first round went to kind 1.
+    kind1: bool
+    previous_pairs: tuple[tuple[int, int], ...] | None = None
+
+
+@dataclass(frozen=True)
+class WeatherSeen:
+    """A row of weather_volume: the state one (region, sub-category) was last posted with, and when."""
+
+    state: int
+    seen_at: float
+
+
+@dataclass(frozen=True)
+class VolumeRecord:
+    """What one post writes to the volume tables when its events are saved.
+
+    ``marine`` replaces its stream's row; ``cancelled_stream`` deletes one.
+    ``weather_areas`` are written with ``weather_state`` under
+    ``classification``, or deleted when the state is None (a cancellation).
+    """
+
+    marine: MarineState | None = None
+    cancelled_stream: str | None = None
+    classification: int = 0
+    weather_areas: tuple[tuple[int, int], ...] = ()
+    weather_state: int | None = None
 
 
 @dataclass(frozen=True)
@@ -335,6 +378,35 @@ class Outbox:
                         PRIMARY KEY (identity, thread_key)
                     )
                 """)
+                # What went to kind 1, to send repeats to the channel only (added tables, like post_threads).
+                # kind1_key is the outbox row that last put the content on kind 1: if it fails, the row goes.
+                self.connection.execute("""
+                    CREATE TABLE IF NOT EXISTS marine_volume (
+                        identity TEXT NOT NULL,
+                        stream_key TEXT NOT NULL,
+                        group_key TEXT NOT NULL,
+                        issued_at REAL NOT NULL,
+                        information_type INTEGER NOT NULL,
+                        pairs TEXT NOT NULL,
+                        kind1 INTEGER NOT NULL,
+                        previous_pairs TEXT,
+                        kind1_key TEXT NOT NULL,
+                        updated_at REAL NOT NULL,
+                        PRIMARY KEY (identity, stream_key)
+                    )
+                """)
+                self.connection.execute("""
+                    CREATE TABLE IF NOT EXISTS weather_volume (
+                        identity TEXT NOT NULL,
+                        classification INTEGER NOT NULL,
+                        region INTEGER NOT NULL,
+                        sub_category INTEGER NOT NULL,
+                        state INTEGER NOT NULL,
+                        seen_at REAL NOT NULL,
+                        kind1_key TEXT NOT NULL,
+                        PRIMARY KEY (identity, classification, region, sub_category)
+                    )
+                """)
                 self.connection.execute(
                     """
                     INSERT INTO metadata (name, value) VALUES ('current_identity', ?)
@@ -370,13 +442,14 @@ class Outbox:
         """In the caller's transaction, expire old pending events and purge old records."""
         expired = 0
         if self.max_age_seconds:
-            self.connection.execute(
-                """
-                DELETE FROM post_threads WHERE identity = ? AND outbox_key IN (
-                    SELECT key FROM events WHERE identity = ? AND state = 'pending' AND created_at <= ?)
-            """,
-                (self.identity, self.identity, now - self.max_age_seconds),
-            )
+            for table, column in (('post_threads', 'outbox_key'), *((name, 'kind1_key') for name in VOLUME_TABLES)):
+                self.connection.execute(
+                    f"""
+                    DELETE FROM {table} WHERE identity = ? AND {column} IN (
+                        SELECT key FROM events WHERE identity = ? AND state = 'pending' AND created_at <= ?)
+                """,
+                    (self.identity, self.identity, now - self.max_age_seconds),
+                )
             expired = self.connection.execute(
                 """
                 UPDATE events SET state = 'expired'
@@ -396,6 +469,11 @@ class Outbox:
             'DELETE FROM post_threads WHERE identity = ? AND created_at < ?',
             (self.identity, now - THREAD_MAX_AGE_SECONDS),
         )
+        for table, column in VOLUME_TABLES.items():
+            self.connection.execute(
+                f'DELETE FROM {table} WHERE identity = ? AND {column} < ?',
+                (self.identity, now - VOLUME_MAX_AGE_SECONDS),
+            )
         return {'expired': expired, 'purged': purged}
 
     def maintain(self, now):
@@ -410,13 +488,14 @@ class Outbox:
             raise ValueError('key, event_json and event_id must be nonempty strings')
         return self.enqueue_events(key, ((key, event_json, event_id),), now)
 
-    def enqueue_events(self, key, events, now, thread=None):
+    def enqueue_events(self, key, events, now, thread=None, volume=None):
         """Save the signed events of one post (see check_events), or refresh a duplicate.
 
         A report is a duplicate when any event of it is saved, under either key:
         none of its events is saved again. All of them are saved, or none when
         the report does not fit: capacity counts reports, not events (pending_count).
-        ``thread`` (PostThread) is recorded only when the events are saved.
+        ``thread`` (PostThread) and ``volume`` (VolumeRecord) are recorded only when
+        the events are saved.
         """
         now = _timestamp(now)
         events = check_events(key, events)
@@ -426,7 +505,7 @@ class Outbox:
                 return 'duplicate'
             if self.pending_count() >= self.max_pending:
                 return 'full'
-            self.insert_events_in_transaction(events, now, thread)
+            self.insert_events_in_transaction(events, now, thread, volume)
             return 'queued'
 
     def refresh_in_transaction(self, key, now):
@@ -466,15 +545,131 @@ class Outbox:
             (self.identity, key, event_json, event_id, now, now, now),
         )
 
-    def insert_events_in_transaction(self, events, now, thread=None):
+    def insert_events_in_transaction(self, events, now, thread=None, volume=None):
         """In the caller's transaction, save the checked events of one post in sending order.
 
-        ``thread`` is recorded with the post's kind 1 event; a channel-only post records nothing.
+        ``thread`` is recorded with the post's kind 1 event; a channel-only post
+        records no thread. ``volume`` is recorded whatever the destination, keeping
+        the kind 1 row a record names when this post has none.
         """
+        kind1_key = None
         for key, event_json, event_id in events:
             self.insert_in_transaction(key, event_json, event_id, now)
-            if thread is not None and not key.endswith(CHANNEL_SUFFIX):
-                self._record_thread(thread, ThreadRoot(event_id, key, now), now)
+            if not key.endswith(CHANNEL_SUFFIX):
+                kind1_key = key
+                if thread is not None:
+                    self._record_thread(thread, ThreadRoot(event_id, key, now), now)
+        if volume is not None:
+            self._record_volume(volume, kind1_key, now)
+
+    def _record_volume(self, volume, kind1_key, now):
+        if volume.cancelled_stream is not None:
+            self.connection.execute(
+                'DELETE FROM marine_volume WHERE identity = ? AND stream_key = ?',
+                (self.identity, volume.cancelled_stream),
+            )
+        if volume.marine is not None:
+            self._record_marine(volume.marine, kind1_key, now)
+        for region, sub_category in volume.weather_areas:
+            area = (self.identity, volume.classification, region, sub_category)
+            where = 'WHERE identity = ? AND classification = ? AND region = ? AND sub_category = ?'
+            if volume.weather_state is None:
+                self.connection.execute(f'DELETE FROM weather_volume {where}', area)
+            elif kind1_key is None:
+                self.connection.execute(
+                    f'UPDATE weather_volume SET state = ?, seen_at = ? {where}', (volume.weather_state, now, *area)
+                )
+            else:
+                self.connection.execute(
+                    """
+                    INSERT OR REPLACE INTO weather_volume
+                        (identity, classification, region, sub_category, state, seen_at, kind1_key)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                    (*area, volume.weather_state, now, kind1_key),
+                )
+
+    def _record_marine(self, marine, kind1_key, now):
+        values = (
+            marine.group_key,
+            marine.issued_at,
+            marine.information_type,
+            json.dumps(marine.pairs, separators=(',', ':')),
+            int(marine.kind1),
+            None if marine.previous_pairs is None else json.dumps(marine.previous_pairs, separators=(',', ':')),
+            now,
+        )
+        if kind1_key is None:
+            self.connection.execute(
+                """
+                UPDATE marine_volume SET group_key = ?, issued_at = ?, information_type = ?, pairs = ?, kind1 = ?,
+                    previous_pairs = ?, updated_at = ?
+                WHERE identity = ? AND stream_key = ?
+            """,
+                (*values, self.identity, marine.stream_key),
+            )
+        else:
+            self.connection.execute(
+                """
+                INSERT OR REPLACE INTO marine_volume (group_key, issued_at, information_type, pairs, kind1,
+                    previous_pairs, updated_at, identity, stream_key, kind1_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+                (*values, self.identity, marine.stream_key, kind1_key),
+            )
+
+    def marine_state(self, stream_key, now):
+        """The stream's usable MarineState, or None (none, too old, or its kind 1 post failed)."""
+        row = self._volume_row('marine_volume', 'updated_at', 't.stream_key = ?', (stream_key,), now)
+        if row is None:
+            return None
+
+        def pairs(text):
+            return tuple((code, region) for code, region in json.loads(text))
+
+        return MarineState(
+            stream_key,
+            row['group_key'],
+            row['issued_at'],
+            row['information_type'],
+            pairs(row['pairs']),
+            bool(row['kind1']),
+            None if row['previous_pairs'] is None else pairs(row['previous_pairs']),
+        )
+
+    def weather_seen(self, classification, region, sub_category, now):
+        """The usable WeatherSeen of one area, or None (see marine_state)."""
+        row = self._volume_row(
+            'weather_volume',
+            'seen_at',
+            't.classification = ? AND t.region = ? AND t.sub_category = ?',
+            (classification, region, sub_category),
+            now,
+        )
+        return None if row is None else WeatherSeen(row['state'], row['seen_at'])
+
+    def _volume_row(self, table, column, condition, parameters, now):
+        row = self.connection.execute(
+            f"""
+            SELECT t.*, e.state AS saved_state, e.created_at AS saved_at
+            FROM {table} AS t LEFT JOIN events AS e ON e.identity = t.identity AND e.key = t.kind1_key
+            WHERE t.identity = ? AND {condition}
+        """,
+            (self.identity, *parameters),
+        ).fetchone()
+        if (
+            row is None
+            or row[column] < now - VOLUME_MAX_AGE_SECONDS
+            or not self._delivering(row['saved_state'], row['saved_at'], now)
+        ):
+            return None
+        return row
+
+    def _delivering(self, state, saved_at, now):
+        """Whether a saved kind 1 row is, or may still get, delivered; None is a row already purged."""
+        if state == 'pending':
+            return not self.max_age_seconds or saved_at > now - self.max_age_seconds
+        return state in (None, 'sent')
 
     def _record_thread(self, thread, own, now):
         root = thread.root or own
@@ -512,18 +707,21 @@ class Outbox:
             ).fetchone()
             if row is None or row['created_at'] < now - THREAD_MAX_AGE_SECONDS:
                 return None
-            if row['state'] not in (None, 'sent', 'pending') or (
-                row['state'] == 'pending' and self.max_age_seconds and row['saved_at'] <= now - self.max_age_seconds
-            ):
+            if not self._delivering(row['state'], row['saved_at'], now):
                 return None
             if row['recorded_at'] > newest_at:
                 newest_at = row['recorded_at']
                 newest = ThreadRoot(row['event_id'], row['outbox_key'], row['created_at'])
         return newest
 
-    def _forget_threads(self, key):
-        """Drop the records that point at the event saved under ``key``: it is no target of replies."""
+    def _forget_post(self, key):
+        """Drop the records that point at the event saved under ``key``: it did not reach kind 1.
+
+        It is no target of replies, and what it showed counts as not posted.
+        """
         self.connection.execute('DELETE FROM post_threads WHERE identity = ? AND outbox_key = ?', (self.identity, key))
+        for table in VOLUME_TABLES:
+            self.connection.execute(f'DELETE FROM {table} WHERE identity = ? AND kind1_key = ?', (self.identity, key))
 
     def save_in_transaction(self, key, events, now):
         """In the caller's transaction, save the events of a post that replaces a buffered report.
@@ -594,7 +792,7 @@ class Outbox:
                 if self.connection.execute(
                     "SELECT 1 FROM events WHERE identity = ? AND key = ? AND state = 'pending'", (self.identity, key)
                 ).fetchone():
-                    self._forget_threads(key)
+                    self._forget_post(key)
                 return bool(
                     self.connection.execute(
                         """
@@ -686,7 +884,7 @@ class Outbox:
                 == 'expired'
             ):
                 self._count_expired(1, now)
-                self._forget_threads(key)
+                self._forget_post(key)
 
     def mark_rejected(self, key, error, now):
         """Take an event every relay refused for good out of the FIFO.
@@ -704,7 +902,7 @@ class Outbox:
             """,
                 (str(error)[:1000], now, self.identity, key),
             ).rowcount:
-                self._forget_threads(key)
+                self._forget_post(key)
 
     def mark_corrupt(self, key, now):
         """Quarantine a saved event whose JSON, ID, signature or author is damaged.
@@ -722,7 +920,7 @@ class Outbox:
             """,
                 (now, self.identity, key),
             ).rowcount:
-                self._forget_threads(key)
+                self._forget_post(key)
 
     def set_status(self, name, value, now):
         self.set_status_many({name: value}, now)
