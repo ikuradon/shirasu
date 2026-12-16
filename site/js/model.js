@@ -7,7 +7,8 @@ export const STATUS_KIND = 30078;
 /**
  * The bot's NIP-28 channel: the id of its kind 40 event, or null before it exists
  * (docs/design/nip28-channel.md). The receiver posts normal reports to kind 1 and the
- * channel (kind 42), test and training reports to the channel only.
+ * channel (kind 42), test and training reports and repeated marine and weather issuances to the
+ * channel only.
  * Created 2026-12-06 (kind 40 「しらす 災危通報」 on wss://yabu.me).
  */
 export const CHANNEL = '47f628c4570c7b6231a0133021bf15b263f0be5266b87b37eee500d557d88493';
@@ -29,10 +30,16 @@ export function isRead(e, { author = BOT, channel = CHANNEL } = {}) {
 
 /**
  * Whether a post is a test or training post: the `#訓練` hashtag, or the machine flag the receiver adds
- * by the same rule (shirasu.flag training). The receiver also puts `#訓練` on every channel-only post.
+ * by the same rule (shirasu.flag training). The receiver puts `#訓練` on every test or training post,
+ * not on channel-only repeats (isChannelOnly).
  */
 export function isTraining(tags) {
   return tags.some((t) => (t[0] === 't' && t[1] === '訓練') || (t[0] === 'l' && t[1] === 'training' && t[2] === 'shirasu.flag'));
+}
+
+/** Whether a post is a repeated issuance the receiver put in the channel only (shirasu.flag channel-only). */
+export function isChannelOnly(tags) {
+  return tags.some((t) => t[0] === 'l' && t[1] === 'channel-only' && t[2] === 'shirasu.flag');
 }
 
 /**

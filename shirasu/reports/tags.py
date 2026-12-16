@@ -19,7 +19,7 @@ from azarashi.definitions.qzss.dcx.ex1_target_area_code import ex1_target_area_c
 from azarashi.reports import dcr, dcx
 
 from shirasu.channel import is_training_report
-from shirasu.outbox import report_key
+from shirasu.outbox import VolumeRecord, report_key
 from shirasu.reports.publication import DCR_TAGS, DCX_TAGS, area_hashtags
 
 
@@ -438,6 +438,49 @@ def report_prefectures(report):
     else:
         raise ValueError('Unsupported report for machine tags')
     return sorted(int(value.removeprefix('JP-')) for value in tags.labels.get(PREFECTURE, ()))
+
+
+# A weather issuance whose every area was issued this recently is a repeat (docs/design/post-volume.md 2.3).
+WEATHER_REPEAT_SECONDS = 6 * 3600
+
+
+def weather_volume(report, seen, now, *, channel):
+    """Where a weather post goes and what it records: (on kind 1, VolumeRecord), or None if it takes no part.
+
+    Only DCR 10 of classifications 1-3 takes part. ``seen(classification, region,
+    sub_category)`` returns the area's outbox.WeatherSeen or None; ``channel`` tells
+    whether a channel can take the post instead of kind 1. A repeat is an issue
+    (information type 0, warning state 1) whose every area was posted with state 1
+    within WEATHER_REPEAT_SECONDS. A cancellation forgets its areas.
+    """
+    if not isinstance(report, dcr.Weather):
+        return None
+    classification = _int(report.report_classification_no)
+    if classification not in (1, 2, 3):
+        return None
+    areas = tuple(
+        dict.fromkeys(
+            (_int(code), _int(sub))
+            for code, sub in _pairs(
+                report.weather_forecast_regions_raw, report.weather_related_disaster_sub_categories_raw
+            )
+        )
+    )
+    information = _int(report.information_type_no)
+    if not areas or information not in (0, 1, 2):
+        return None
+    if information == 2:
+        return True, VolumeRecord(classification=classification, weather_areas=areas)
+    state = _int(report.weather_warning_state_raw)
+    if state not in (1, 2):
+        return None
+
+    def recent(area):
+        record = seen(classification, *area)
+        return record is not None and record.state == 1 and now - record.seen_at <= WEATHER_REPEAT_SECONDS
+
+    repeat = channel and information == 0 and state == 1 and all(recent(area) for area in areas)
+    return not repeat, VolumeRecord(classification=classification, weather_areas=areas, weather_state=state)
 
 
 class ThreadKeys(NamedTuple):
