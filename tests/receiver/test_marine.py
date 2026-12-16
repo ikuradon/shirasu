@@ -835,6 +835,21 @@ class MarinePreviousIssuanceTests(unittest.IsolatedAsyncioTestCase):
         current, event = await self.issuance(1000, [(41, slots((22, 5110)))])
         self.assertEqual(self.image_records(event), current)
 
+    async def test_a_failure_to_read_the_previous_issuance_still_posts_the_current_image(self):
+        await self.previous()
+        with patch.object(self.service.marine, 'previous_entries', side_effect=RuntimeError('broken')):
+            current, event = await self.issuance(1000, [(41, slots((22, 5110)))])
+        self.assertEqual(self.image_records(event), current)
+
+    async def test_a_database_failure_while_reading_the_previous_issuance_is_not_hidden(self):
+        await self.previous()
+        self.clock.now = 1000
+        self.service.accept(frame(0, (minute(41), *slots((22, 5110))), at=1000))
+        self.clock.now = 1500
+        broken = patch.object(self.service.marine, 'previous_entries', side_effect=sqlite3.OperationalError)
+        with broken, self.assertRaises(sqlite3.OperationalError):
+            await self.service.publish_one()
+
     async def test_an_issuance_older_than_the_retention_is_not_compared(self):
         self.outbox.dedup_seconds = 3600
         await self.previous()

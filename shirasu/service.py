@@ -1015,7 +1015,14 @@ class Service:
         entries = batch.image_entries
         if not entries or self.images is None or not self.images.supports_marine_previous:
             return entries
-        return self.images.marine_entries(entries, self.marine.previous_entries(batch))
+        try:
+            return self.images.marine_entries(entries, self.marine.previous_entries(batch))
+        except sqlite3.Error:
+            raise
+        except Exception as error:
+            # The difference is optional; it must never stall publishing.
+            logger.warning('Previous marine issuance unavailable: %s; image without it', type(error).__name__)
+            return entries
 
     async def _send(self, record, event):
         """Send the outbox head once and record the outcome."""
