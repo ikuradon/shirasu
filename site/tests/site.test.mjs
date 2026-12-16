@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { Relay, bech32, nevent } from '../js/relay.js';
+import { Relay, bech32, decodeNevent, decodeNote, nevent } from '../js/relay.js';
+import { areaNames, loadPost, noteHash, parseTarget, permalinkSearch } from '../js/permalink.js';
 import { renderMarkdown, repoLinkResolver } from '../js/markdown.js';
 import {
   BOT, CHANNEL, CLOCK_SKEW_SECONDS, STALE_STATUS_SECONDS, STATUS_D, STATUS_KIND,
@@ -715,4 +716,73 @@ test('a kind 42 without a kind 1 is shown; other authors, times or texts are not
   await feed.add(other);
   assert.equal(feed.events.size, 3);
   assert.equal(copyKey({ ...only, pubkey: 'ff'.repeat(32) }) === copyKey(only), false);
+});
+
+// ---- the permanent page -----------------------------------------------------------
+
+test('nevent and note: the kind goes in TLV 3, and the parts are read back', () => {
+  const id = events[0].id;
+  const plain = nevent(id, 'wss://yabu.me', BOT);
+  assert.deepEqual(decodeNevent(plain), { id, author: BOT, kind: null });
+  const channel = nevent(id, 'wss://yabu.me', BOT, 42);
+  assert.deepEqual(decodeNevent(channel), { id, author: BOT, kind: 42 });
+  assert.notEqual(channel, plain);
+  assert.equal(decodeNote(bech32('note', id)), id);
+  assert.equal(decodeNevent(plain.slice(0, -1) + (plain.endsWith('q') ? 'p' : 'q')), null, 'a broken checksum');
+  assert.equal(decodeNevent(bech32('note', id)), null, 'another prefix');
+  assert.equal(decodeNevent('nevent1'), null);
+});
+
+test('the e of a link names a post by nevent, note or hex, and an nevent must name the bot', () => {
+  const id = events[0].id;
+  assert.deepEqual(parseTarget(id), { id });
+  assert.deepEqual(parseTarget(bech32('note', id)), { id });
+  assert.deepEqual(parseTarget(nevent(id, 'wss://yabu.me', BOT, 42)), { id });
+  assert.deepEqual(parseTarget(nevent(id, 'wss://yabu.me', 'ff'.repeat(32))), { error: 'author' });
+  for (const bad of ['', 'abc', id.toUpperCase(), 'note1zzz', 'npub1' + 'q'.repeat(50)]) assert.deepEqual(parseTarget(bad), { error: 'link' }, bad);
+});
+
+test('an old #note1 link names the permanent page; a permanent page keeps only e and local settings', () => {
+  const note = bech32('note', events[0].id);
+  assert.equal(noteHash('#' + note), note);
+  assert.equal(noteHash('#reports'), null);
+  assert.equal(noteHash('#note1broken'), null);
+  const s = new URLSearchParams(permalinkSearch('?type=地震&q=a&period=6h&area=x&theme=dark&map=sample', note));
+  assert.deepEqual([...s.keys()].sort(), ['e', 'map', 'theme']);
+  assert.equal(s.get('e'), note);
+});
+
+test('a permanent page: loaded, fetched and verified, missing, bad signature, no answer', async () => {
+  const post = events[1];
+  const asked = [];
+  const answer = (found, end = 'eose') => async (filters) => { asked.push(filters); return { events: found, end }; };
+  const load = (options) => loadPost(post.id, { fetch: answer([]), verify: verifyEvent, parse, ...options });
+  const known = parse(post);
+  assert.deepEqual(await load({ known, fetch: () => assert.fail('a loaded post is not asked for') }), { state: 'ok', record: known });
+  const ok = await load({ fetch: answer([post]) });
+  assert.deepEqual([ok.state, ok.record.id], ['ok', post.id]);
+  assert.deepEqual(asked.at(-1), [{ ids: [post.id], kinds: [1, 42], authors: [BOT] }]);
+  assert.equal((await load({ fetch: answer([]) })).state, 'missing');
+  // A post of another id, or of another author, is not the one asked for.
+  assert.equal((await load({ fetch: answer([events[0], { ...post, pubkey: 'ff'.repeat(32) }]) })).state, 'missing');
+  assert.equal((await load({ fetch: answer([{ ...post, content: post.content + '改' }]) })).state, 'signature');
+  for (const end of ['timeout', 'closed', 'disconnected']) assert.equal((await load({ fetch: answer([], end) })).state, 'timeout', end);
+  assert.equal((await load({ fetch: answer([post], 'timeout') })).state, 'ok', 'what arrived and verifies is enough');
+});
+
+test('a permanent page takes a channel post only when it is in the bot\'s channel', async () => {
+  const [drill] = events;
+  const e = await signed({ kind: 42, tags: [root, ...drill.tags], content: 'チャンネル', created_at: 1_800_000_000 });
+  const options = { fetch: async () => ({ events: [e], end: 'eose' }), verify: verifyEvent, parse, author: testPub, channel: CHANNEL_ID };
+  assert.equal((await loadPost(e.id, options)).record.kind, 42);
+  assert.equal((await loadPost(e.id, { ...options, channel: 'cd'.repeat(32) })).state, 'missing');
+});
+
+test('area names come from the map data, wide areas as their members, unknown codes as codes', () => {
+  const map = { areas: [{ system: 'marine', code: '1', level: null }, { system: 'pref', code: '13', level: null }, { system: 'nwpt', code: '7', level: null }],
+    volcanoes: [{ code: '506' }] };
+  const names = { 'marine:2': '沖合A', 'marine:3': '沖合B', 'pref:13': '東京都', 'volcano:506': '桜島' };
+  assert.deepEqual(areaNames(map, { marine: { 1: ['2', '3'] } }, (s, c) => names[`${s}:${c}`] || null),
+    ['沖合A', '沖合B', '東京都', 'コード 7', '桜島']);
+  assert.deepEqual(areaNames(null, {}, () => null), []);
 });

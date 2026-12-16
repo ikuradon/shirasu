@@ -287,6 +287,19 @@ h2 { font-size: 1.4rem; margin: 0; }
 @keyframes sk { to { background-position: -200% 0; } }
 .more { text-align: center; margin: 18px 0 0; }
 
+/* permanent page of one report */
+.perma-state { margin: 0 0 12px; }
+.perma { --c: var(--t-other); background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
+  box-shadow: var(--shadow); max-width: 860px; }
+#permalink-body { overflow-wrap: anywhere; }
+.perma h2 { margin: 0; font-size: 1.3rem; line-height: 1.4; }
+.perma-time { margin: 0; font-size: .85rem; }
+.perma pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: .95rem; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.perma-areas h3 { margin: 0 0 6px; font-size: .95rem; }
+.perma-areas ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; font-size: .84rem; }
+.perma-areas li { border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: 6px; padding: 1px 8px; }
+
 /* detail dialog */
 .detail { --c: var(--t-other); width: min(860px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--line);
   border-radius: 16px; background: var(--bg-2); color: var(--fg); box-shadow: 0 20px 60px rgb(0 0 0 / .35); }

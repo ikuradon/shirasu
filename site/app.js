@@ -1,4 +1,5 @@
 import { Relay, bech32, nevent } from './js/relay.js';
+import { areaNames, loadPost, noteHash, parseTarget, permalinkSearch } from './js/permalink.js';
 import { createVerifier } from './js/verifier.js';
 import { Feed, nextPage } from './js/feed.js';
 import { wellFormed } from './js/verify.js';
@@ -8,7 +9,8 @@ import {
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
-import { drawKey, levelText } from './js/map-model.js';
+import { LAYER, cityFile, drawKey, drawnAreas, levelText } from './js/map-model.js';
+import { features } from './js/topo.js';
 import { CatchUp, calendar, countSince, coverage, dayStart, weekStart } from './js/stats.js';
 import {
   ALL, Q_MAX, REACH, advance, cover, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
@@ -69,9 +71,15 @@ function keepFocus(container, key, fn) {
 }
 
 // ---- state ----------------------------------------------------------------
+// An old `#note1…` link opens the permanent page, before anything else writes the URL.
+const oldLink = noteHash(location.hash);
+if (oldLink) history.replaceState(null, '', `${location.pathname}?${permalinkSearch(location.search, nevent(parseTarget(oldLink).id, RELAY, BOT))}`);
 const params = new URLSearchParams(location.search);
-// The view in the URL (js/period.js): values that do not parse are ignored.
-const view = readView(location.search, { types: TYPES, now: now() });
+// The `e` of the URL names one report: its permanent page is shown instead of the list.
+let permaValue = params.get('e');
+// The view in the URL (js/period.js): values that do not parse are ignored. A permanent page has none.
+const view = readView(permaValue === null ? location.search : '', { types: TYPES, now: now() });
+let detailId = null;     // the post in the detail dialog, whose link the URL then is
 const state = {
   events: null,            // verified posts by id (the Feed's map, set below)
   types: new Set(view.types),
@@ -111,12 +119,25 @@ const freshIds = new Set();
 const arrived = new Map();
 const GLOW_MS = 2600;
 
+/** The list's URL: the view, and the other parameters but `e`. */
+function listUrl() {
+  const p = new URLSearchParams(location.search);
+  p.delete('e');
+  const s = writeView(p.toString(), state);
+  return location.pathname + (s ? '?' + s : '');
+}
+const permalinkUrl = (value) => `${location.pathname}?${permalinkSearch(location.search, value)}`;
+const neventOf = (r) => nevent(r.id, RELAY, BOT, r.kind === CHANNEL_MESSAGE_KIND ? r.kind : undefined);
+
 function saveUrl() {
+  // On a permanent page or with the dialog open the URL is that report's: the view is written when it is left.
+  if (permaValue !== null || detailId) return;
   const s = writeView(location.search, state);
   const url = location.pathname + (s ? '?' + s : '') + location.hash;
   if (url !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
 }
 saveUrl();   // the link as read: what did not parse is gone, the search is cut to what the box takes
+if (permaValue !== null) history.replaceState(null, '', permalinkUrl(permaValue) + location.hash);
 
 // The sorted list is kept until the posts change (a copy replaced by its post keeps the count).
 let sortedCache = { version: -1, list: [] };
@@ -293,7 +314,7 @@ function render() {
   renderQueued = true;
   requestAnimationFrame(() => {
     renderQueued = false; barsCache = null;
-    renderPeriod(); renderNow(); renderList(); renderActivity(); renderStatus(); renderMap(); renderStats();
+    renderPeriod(); renderNow(); renderList(); renderActivity(); renderStatus(); renderMap(); renderStats(); renderPermalinkTime();
   });
 }
 
@@ -799,50 +820,226 @@ function renderStats() {
     }).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
-// ---- detail dialog ---------------------------------------------------------
-let detailId = null;   // the post in the detail dialog
+// ---- one report: the detail dialog and its permanent page ----------------------
+/** The links and copy buttons of a report, for the dialog and the permanent page. */
+function reportLinks(r) {
+  const ne = neventOf(r);
+  const page = `${location.origin}${location.pathname}?e=${ne}`;
+  return `<a class="btn" href="${WEB}/${ne}" target="_blank" rel="noopener noreferrer">Nostr で開く</a>
+    <a class="btn" href="nostr:${ne}">アプリで開く</a>
+    <a class="btn" href="https://njump.me/${ne}" target="_blank" rel="noopener noreferrer">njump で開く</a>
+    <button class="btn" type="button" data-copy="${esc(r.body)}">本文をコピー</button>
+    ${r.nmea.length ? `<button class="btn" type="button" data-copy="${esc(r.nmea.join('\n'))}">NMEA をコピー</button>` : ''}
+    <button class="btn ghost" type="button" data-copy="${esc(page)}">このページのリンクをコピー</button>`;
+}
+
+const reportImage = (r) =>
+  // r.image is already limited to https URLs of the image service (model.safeImage).
+  (r.image ? `<a class="detail-img" href="${esc(r.image)}" target="_blank" rel="noopener noreferrer"><img src="${esc(r.image)}" alt="${esc(r.alt)}"></a>` : '');
+const reportNmea = (r) =>
+  (r.nmea.length ? `<details class="nmea"><summary>受信した電文（NMEA ${r.nmea.length}件）</summary>${r.nmea.map(esc).join('<br>')}</details>` : '');
+const reportFlags = (r, only) => `<span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}` +
+  `${isCleared(r) ? '<span class="tag-cancel">取消・解除</span>' : ''}${only ? TAG_ONLY : ''}`;
+
 function openDetail(id) {
   const r = state.events.get(id);
   if (!r) return;
-  detailId = r.id;
-  const note = bech32('note', r.id);
-  const ne = nevent(r.id, RELAY, BOT);
   const d = $('#detail');
   d.style.setProperty('--c', typeColor(r.type));
-  // r.image is already limited to https URLs of the image service (model.safeImage).
   $('#detail-body').innerHTML = `
-    ${r.image ? `<a class="detail-img" href="${esc(r.image)}" target="_blank" rel="noopener noreferrer"><img src="${esc(r.image)}" alt="${esc(r.alt)}"></a>` : ''}
+    ${reportImage(r)}
     <div class="detail-main">
-      <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}${channelOnly(r) ? TAG_ONLY : ''}
+      <div class="meta">${reportFlags(r, channelOnly(r))}
         <span class="time at">投稿 ${esc(jstFull.format(r.created_at * 1000))}（${ago(r.created_at)}）</span></div>
       <h3 id="detail-title">${esc(r.title)}</h3>
       ${r.rest ? `<pre>${esc(r.rest)}</pre>` : ''}
-      ${r.nmea.length ? `<details class="nmea"><summary>受信した電文（NMEA ${r.nmea.length}件）</summary>${r.nmea.map(esc).join('<br>')}</details>` : ''}
+      ${reportNmea(r)}
       <div class="detail-actions">
-        <a class="btn" href="${WEB}/${ne}" target="_blank" rel="noopener">Nostr で開く</a>
-        <a class="btn" href="nostr:${ne}">アプリで開く</a>
-        <button class="btn" type="button" data-copy="${esc(r.body)}">本文をコピー</button>
-        ${r.nmea.length ? `<button class="btn" type="button" data-copy="${esc(r.nmea.join('\n'))}">NMEA をコピー</button>` : ''}
-        <button class="btn ghost" type="button" data-copy="${esc(location.origin + location.pathname)}#${note}">リンクをコピー</button>
+        <a class="btn primary" id="detail-page" href="${esc(permalinkUrl(neventOf(r)))}">この通報のページ</a>
+        ${reportLinks(r)}
       </div>
     </div>`;
-  if (location.hash !== '#' + note) history.replaceState(null, '', location.pathname + location.search + '#' + note);
+  detailId = r.id;
+  history.replaceState(null, '', permalinkUrl(neventOf(r)));
   if (!d.open) d.showModal();
 }
-$('#detail').addEventListener('close', () => {
-  if (location.hash.startsWith('#note1')) history.replaceState(null, '', location.pathname + location.search);
-});
+/** Put the list's URL back once the dialog's report is left. */
+function leaveDetail() {
+  if (!detailId) return;
+  detailId = null;
+  history.replaceState(null, '', listUrl());
+}
+$('#detail').addEventListener('close', () => { if (!$('#detail').open) leaveDetail(); });
 $('#detail').addEventListener('click', (ev) => {
   if (ev.target === ev.currentTarget) ev.currentTarget.close();   // click on backdrop
   const c = ev.target.closest('[data-copy]');
   if (c) copy(c.dataset.copy, 'コピーしました');
+  const page = ev.target.closest('#detail-page');
+  // A plain click stays in this page (the report is loaded); a new tab or window works as a link.
+  if (page && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && ev.button === 0) {
+    ev.preventDefault();
+    const value = neventOf(state.events.get(detailId) || feed.posts.get(detailId));
+    leaveDetail();
+    ev.currentTarget.close();
+    history.pushState(null, '', permalinkUrl(value));
+    route();
+  }
 });
-let deepLink = location.hash.startsWith('#note1') ? location.hash.slice(1) : '';
-function openDeepLink() {
-  if (!deepLink) return;
-  const r = [...state.events.values()].find((x) => bech32('note', x.id) === deepLink);
-  if (r) { deepLink = ''; openDetail(r.id); }
+
+// The area names come from the map data; what cannot be read is shown as codes.
+let areaData = null;
+async function loadNames(map) {
+  const fetchJson = async (file) => {
+    const res = await fetch(`map/${file}`);
+    if (!res.ok) throw new Error(`${file}: ${res.status}`);
+    return res.json();
+  };
+  const layers = new Map();   // `${system}:${code}` -> name
+  const add = (topology, system) => {
+    for (const f of features(topology)) {
+      const s = system || Object.keys(LAYER).find((k) => LAYER[k] === f.object);
+      if (f.code) layers.set(`${s}:${f.code}`, f.name);
+    }
+  };
+  areaData ??= Promise.all(['base', 'marine', 'tsunami', 'groups', 'volcano'].map((n) => fetchJson(`${n}.json`)));
+  let groups = {};
+  try {
+    const [base, marine, tsunami, g, volcanoes] = await areaData;
+    groups = g;
+    add(base);
+    add(marine, 'marine');
+    add(tsunami, 'tsunami');
+    for (const [code, v] of Object.entries(volcanoes)) layers.set(`volcano:${code}`, v[2]);
+    const areas = drawnAreas(map.areas, groups);
+    const files = [...new Set(areas.filter((a) => a.system === 'city').map((a) => `city/${cityFile(a.code)}.json`))];
+    if (areas.some((a) => a.system === 'flood')) files.push('flood.json');
+    const more = await Promise.allSettled(files.map(fetchJson));
+    more.forEach((r, i) => { if (r.status === 'fulfilled') add(r.value, files[i] === 'flood.json' ? 'flood' : 'city'); });
+  } catch {
+    areaData = null;   // read again next time
+  }
+  return areaNames(map, groups, (system, code) => layers.get(`${system}:${code}`) || null);
 }
+
+const PERMALINK_ERROR = {
+  link: 'リンクを読み取れません。通報の ID（nevent・note・64桁の16進）を確かめてください。',
+  author: 'このリンクは、しらすの投稿ではありません。',
+  missing: 'この通報は見つかりません。リレーに残っていないか、しらすの投稿ではありません。',
+  signature: '署名を確認できないため、表示しません。',
+  timeout: 'リレーから応答がありません。しばらくしてから再試行してください。',
+};
+const LIST_TITLE = document.title;
+let permaSeq = 0;
+let permaRecord = null;
+
+function permalinkShell(body) {
+  $('#permalink-body').innerHTML = body;
+}
+
+/** Show the report `value` names. It stays the one in the link, even if a copy or its post replaces it in the list. */
+async function openPermalink(value) {
+  const seq = ++permaSeq;
+  permaRecord = null;
+  document.title = LIST_TITLE;
+  const target = parseTarget(value);
+  const fail = (state) => {
+    permalinkShell(`<p class="perma-state" data-state="${state}" role="alert">${esc(PERMALINK_ERROR[state])}</p>` +
+      (state === 'timeout' ? '<button class="btn" type="button" id="permalink-retry">再試行</button>' : ''));
+  };
+  if (target.error) { fail(target.error); return; }
+  permalinkShell('<p class="perma-state muted" data-state="loading" role="status">通報を読み込み中…</p>');
+  // The sample loads at once, so a sample post is found among the loaded ones.
+  await sampleLoaded;
+  const result = await loadPost(target.id, {
+    known: feed.posts.get(target.id), fetch: (filters) => relay.fetch(filters), verify, parse,
+  });
+  if (seq !== permaSeq) return;
+  if (result.state !== 'ok') { fail(result.state); return; }
+  renderPermalink(result.record);
+}
+
+function renderPermalink(r) {
+  permaRecord = r;
+  // The mark only for a post the list also holds as it is (a fetched one may have a kind 1 unread).
+  const only = state.events.get(r.id) === r && channelOnly(r);
+  permalinkShell(`
+    <article class="perma">
+      ${reportImage(r)}
+      <div class="detail-main">
+        <div class="meta">${reportFlags(r, only)}</div>
+        <h2 id="permalink-title" tabindex="-1">${esc(r.title)}</h2>
+        <p class="perma-time muted">投稿 <time datetime="${new Date(r.created_at * 1000).toISOString()}">${esc(jstFull.format(r.created_at * 1000))}</time>
+          （<span id="permalink-ago">${ago(r.created_at)}</span>）</p>
+        ${r.rest ? `<pre>${esc(r.rest)}</pre>` : ''}
+        <div class="perma-areas" id="permalink-areas" hidden><h3>区域</h3><ul></ul></div>
+        ${reportNmea(r)}
+        <div class="detail-actions">${reportLinks(r)}</div>
+      </div>
+    </article>`);
+  // Colors go through CSSOM (CSP); on the article, which sets its own default.
+  $('#permalink-body .perma').style.setProperty('--c', typeColor(r.type));
+  document.title = `${r.title} | しらす`;
+  if (r.map && (r.map.areas.length || r.map.volcanoes.length)) {
+    loadNames(r.map).then((names) => {
+      if (permaRecord !== r || !names.length) return;
+      $('#permalink-areas ul').innerHTML = names.map((n) => `<li>${esc(n)}</li>`).join('');
+      $('#permalink-areas').hidden = false;
+    });
+  }
+}
+
+function renderPermalinkTime() {
+  const el = $('#permalink-ago');
+  if (el && permaRecord) el.textContent = ago(permaRecord.created_at);
+}
+
+$('#permalink').addEventListener('click', (ev) => {
+  const c = ev.target.closest('[data-copy]');
+  if (c) copy(c.dataset.copy, 'コピーしました');
+  if (ev.target.closest('#permalink-retry')) openPermalink(permaValue);
+});
+
+/** The list or a permanent page, as the URL says. */
+function route() {
+  permaValue = new URLSearchParams(location.search).get('e');
+  const single = permaValue !== null;
+  for (const section of document.querySelectorAll('[data-list]')) section.hidden = single;
+  $('#permalink').hidden = !single;
+  $('.skip').setAttribute('href', single ? '#permalink' : '#reports');
+  if (single) {
+    pausePlay();
+    window.scrollTo(0, 0);
+    openPermalink(permaValue);
+  } else {
+    permaSeq += 1;
+    permaRecord = null;
+    document.title = LIST_TITLE;
+    $('#permalink-body').replaceChildren();
+    startList();
+    render();
+  }
+}
+/** Leave the permanent page for the list, then go to the section `hash` names. */
+function showList(hash = '') {
+  history.pushState(null, '', listUrl() + hash);
+  route();
+  if (hash) document.querySelector(hash)?.scrollIntoView();
+}
+window.addEventListener('popstate', () => {
+  if (detailId) { detailId = null; $('#detail').close(); }
+  // A link to a section of the page (#licenses) also fires popstate: nothing to route then.
+  if (new URLSearchParams(location.search).get('e') !== permaValue) route();
+});
+// Links to the list's sections (and "← 最近の通報へ") on a permanent page leave it.
+document.addEventListener('click', (ev) => {
+  if (permaValue === null || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
+  const a = ev.target.closest('a');
+  const href = a?.getAttribute('href');
+  if (a?.id === 'permalink-back') { ev.preventDefault(); showList(); return; }
+  if (!href?.startsWith('#') || href === '#licenses' || href === '#permalink' || href.startsWith('#lic-')) return;
+  ev.preventDefault();
+  showList(href === '#' ? '' : href);
+});
 
 // ---- loading from the relay -------------------------------------------------
 const verify = createVerifier();
@@ -882,7 +1079,6 @@ async function ingest(e, { live = false } = {}) {
   if (r.replaced) adopt(r.replaced, r);
   else if (live) { freshIds.add(r.id); markArrived(r.id); toast(`新しい通報: ${label(r.type)}`); }
   render();
-  openDeepLink();
   return true;
 }
 
@@ -907,7 +1103,7 @@ function adopt(old, r) {
     if (el.dataset.key === `id:${old}`) el.dataset.key = `id:${r.id}`;
   }
   if ($('#now').dataset.id === old) $('#now').dataset.id = r.id;
-  if ($('#detail').open && detailId === old) openDetail(r.id);
+  if (detailId === old) openDetail(r.id);
   saveUrl();
 }
 
@@ -1238,8 +1434,16 @@ async function loadSampleMap() {
   };
 }
 
+// The posts are read when the list is first shown: a permanent page asks only for its own.
+let listStarted = false;
+function startList() {
+  if (listStarted || SAMPLE_MAP) return;
+  listStarted = true;
+  startPosts();
+}
+
 loadLicenses();
 startStatus();
 if (!SAMPLE_STATUS) { checkImages(); setInterval(checkImages, 60000); }
-if (SAMPLE_MAP) loadSampleMap(); else startPosts();
-render();
+const sampleLoaded = SAMPLE_MAP ? loadSampleMap() : Promise.resolve();
+route();

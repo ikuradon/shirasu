@@ -8,11 +8,31 @@ import { readFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 
 import { findChrome, launch, serve } from './browser.mjs';
-import { CHANNEL } from '../js/model.js';
+import { BOT, CHANNEL } from '../js/model.js';
+import { bech32, nevent } from '../js/relay.js';
 
 const chrome = findChrome();
 if (!chrome && process.env.CI) throw new Error('Chrome is needed for the page tests in CI (set CHROME)');
 const sample = JSON.parse(readFileSync(new URL('fixtures/map-sample.json', import.meta.url), 'utf8'));
+const signed = JSON.parse(readFileSync(new URL('fixtures/events.json', import.meta.url), 'utf8'));
+// A relay in the page's own WebSocket: answers every REQ with the events whose ids it asks for.
+const fakeRelay = (stored) => `
+  window.__asked = [];
+  window.WebSocket = class {
+    constructor() { this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 0); }
+    send(data) {
+      const [type, id, ...filters] = JSON.parse(data);
+      if (type !== 'REQ') return;
+      window.__asked.push(...filters);
+      setTimeout(() => {
+        for (const e of ${JSON.stringify(stored)}) {
+          if (filters.some((f) => f.ids?.includes(e.id))) this.onmessage({ data: JSON.stringify(['EVENT', id, e]) });
+        }
+        this.onmessage({ data: JSON.stringify(['EOSE', id]) });
+      }, 0);
+    }
+    close() {}
+  };`;
 
 describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the page tests)' }, () => {
   let server;
@@ -178,6 +198,120 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
+  // ---- the permanent page (?e=) -----------------------------------------------------
+
+  // The sample posts keep their ids; a report's `e` is the nevent of one of them.
+  const sampled = sample.find((x) => x.event.tags.some((t) => t[0] === 'area'));
+  const permaUrl = (value) => `&e=${value}`;
+  const permaReady = `!!document.querySelector('#permalink-title')`;
+
+  test('a sample report opens by its nevent: text, areas and links, and no list', async () => {
+    const page = await open(permaUrl(nevent(sampled.event.id, 'wss://yabu.me', BOT)) + '&theme=dark&type=地震&period=6h', { ready: permaReady });
+    assert.equal(await page.eval(`document.querySelector('#permalink').hidden`), false);
+    assert.deepEqual(await page.eval(`[...document.querySelectorAll('[data-list]')].map((s) => s.hidden)`), [true, true, true, true]);
+    const title = await page.eval(text('#permalink-title'));
+    assert.equal(await page.eval('document.title'), `${title} | しらす`);
+    assert.match(await page.eval(text('#permalink .perma-time')), /^投稿 \d{4}年/);
+    await page.until(`!document.querySelector('#permalink-areas').hidden`);
+    // The article takes the colour of its report type, not the default one.
+    assert.notEqual(await page.eval(`document.querySelector('#permalink .perma').style.getPropertyValue('--c')`), '');
+    assert.ok(await page.eval(`document.querySelectorAll('#permalink-areas li').length`) > 0);
+    assert.doesNotMatch(await page.eval(text('#permalink-areas ul')), /コード/);
+    const hrefs = await page.eval(`[...document.querySelectorAll('#permalink .detail-actions a')].map((a) => a.getAttribute('href'))`);
+    assert.match(hrefs[0], /^https:\/\/yabu\.me\/nevent1/);
+    assert.match(hrefs[1], /^nostr:nevent1/);
+    assert.match(hrefs[2], /^https:\/\/njump\.me\/nevent1/);
+    // No filters or period in the URL; the local settings stay.
+    const url = new URL(await page.eval('location.href'));
+    assert.deepEqual([...url.searchParams.keys()].sort(), ['e', 'map', 'status', 'theme']);
+    // Back to the list, and the browser's back button returns to the report.
+    await page.eval(`document.querySelector('#permalink-back').click()`);
+    await page.until(`${cards} > 0 && document.querySelector('#permalink').hidden`);
+    assert.equal(new URL(await page.eval('location.href')).searchParams.get('e'), null);
+    await page.eval(`history.back()`);
+    await page.until(`!document.querySelector('#permalink').hidden && ${permaReady}`);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  test('an old #note1 link opens the same page at ?e=', async () => {
+    const page = await open('#' + bech32('note', sampled.event.id), { ready: permaReady });
+    const url = new URL(await page.eval('location.href'));
+    assert.equal(url.hash, '');
+    assert.match(url.searchParams.get('e'), /^nevent1/);
+    assert.equal(url.searchParams.get('map'), 'sample');
+    await page.close();
+  });
+
+  test('the dialog makes the URL the report\'s page, copies that link, restores the list on close and opens the page', async () => {
+    const page = await open('&period=6h');
+    await page.eval(`document.querySelector('#cards .card').click()`);
+    const url = new URL(await page.eval('location.href'));
+    const e = url.searchParams.get('e');
+    assert.match(e, /^nevent1/);
+    assert.equal(url.searchParams.get('period'), null);
+    assert.equal(await page.eval(`document.querySelector('#detail .detail-actions [data-copy^="http"]').dataset.copy`), `${url.origin}/?e=${e}`);
+    await page.eval(`document.querySelector('#detail-page').click()`);
+    await page.until(`!document.querySelector('#permalink').hidden && ${permaReady} && !document.querySelector('#detail').open`);
+    assert.equal(new URL(await page.eval('location.href')).searchParams.get('e'), e);
+    await page.eval(`history.back()`);
+    await page.until(`document.querySelector('#permalink').hidden && ${cards} > 0`);
+    assert.equal(new URL(await page.eval('location.href')).searchParams.get('period'), '6h');
+    await page.eval(`document.querySelector('#cards .card').click()`);
+    await page.eval(`document.querySelector('#detail').close()`);
+    await page.until(`!new URL(location.href).searchParams.has('e')`);
+    assert.equal(new URL(await page.eval('location.href')).searchParams.get('period'), '6h');
+    await page.close();
+  });
+
+  const openRelay = async (stored, value) => {
+    const page = await browser.page();
+    await page.call('Page.addScriptToEvaluateOnNewDocument', { source: fakeRelay(stored) });
+    await page.goto(`${server.origin}/?e=${value}`);
+    await page.until(`document.querySelector('#permalink-body').textContent && !document.querySelector('[data-state="loading"]')`);
+    return page;
+  };
+
+  test('a report not loaded is asked for by id, verified, and only then shown', async () => {
+    const real = signed[1];
+    const page = await openRelay([real], nevent(real.id, 'wss://yabu.me', BOT));
+    assert.equal(await page.eval(permaReady), true);
+    const asked = await page.eval(`window.__asked.filter((f) => f.ids)`);
+    assert.deepEqual(asked, [{ ids: [real.id], kinds: [1, 42], authors: [BOT] }]);
+    // The list's history is not read for a permanent page.
+    assert.equal(await page.eval(`window.__asked.some((f) => f.since !== undefined)`), false);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  test('missing, unverifiable and unreadable links say so', async () => {
+    const real = signed[1];
+    const cases = [
+      [[], real.id, 'missing'],
+      [[{ ...real, content: real.content + '改' }], real.id, 'signature'],
+      [[], 'abc', 'link'],
+      [[], nevent(real.id, 'wss://yabu.me', 'ff'.repeat(32)), 'author'],
+    ];
+    for (const [stored, value, state] of cases) {
+      const page = await openRelay(stored, value);
+      assert.equal(await page.eval(attr('.perma-state', 'data-state')), state, state);
+      assert.equal(await page.eval(permaReady), false, state);
+      await page.close();
+    }
+  });
+
+  test('a section link on a permanent page: #licenses stays, a list section leaves it', async () => {
+    const page = await open(permaUrl(sampled.event.id), { ready: permaReady });
+    await page.eval(`document.querySelector('.nav a[href="#licenses"]').click()`);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(await page.eval(`document.querySelector('#permalink').hidden`), false);
+    await page.eval(`document.querySelector('.nav a[href="#stats"]').click()`);
+    await page.until(`document.querySelector('#permalink').hidden && ${cards} > 0`);
+    const url = new URL(await page.eval('location.href'));
+    assert.deepEqual([url.searchParams.get('e'), url.hash], [null, '#stats']);
+    await page.close();
+  });
+
   // ---- the channel copy and its post ------------------------------------------------
 
   const copyOf = (event, id) => ({ ...event, id, kind: 42, tags: [['e', CHANNEL, 'wss://yabu.me', 'root'], ...event.tags] });
@@ -200,6 +334,7 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     assert.equal(await page.eval(`!!document.querySelector('#cards [data-id="${post.id}"] .tag-channel')`), false);
     assert.equal(await page.eval(`document.querySelector('#now [data-id="${post.id}"]') !== null`), true);
     assert.equal(await page.eval(`document.querySelector('#detail').open`), true);
+    assert.equal(await page.eval(`document.querySelector('#detail .detail-actions [data-copy^="http"]').dataset.copy.endsWith('?e=${nevent(post.id, 'wss://yabu.me', BOT)}')`), true);
     assert.deepEqual(page.errors, []);
     await page.close();
   });

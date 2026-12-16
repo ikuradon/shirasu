@@ -38,7 +38,7 @@
 </header>
 
 <main>
-  <section id="about" class="hero">
+  <section id="about" class="hero" data-list>
     <div class="wrap hero-inner">
       <div>
         <p class="eyebrow">非公式ボット ・ 自前の受信機で受信</p>
@@ -63,7 +63,12 @@
     </div>
   </section>
 
-  <section id="reports" class="wrap section">
+  <section id="permalink" class="wrap section" hidden>
+    <p><a class="btn ghost" id="permalink-back" href="./">← 最近の通報へ</a></p>
+    <div id="permalink-body"></div>
+  </section>
+
+  <section id="reports" class="wrap section" data-list>
     <div class="section-head">
       <h2>最近の通報</h2>
       <span class="live" id="live" data-state="connecting"><i></i><span>接続中…</span></span>
@@ -145,7 +150,7 @@
     <div class="more"><button class="btn" type="button" id="more">さらに読み込む</button></div>
   </section>
 
-  <section id="stats" class="wrap section">
+  <section id="stats" class="wrap section" data-list>
     <div class="section-head">
       <h2>統計</h2>
     </div>
@@ -165,7 +170,7 @@
     </div>
   </section>
 
-  <section id="status" class="wrap section">
+  <section id="status" class="wrap section" data-list>
     <div class="section-head">
       <h2>稼働状況</h2>
       <span class="beat" id="beat" data-state="unknown" title="受信機からの状態（約5分ごと）を受け取るたびに脈打ちます">
