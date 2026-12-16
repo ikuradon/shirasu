@@ -927,6 +927,7 @@ const PERMALINK_ERROR = {
   author: 'このリンクは、しらすの投稿ではありません。',
   missing: 'この通報は見つかりません。リレーに残っていないか、しらすの投稿ではありません。',
   signature: '署名を確認できないため、表示しません。',
+  closed: 'リレーが読み込みを断りました。しばらくしてから再試行してください。',
   timeout: 'リレーから応答がありません。しばらくしてから再試行してください。',
 };
 const LIST_TITLE = document.title;
@@ -945,7 +946,7 @@ async function openPermalink(value) {
   const target = parseTarget(value);
   const fail = (state) => {
     permalinkShell(`<p class="perma-state" data-state="${state}" role="alert">${esc(PERMALINK_ERROR[state])}</p>` +
-      (state === 'timeout' ? '<button class="btn" type="button" id="permalink-retry">再試行</button>' : ''));
+      (state === 'timeout' || state === 'closed' ? '<button class="btn" type="button" id="permalink-retry">再試行</button>' : ''));
   };
   if (target.error) { fail(target.error); return; }
   permalinkShell('<p class="perma-state muted" data-state="loading" role="status">通報を読み込み中…</p>');

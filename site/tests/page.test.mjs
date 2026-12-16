@@ -24,6 +24,10 @@ const fakeRelay = (stored) => `
       const [type, id, ...filters] = JSON.parse(data);
       if (type !== 'REQ') return;
       window.__asked.push(...filters);
+      if (window.__refuse && filters.some((f) => f.ids)) {
+        setTimeout(() => this.onmessage({ data: JSON.stringify(['CLOSED', id, 'blocked']) }), 0);
+        return;
+      }
       setTimeout(() => {
         for (const e of ${JSON.stringify(stored)}) {
           if (filters.some((f) => f.ids?.includes(e.id))) this.onmessage({ data: JSON.stringify(['EVENT', id, e]) });
@@ -309,6 +313,16 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.until(`document.querySelector('#permalink').hidden && ${cards} > 0`);
     const url = new URL(await page.eval('location.href'));
     assert.deepEqual([url.searchParams.get('e'), url.hash], [null, '#stats']);
+    await page.close();
+  });
+
+  test('a refused request says so, with a retry', async () => {
+    const page = await browser.page();
+    await page.call('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__refuse = true;' + fakeRelay([]) });
+    await page.goto(`${server.origin}/?e=${signed[1].id}`);
+    await page.until(`document.querySelector('.perma-state')?.dataset.state === 'closed'`);
+    assert.match(await page.eval(text('.perma-state')), /断りました/);
+    assert.equal(await page.eval(`!!document.querySelector('#permalink-retry')`), true);
     await page.close();
   });
 

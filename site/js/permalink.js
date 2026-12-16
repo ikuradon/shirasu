@@ -41,8 +41,8 @@ export function permalinkSearch(search, value) {
 /**
  * The post with `id`: {state: 'ok', record} from `known` (loaded and verified before), else asked
  * from the relay once and checked as every post is. Without it, state says why: 'missing' (the relay
- * has no such post of the bot), 'signature' (what it sent does not verify), or 'timeout' (no complete
- * answer: nothing can be said).
+ * has no such post of the bot), 'signature' (what it sent does not verify), 'closed' (the relay refused
+ * the request), or 'timeout' (no complete answer: nothing can be said).
  */
 export async function loadPost(id, { known, fetch, verify, parse, author = BOT, channel }) {
   if (known) return { state: 'ok', record: known };
@@ -53,7 +53,7 @@ export async function loadPost(id, { known, fetch, verify, parse, author = BOT, 
     if (await verify(e)) return { state: 'ok', record: parse(e) };
     forged = true;
   }
-  return { state: forged ? 'signature' : end === 'eose' ? 'missing' : 'timeout' };
+  return { state: forged ? 'signature' : end === 'eose' ? 'missing' : end === 'closed' ? 'closed' : 'timeout' };
 }
 
 /**

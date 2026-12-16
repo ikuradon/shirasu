@@ -768,7 +768,8 @@ test('a permanent page: loaded, fetched and verified, missing, bad signature, no
   // A post of another id, or of another author, is not the one asked for.
   assert.equal((await load({ fetch: answer([events[0], { ...post, pubkey: 'ff'.repeat(32) }]) })).state, 'missing');
   assert.equal((await load({ fetch: answer([{ ...post, content: post.content + '改' }]) })).state, 'signature');
-  for (const end of ['timeout', 'closed', 'disconnected']) assert.equal((await load({ fetch: answer([], end) })).state, 'timeout', end);
+  for (const end of ['timeout', 'disconnected']) assert.equal((await load({ fetch: answer([], end) })).state, 'timeout', end);
+  assert.equal((await load({ fetch: answer([], 'closed') })).state, 'closed');
   assert.equal((await load({ fetch: answer([post], 'timeout') })).state, 'ok', 'what arrived and verifies is enough');
 });
 
