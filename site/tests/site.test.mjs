@@ -9,7 +9,7 @@ import { Relay, bech32, nevent } from '../js/relay.js';
 import { renderMarkdown, repoLinkResolver } from '../js/markdown.js';
 import {
   BOT, CHANNEL, CLOCK_SKEW_SECONDS, STALE_STATUS_SECONDS, STATUS_D, STATUS_KIND,
-  buckets, isPost, isRead, isTraining, overallState, parse, postFilter, postKinds, safeImage, statusFrom,
+  buckets, copyKey, isPost, isRead, isTraining, overallState, parse, postFilter, postKinds, safeImage, statusFrom,
 } from '../js/model.js';
 import { eventId, verifyEvent, wellFormed } from '../js/verify.js';
 import { schnorr } from '../vendor/noble-secp256k1-3.2.0/index.js';
@@ -129,14 +129,15 @@ test('without a channel the page reads kind 1 only, as before', () => {
   assert.equal(isPost(copy(events[0]), null), false);
 });
 
-test('with a channel only its training posts are taken from kind 42, so nothing counts twice', () => {
+test('with a channel every kind 42 posted in it is a post', () => {
   const [drill, normal] = events;
   assert.deepEqual(postKinds(CHANNEL_ID), [1, 42]);
   assert.equal(isPost(normal, CHANNEL_ID), true);
   assert.equal(isPost(copy(drill), CHANNEL_ID), true);
+  assert.equal(isPost(copy(normal), CHANNEL_ID), true);
   assert.equal(parse(copy(drill)).training, true);
+  assert.equal(parse(copy(drill)).kind, 42);
   assert.deepEqual(parse(copy(drill)).map, parse(drill).map);
-  assert.equal(isPost(copy(normal), CHANNEL_ID), false);           // the copy of a kind 1 post
   assert.equal(isPost(copy(drill, 'cd'.repeat(32)), CHANNEL_ID), false);   // another channel
   const reply = { ...copy(drill), tags: copy(drill).tags.map((t) => (t[0] === 'e' ? [...t.slice(0, 3), 'reply'] : t)) };
   assert.equal(isPost(reply, CHANNEL_ID), false);
@@ -380,7 +381,7 @@ function controlledVerifier() {
 }
 const feedWith = (verify) => new Feed({ verify, accept: (e) => wellFormed(e) && e.pubkey === BOT && e.kind === 1, parse });
 
-test('a mixed page of real signatures: copies are checked and read, only posts are shown', async () => {
+test('a mixed page of real signatures: a copy and its post are one, the rest is read', async () => {
   const at = 1_800_000_000;
   const note = (fields) => signed({ kind: 1, tags: [['t', 'qzss']], content: '通報', created_at: at, ...fields });
   const root = ['e', CHANNEL_ID, 'wss://yabu.me', 'root'];
@@ -396,21 +397,22 @@ test('a mixed page of real signatures: copies are checked and read, only posts a
     show: (e) => isPost(e, CHANNEL_ID),
     parse,
   });
-  const shown = await Promise.all([normal, normalCopy, drill, elsewhere, forged, strangerKeyed].map((e) => feed.add(e)));
-  assert.deepEqual(shown.map((r) => r?.id ?? null), [normal.id, null, drill.id, null, null, null]);
+  const shown = [];
+  for (const e of [normal, normalCopy, forged, drill, elsewhere, strangerKeyed]) shown.push(await feed.add(e));
+  assert.deepEqual(shown.map((r) => r?.id ?? null), [normal.id, null, null, drill.id, null, null]);
   assert.equal(feed.rejected, 1);                                    // the forged one
   assert.deepEqual([...feed.events.keys()], [normal.id, drill.id]);
-  // Read but not shown: the copy and the other channel's post still tell how far the page reached.
+  // Read but not listed: the copy and the other channel's post still tell how far the page reached.
   assert.equal(feed.verifiedAt(normalCopy.id), at);
   assert.equal(feed.verifiedAt(elsewhere.id), at - 2);
   assert.equal(feed.verifiedAt(strangerKeyed.id), undefined);
   assert.equal(await feed.add(normalCopy), null);                    // read once
 });
 
-test('a full page of copies only still moves the cursor on', async () => {
+test('a full page of posts that are not shown still moves the cursor on', async () => {
   const until = 1_800_000_000;
-  const root = ['e', CHANNEL_ID, '', 'root'];
-  const page = await Promise.all([0, 1, 2].map((i) => signed({ kind: 42, tags: [root, ['t', 'qzss']], content: `写し${i}`, created_at: until - i })));
+  const other = ['e', 'cd'.repeat(32), '', 'root'];
+  const page = await Promise.all([0, 1, 2].map((i) => signed({ kind: 42, tags: [other, ['t', 'qzss']], content: `別の${i}`, created_at: until - i })));
   const feed = new Feed({
     verify: verifyEvent,
     accept: (e) => wellFormed(e) && isRead(e, { author: testPub, channel: CHANNEL_ID }),
@@ -668,4 +670,49 @@ test('area hashtags after the type do not change the type', () => {
   e.tags = e.tags.filter((t) => t[0] !== 't');
   for (const value of ['qzss', '全国', 'jアラート']) e.tags.push(['t', value]);
   assert.equal(parse(e).type, 'jアラート');
+});
+
+// ---- a post and its channel copy are one -----------------------------------------
+
+const root = ['e', CHANNEL_ID, 'wss://yabu.me', 'root'];
+const channelFeed = () => new Feed({
+  verify: async () => true,
+  accept: (e) => wellFormed(e) && isRead(e, { channel: CHANNEL_ID }),
+  show: (e) => isPost(e, CHANNEL_ID),
+  parse,
+});
+
+test('a kind 1 post and its channel copy are one post, the kind 1, in either order', async () => {
+  const [drill] = events;
+  const twin = { ...drill, id: 'ab'.repeat(32), kind: 42, tags: [root, ...drill.tags, ['t', '訓練']] };
+  assert.equal(copyKey(twin), copyKey(drill));
+  for (const order of [[drill, twin], [twin, drill]]) {
+    const feed = channelFeed();
+    const results = [];
+    for (const e of order) results.push(await feed.add(e));
+    assert.deepEqual([...feed.events.keys()], [drill.id]);
+    assert.deepEqual([...feed.posts.keys()].sort(), [drill.id, twin.id].sort(), 'both stay reachable by id');
+    if (order[0] === twin) {
+      assert.equal(results[1].replaced, twin.id, 'the replaced id is returned');
+      assert.equal(feed.version, 2, 'a replacement is a change although the count is the same');
+    } else {
+      assert.equal(results[1], null);
+      assert.equal(feed.version, 1);
+    }
+    assert.equal(feed.verifiedAt(twin.id), twin.created_at, 'the copy was read, for paging');
+  }
+});
+
+test('a kind 42 without a kind 1 is shown; other authors, times or texts are not its copies', async () => {
+  const [drill] = events;
+  const only = { ...drill, id: 'cd'.repeat(32), kind: 42, tags: [root, ...drill.tags] };
+  const feed = channelFeed();
+  assert.equal((await feed.add(only)).id, only.id);
+  assert.deepEqual([...feed.events.values()].map((r) => r.kind), [42]);
+  const later = { ...only, id: 'ee'.repeat(32), created_at: only.created_at + 1 };
+  const other = { ...only, id: 'ef'.repeat(32), content: only.content + ' ' };
+  await feed.add(later);
+  await feed.add(other);
+  assert.equal(feed.events.size, 3);
+  assert.equal(copyKey({ ...only, pubkey: 'ff'.repeat(32) }) === copyKey(only), false);
 });

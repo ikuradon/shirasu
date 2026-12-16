@@ -3,7 +3,8 @@ import { createVerifier } from './js/verifier.js';
 import { Feed, nextPage } from './js/feed.js';
 import { wellFormed } from './js/verify.js';
 import {
-  BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared, isPost, isRead, postFilter,
+  BOT, CHANNEL_MESSAGE_KIND, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared, isPost, isRead,
+  postFilter,
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
@@ -117,14 +118,22 @@ function saveUrl() {
 }
 saveUrl();   // the link as read: what did not parse is gone, the search is cut to what the box takes
 
-// Posts are only ever added, so the sorted list is kept until the count changes.
-let sortedCache = { size: -1, list: [] };
+// The sorted list is kept until the posts change (a copy replaced by its post keeps the count).
+let sortedCache = { version: -1, list: [] };
 function sorted() {
-  if (sortedCache.size !== state.events.size) {
-    sortedCache = { size: state.events.size, list: [...state.events.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1)) };
+  if (sortedCache.version !== feed.version) {
+    sortedCache = { version: feed.version, list: [...state.events.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1)) };
   }
   return sortedCache.list;
 }
+/**
+ * Whether a post is marked as in the channel only: no kind 1 of it (training, or a report the receiver
+ * does not post to kind 1). Said only once the history is read, and not at the edge of what was read,
+ * where the kind 1 may be just outside.
+ */
+const channelOnly = (r) => r.kind === CHANNEL_MESSAGE_KIND && state.history === 'done' &&
+  (state.exhausted || r.created_at > state.oldest) && !state.skipped.has(r.created_at);
+const TAG_ONLY = '<span class="tag-channel">チャンネルのみ</span>';
 // The activity bars, once per drawing (matches() asks for them for every post while a bar is chosen).
 let barsCache = null;
 const bars = () => (barsCache ??= barsNow());
@@ -174,12 +183,12 @@ function renderChips() {
 // (a new post, a time-lapse step) moves existing cards instead of building every card again.
 let cardCache = new Map();
 function cardFor(r) {
-  const minute = Math.floor(now() / 60);
+  const stamp = `${Math.floor(now() / 60)}:${channelOnly(r)}`;
   let li = cardCache.get(r.id);
-  const reused = li && li.dataset.minute === String(minute);
+  const reused = li && li.dataset.stamp === stamp;
   if (!reused) {
     li = card(r);
-    li.dataset.minute = String(minute);
+    li.dataset.stamp = stamp;
   }
   if (freshIds.has(r.id)) {
     if (reused) { li.classList.remove('new'); void li.offsetWidth; }   // restart the slide-in on a reused card
@@ -199,7 +208,7 @@ function card(r) {
   li.innerHTML = `
     <div class="thumb">${r.image ? `<img loading="lazy" decoding="async" alt="" src="${esc(r.image)}">` : '<span class="noimg">画像なし</span>'}</div>
     <div class="card-body">
-      <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}
+      <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}${channelOnly(r) ? TAG_ONLY : ''}
         <time class="time" datetime="${new Date(r.created_at * 1000).toISOString()}" title="${esc(jstFull.format(r.created_at * 1000))}">${jst.format(r.created_at * 1000)}・${ago(r.created_at)}</time></div>
       <h3>${esc(r.title)}</h3>
       ${r.snippet ? `<p class="snippet">${esc(r.snippet)}</p>` : ''}
@@ -692,21 +701,25 @@ function renderNow() {
   const sample = SAMPLE_MAP ? '見本（署名なしの手元のデータ）・' : '';
   const aria = `${sample}しらすが受信した最新の通報（非公式）: ${label(r.type)}${r.training ? '（訓練・試験）' : ''}` +
     `${cancel ? '（取消・解除）' : ''} ${r.title}、${ago(r.created_at)}。詳細を開く`;
-  if (el.dataset.id === r.id) {
+  const only = channelOnly(r);
+  if (el.dataset.id === r.id && el.dataset.only === String(only)) {
     // The same post: only the time moves on (the button stays, and so does its focus).
     el.querySelector('.time').textContent = when;
     el.querySelector('button').setAttribute('aria-label', aria);
     return;
   }
-  const isNew = Boolean(el.dataset.id) && state.history === 'done';   // not while the history is still filling in
+  // Not while the history is still filling in, nor when only the mark changes.
+  const isNew = Boolean(el.dataset.id) && el.dataset.id !== r.id && state.history === 'done';
   const hadFocus = el.contains(document.activeElement);
   el.dataset.id = r.id;
+  el.dataset.only = String(only);
   el.className = `now${r.training ? ' training' : ''}${cancel ? ' cancel' : ''}${isNew ? ' new' : ''}`;
   el.style.setProperty('--c', typeColor(r.type));
   const flags = [
     SAMPLE_MAP && '<span class="tag-sample">見本・署名なし</span>',
     r.training && '<span class="tag-train">訓練・試験</span>',
     cancel && '<span class="tag-cancel">取消・解除</span>',
+    only && TAG_ONLY,
   ].filter(Boolean).join('');
   el.innerHTML = `<button type="button" class="now-btn" data-id="${esc(r.id)}">
       <span class="now-head"><span class="now-label">最新の受信通報</span><span class="now-source">しらす（非公式）</span>
@@ -752,7 +765,7 @@ function renderStats() {
   let ahead = 0;
   while (ahead < records.length && records[ahead].created_at > t) ahead += 1;
   // Rebuild only when the numbers can have changed: the posts, what is loaded, or the day.
-  const key = [state.events.size, ahead, state.history, cov.since, cov.gaps.map((g) => `${g.from}-${g.to}`).join(','), dayStart(t)].join(':');
+  const key = [feed.version, ahead, state.history, cov.since, cov.gaps.map((g) => `${g.from}-${g.to}`).join(','), dayStart(t)].join(':');
   if (key === statsKey) return;
   statsKey = key;
   const today = countSince(records, dayStart(t), { order: TYPES, now: t, coverage: cov });
@@ -787,9 +800,11 @@ function renderStats() {
 }
 
 // ---- detail dialog ---------------------------------------------------------
+let detailId = null;   // the post in the detail dialog
 function openDetail(id) {
   const r = state.events.get(id);
   if (!r) return;
+  detailId = r.id;
   const note = bech32('note', r.id);
   const ne = nevent(r.id, RELAY, BOT);
   const d = $('#detail');
@@ -798,7 +813,7 @@ function openDetail(id) {
   $('#detail-body').innerHTML = `
     ${r.image ? `<a class="detail-img" href="${esc(r.image)}" target="_blank" rel="noopener noreferrer"><img src="${esc(r.image)}" alt="${esc(r.alt)}"></a>` : ''}
     <div class="detail-main">
-      <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}
+      <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}${channelOnly(r) ? TAG_ONLY : ''}
         <span class="time at">投稿 ${esc(jstFull.format(r.created_at * 1000))}（${ago(r.created_at)}）</span></div>
       <h3 id="detail-title">${esc(r.title)}</h3>
       ${r.rest ? `<pre>${esc(r.rest)}</pre>` : ''}
@@ -864,10 +879,36 @@ async function ingest(e, { live = false } = {}) {
     state.newest = Math.max(state.newest, at);
   }
   if (!r) return false;
-  if (live) { freshIds.add(r.id); markArrived(r.id); toast(`新しい通報: ${label(r.type)}`); }
+  if (r.replaced) adopt(r.replaced, r);
+  else if (live) { freshIds.add(r.id); markArrived(r.id); toast(`新しい通報: ${label(r.type)}`); }
   render();
   openDeepLink();
   return true;
+}
+
+/** A post took the place of its copy: everything that holds the old id follows, so nothing shows twice. */
+function adopt(old, r) {
+  if (freshIds.delete(old)) freshIds.add(r.id);
+  if (arrived.has(old)) { arrived.set(r.id, arrived.get(old)); arrived.delete(old); }
+  const key = (k) => (k === `post:${old}` ? `post:${r.id}` : k);
+  state.area = key(state.area);
+  pendingArea = key(pendingArea);
+  mapLastChoice = key(mapLastChoice);
+  reportMap.selected = key(reportMap.selected);
+  const play = state.play;
+  if (play) {
+    const i = play.plan.posts.findIndex((p) => p.id === old);
+    if (i >= 0) play.plan.posts[i] = r;
+    if (play.shown.delete(old)) play.shown.add(r.id);
+  }
+  // Elements keep the focus across the redraw by their id.
+  for (const el of document.querySelectorAll(`#cards [data-id="${old}"], #map-side [data-id="${old}"], #now [data-id="${old}"]`)) {
+    el.dataset.id = r.id;
+    if (el.dataset.key === `id:${old}`) el.dataset.key = `id:${r.id}`;
+  }
+  if ($('#now').dataset.id === old) $('#now').dataset.id = r.id;
+  if ($('#detail').open && detailId === old) openDetail(r.id);
+  saveUrl();
 }
 
 // One subscription for history and live posts, so nothing published while the history
@@ -1171,8 +1212,8 @@ async function loadSampleMap() {
     if (!res.ok) throw new Error(res.status);
     const t = now();
     for (const { age, event } of await res.json()) {
-      const r = parse({ ...event, created_at: t - age });
-      state.events.set(r.id, r);
+      const r = feed.insert({ ...event, created_at: t - age });
+      if (!r) continue;
       state.oldest = Math.min(state.oldest, r.created_at);
       state.newest = Math.max(state.newest, r.created_at);
     }
@@ -1186,11 +1227,11 @@ async function loadSampleMap() {
   // so tests/page.test.mjs can check late posts against the time-lapse.
   window.shirasuPreview = {
     add(event, { age = 0 } = {}) {
-      const r = parse({ ...event, created_at: now() - age });
-      state.events.set(r.id, r);
+      const r = feed.insert({ ...event, created_at: now() - age });
+      if (!r) return null;
       state.oldest = Math.min(state.oldest, r.created_at);
       state.newest = Math.max(state.newest, r.created_at);
-      freshIds.add(r.id);
+      if (r.replaced) adopt(r.replaced, r); else freshIds.add(r.id);
       render();
       return r.id;
     },

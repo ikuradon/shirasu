@@ -1,4 +1,5 @@
 // Collecting verified posts, and paging back through older ones (no DOM, no network).
+import { copyKey } from './model.js';
 
 /** Every field the signature covers, plus the signature: equal keys mean the same bytes were signed and sent. */
 const signedKey = (e) => JSON.stringify([e.id, e.pubkey, e.created_at, e.kind, e.tags, e.content, e.sig]);
@@ -9,8 +10,12 @@ const signedKey = (e) => JSON.stringify([e.id, e.pubkey, e.created_at, e.kind, e
  * the signature), so an invalid copy that arrives first cannot hide the real post.
  *
  * `accept` picks the events to check (the bot's events of the kinds read); `show` (default:
- * all of them) the ones the page shows. A checked event that is not shown (a channel copy of
- * a kind 1 post) still counts in `verified` (id -> created_at): what was read, for paging.
+ * all of them) the ones the page shows. A checked event that is not shown still counts in
+ * `verified` (id -> created_at): what was read, for paging.
+ *
+ * A post and its channel copy (model.copyKey) are one post in `events`: the kind 1, whichever
+ * arrives first. `posts` keeps both by id (a permanent page opens the one its link names), and
+ * `version` changes whenever `events` does (a replacement keeps the size).
  */
 export class Feed {
   /**
@@ -23,6 +28,9 @@ export class Feed {
     this.show = show;
     this.parse = parse;
     this.events = new Map();
+    this.posts = new Map();
+    this.copies = new Map();     // copyKey -> the id shown for it in events
+    this.version = 0;
     this.verified = new Map();
     this.checking = new Map();   // signedKey -> promise of the check
     this.rejected = 0;
@@ -31,7 +39,25 @@ export class Feed {
   /** The created_at of a verified event with this id (shown or not), or undefined. */
   verifiedAt(id) { return this.verified.get(id); }
 
-  /** Resolves to the new record, or null (not accepted, not shown, duplicate, or failed verification). */
+  /**
+   * Add a post that needs no check (already verified, or the local sample): the record now shown for it,
+   * or null when a copy already stands for it. `replaced` on the record is the id it took the place of.
+   */
+  insert(e) {
+    const r = this.parse(e);
+    this.posts.set(e.id, r);
+    const key = copyKey(e);
+    const old = this.events.get(this.copies.get(key));
+    if (old && !preferred(r, old)) return null;
+    if (old) this.events.delete(old.id);
+    this.events.set(r.id, r);
+    this.copies.set(key, r.id);
+    this.version += 1;
+    r.replaced = old && old.id !== r.id ? old.id : null;
+    return r;
+  }
+
+  /** Resolves to the new record (see insert), or null (not accepted, not shown, duplicate, or failed verification). */
   add(e) {
     if (!this.accept(e) || this.verified.has(e.id)) return Promise.resolve(null);
     const key = signedKey(e);
@@ -42,9 +68,7 @@ export class Feed {
       if (this.verified.has(e.id)) return null;
       this.verified.set(e.id, e.created_at);
       if (!this.show(e)) return null;
-      const r = this.parse(e);
-      this.events.set(e.id, r);
-      return r;
+      return this.insert(e);
     }, () => { this.checking.delete(key); this.rejected += 1; return null; });
     this.checking.set(key, p);
     return p;
@@ -54,6 +78,12 @@ export class Feed {
   settled() {
     return Promise.all([...this.checking.values()]);
   }
+}
+
+/** Which of two posts with one copyKey is shown: the kind 1, else (the same in either order) the lower id. */
+function preferred(a, b) {
+  const rank = (r) => (r.kind === 1 ? 0 : 1);
+  return rank(a) !== rank(b) ? rank(a) < rank(b) : a.id < b.id;
 }
 
 /**

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 
 import { findChrome, launch, serve } from './browser.mjs';
+import { CHANNEL } from '../js/model.js';
 
 const chrome = findChrome();
 if (!chrome && process.env.CI) throw new Error('Chrome is needed for the page tests in CI (set CHROME)');
@@ -174,6 +175,50 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.eval(`document.querySelector('[data-preset="all"]').click()`);
     await page.eval(`document.querySelector('[data-preset="all"]').click()`);
     assert.equal(await page.eval('window.__calls'), 0);
+    await page.close();
+  });
+
+  // ---- the channel copy and its post ------------------------------------------------
+
+  const copyOf = (event, id) => ({ ...event, id, kind: 42, tags: [['e', CHANNEL, 'wss://yabu.me', 'root'], ...event.tags] });
+
+  test('a channel-only post is marked; its kind 1 takes its place, without the mark and only once', async () => {
+    const page = await open('');
+    const post = { ...sample[0].event, id: 'a'.repeat(64), content: 'チャンネルだけの通報' };
+    const only = copyOf(post, 'b'.repeat(64));
+    const has = (id) => `!!document.querySelector('#cards [data-id="${id}"]')`;
+    // add() counts the age from the clock: both get the same second.
+    const at = await page.eval(`Math.floor(Date.now() / 1000) - 1`);
+    const add = (e) => page.eval(`window.shirasuPreview.add(${JSON.stringify(e)}, { age: Math.floor(Date.now() / 1000) - ${at} })`);
+    await add(only);
+    await page.until(`${has(only.id)} && document.querySelector('#cards [data-id="${only.id}"] .tag-channel')`);
+    const count = await page.eval(cards);
+    await page.eval(`document.querySelector('#cards [data-id="${only.id}"]').click()`);
+    await add(post);
+    await page.until(`${has(post.id)} && !${has(only.id)}`);
+    assert.equal(await page.eval(cards), count);
+    assert.equal(await page.eval(`!!document.querySelector('#cards [data-id="${post.id}"] .tag-channel')`), false);
+    assert.equal(await page.eval(`document.querySelector('#now [data-id="${post.id}"]') !== null`), true);
+    assert.equal(await page.eval(`document.querySelector('#detail').open`), true);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  test('a replacement while a time-lapse plays swaps the post in what is played', async () => {
+    const page = await open('');
+    const post = { ...sample[0].event, id: 'a'.repeat(64), content: '再生中に差し替える通報' };
+    const only = copyOf(post, 'b'.repeat(64));
+    const at = await page.eval(`Math.floor(Date.now() / 1000) - 120`);
+    const add = (e) => page.eval(`window.shirasuPreview.add(${JSON.stringify(e)}, { age: Math.floor(Date.now() / 1000) - ${at} })`);
+    await add(only);
+    await page.eval(`document.querySelector('[data-speed="4"]').click(); document.querySelector('#play').click()`);
+    await page.until(`document.querySelector('#period-label').textContent.startsWith('再生終了')`, 15000);
+    const label = await page.eval(text('#period-label'));
+    await page.until(`!!document.querySelector('#cards [data-id="${only.id}"]')`);
+    await add(post);
+    await page.until(`!!document.querySelector('#cards [data-id="${post.id}"]')`);
+    assert.equal(await page.eval(`!!document.querySelector('#cards [data-id="${only.id}"]')`), false);
+    assert.equal(await page.eval(text('#period-label')), label);
     await page.close();
   });
 });
