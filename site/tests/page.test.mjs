@@ -72,7 +72,8 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await add(page, marinePost(1, 1890000000, [['20', '1010', '1030']]), 40);
     await add(page, marinePost(2, 1890021600, [['20', '1010', '1050', '1110']]), 30);
     await add(page, marinePost(3, 1890021600, [['20', '1120']], { title: '【追加】【海上警報】発表（通常）' }), 20);
-    await page.until(`${foldTitle} === '定時の海上警報 6 件'`);
+    // All three are drawn: the two regular ones in the fold, the 【追加】 one as a card.
+    await page.until(`${foldTitle} === '定時の海上警報 6 件' && ${cards} === 1`);
     assert.match(await page.eval(text('#cards .fold-range')), /^（\d+\/\d+ \d{2}:\d{2}〜\d+\/\d+ \d{2}:\d{2}）$/);
     // Added: 1050, 1110 and the 【追加】 area 1120; gone: 1030.
     assert.equal(await page.eval(text('#cards .fold-btn .marine-diff')), '前回から +3 海域 / −1 海域');
