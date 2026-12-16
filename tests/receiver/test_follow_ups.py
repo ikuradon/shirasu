@@ -454,7 +454,7 @@ class RecordTests(FollowUpCase):
                     # Something else took the only place.
                     with self.outbox.connection:
                         self.outbox.insert_in_transaction('other', signed_note('y'), 'cd' * 32, self.clock())
-                thread = PostThread(('marine-group:x',), ('marine-warning:3:5110',))
+                thread = PostThread(('marine-group:x', 'marine-warning:3:5110'))
                 completed = self.service.marine.complete(batch, events, self.clock(), thread)
                 self.assertEqual(completed, result)
                 self.assertEqual(self.records(), {})
@@ -477,6 +477,13 @@ class RecordTests(FollowUpCase):
                 area = ((TOKYO, 22), (OSAKA, 6 if name == 'thread_root' else 22))
                 self.assertTopLevel(self.post(weather(CLEAR, areas=area)))
         self.assertEqual(self.service.state['thread_failures'], 2)
+
+    def test_a_failed_first_key_lookup_still_saves_the_summary_at_the_top_level(self):
+        with patch.object(self.outbox, 'thread_root', side_effect=ValueError('record')):
+            event = self.collect(marine((WIND, WEST)))
+        self.assertTopLevel(event)
+        self.assertEqual(self.records(), {})
+        self.assertEqual(self.service.state['thread_failures'], 1)
 
     def test_a_database_failure_during_lookup_is_not_swallowed(self):
         with (
@@ -644,7 +651,7 @@ class RestartAndBackupTests(FollowUpCase):
             with self.subTest(column=column):
                 with self.outbox.connection:
                     self.outbox.connection.execute('DELETE FROM post_threads')
-                    self.outbox._record_thread(PostThread(latest=('k',)), ThreadRoot('ab' * 32, 'key', 1.0), 1.0)
+                    self.outbox._record_thread(PostThread(('k',)), ThreadRoot('ab' * 32, 'key', 1.0), 1.0)
                     self.outbox.connection.execute(f'UPDATE post_threads SET {column} = ?', (value,))
                 with self.assertRaises(ValueError):
                     create_backup(self.path, self.directory / f'{column}.sqlite3')

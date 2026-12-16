@@ -98,13 +98,13 @@ class ThreadRoot:
 class PostThread:
     """What one post records in post_threads when its kind 1 event is saved.
 
-    ``first`` keys keep the first post recorded under them; ``latest`` keys take
-    the newest one. ``root`` is the post this one replies to: a reply records
-    that root's values, never its own.
+    ``keys`` are all written, replacing what they held: the caller decides before
+    signing which keys the post takes, so saving it makes no lookup that could
+    fail. ``root`` is the post this one replies to: a reply records that root's
+    values, never its own.
     """
 
-    first: tuple[str, ...] = ()
-    latest: tuple[str, ...] = ()
+    keys: tuple[str, ...] = ()
     root: ThreadRoot | None = None
 
 
@@ -477,17 +477,14 @@ class Outbox:
 
     def _record_thread(self, thread, own, now):
         root = thread.root or own
-        for keys, keep in ((thread.first, True), (thread.latest, False)):
-            for thread_key in keys:
-                if keep and self.thread_root((thread_key,), now) is not None:
-                    continue
-                self.connection.execute(
-                    """
-                    INSERT OR REPLACE INTO post_threads (identity, thread_key, event_id, outbox_key, created_at)
-                    VALUES (?, ?, ?, ?, ?)
-                """,
-                    (self.identity, thread_key, root.event_id, root.outbox_key, root.created_at),
-                )
+        for thread_key in thread.keys:
+            self.connection.execute(
+                """
+                INSERT OR REPLACE INTO post_threads (identity, thread_key, event_id, outbox_key, created_at)
+                VALUES (?, ?, ?, ?, ?)
+            """,
+                (self.identity, thread_key, root.event_id, root.outbox_key, root.created_at),
+            )
 
     def thread_root(self, keys, now):
         """The newest root recorded under ``keys``, or None unless every one of them has a usable root.

@@ -510,7 +510,10 @@ class Service:
             if not (keys.first or keys.latest or keys.replies):
                 return None
             found = (self.outbox.thread_root(group, now) for group in keys.replies)
-            return PostThread(keys.first, keys.latest, next((root for root in found if root), None))
+            root = next((root for root in found if root), None)
+            # A first key is taken only while no usable root holds it.
+            first = tuple(key for key in keys.first if self.outbox.thread_root((key,), now) is None)
+            return PostThread(first + keys.latest, root)
         except sqlite3.Error:
             raise
         except Exception as error:
