@@ -257,6 +257,7 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     assert.equal(await page.eval(`document.querySelector('#detail .detail-actions [data-copy^="http"]').dataset.copy`), `${url.origin}/?e=${e}`);
     await page.eval(`document.querySelector('#detail-page').click()`);
     await page.until(`!document.querySelector('#permalink').hidden && ${permaReady} && !document.querySelector('#detail').open`);
+    await page.until(`document.activeElement?.id === 'permalink-title'`);
     assert.equal(new URL(await page.eval('location.href')).searchParams.get('e'), e);
     await page.eval(`history.back()`);
     await page.until(`document.querySelector('#permalink').hidden && ${cards} > 0`);

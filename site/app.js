@@ -883,6 +883,7 @@ $('#detail').addEventListener('click', (ev) => {
     leaveDetail();
     ev.currentTarget.close();
     history.pushState(null, '', permalinkUrl(value));
+    focusTitle = true;   // the dialog's focus was on a card that is now hidden
     route();
   }
 });
@@ -933,6 +934,7 @@ const PERMALINK_ERROR = {
 const LIST_TITLE = document.title;
 let permaSeq = 0;
 let permaRecord = null;
+let focusTitle = false;   // move the focus to the report's title once it is shown
 
 function permalinkShell(body) {
   $('#permalink-body').innerHTML = body;
@@ -948,7 +950,7 @@ async function openPermalink(value) {
     permalinkShell(`<p class="perma-state" data-state="${state}" role="alert">${esc(PERMALINK_ERROR[state])}</p>` +
       (state === 'timeout' || state === 'closed' ? '<button class="btn" type="button" id="permalink-retry">再試行</button>' : ''));
   };
-  if (target.error) { fail(target.error); return; }
+  if (target.error) { focusTitle = false; fail(target.error); return; }
   permalinkShell('<p class="perma-state muted" data-state="loading" role="status">通報を読み込み中…</p>');
   // The sample loads at once, so a sample post is found among the loaded ones.
   await sampleLoaded;
@@ -956,7 +958,7 @@ async function openPermalink(value) {
     known: feed.posts.get(target.id), fetch: (filters) => relay.fetch(filters), verify, parse,
   });
   if (seq !== permaSeq) return;
-  if (result.state !== 'ok') { fail(result.state); return; }
+  if (result.state !== 'ok') { focusTitle = false; fail(result.state); return; }
   renderPermalink(result.record);
 }
 
@@ -981,6 +983,7 @@ function renderPermalink(r) {
   // Colors go through CSSOM (CSP); on the article, which sets its own default.
   $('#permalink-body .perma').style.setProperty('--c', typeColor(r.type));
   document.title = `${r.title} | しらす`;
+  if (focusTitle) { focusTitle = false; $('#permalink-title').focus({ preventScroll: true }); }
   if (r.map && (r.map.areas.length || r.map.volcanoes.length)) {
     loadNames(r.map).then((names) => {
       if (permaRecord !== r || !names.length) return;
@@ -1015,6 +1018,7 @@ function route() {
   } else {
     permaSeq += 1;
     permaRecord = null;
+    focusTitle = false;
     document.title = LIST_TITLE;
     $('#permalink-body').replaceChildren();
     startList();
