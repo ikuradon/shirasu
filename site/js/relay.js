@@ -145,8 +145,50 @@ function encode(hrp, bytes) {
 /** npub / note from a 32-byte hex value. */
 export const bech32 = (hrp, hex) => encode(hrp, hexBytes(hex));
 
-/** nevent with a relay hint and the author (NIP-19 TLV), so web viewers can find the event. */
-export function nevent(id, relay, author) {
+/** nevent with a relay hint, the author and (when given) the kind (NIP-19 TLV), so viewers can find the event. */
+export function nevent(id, relay, author, kind) {
   const r = [...new TextEncoder().encode(relay)];
-  return encode('nevent', [0, 32, ...hexBytes(id), 1, r.length, ...r, 2, 32, ...hexBytes(author)]);
+  const k = kind === undefined ? [] : [3, 4, (kind >>> 24) & 255, (kind >>> 16) & 255, (kind >>> 8) & 255, kind & 255];
+  return encode('nevent', [0, 32, ...hexBytes(id), 1, r.length, ...r, 2, 32, ...hexBytes(author), ...k]);
+}
+
+const toHex = (bytes) => bytes.map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/** The bytes of a bech32 string with prefix `hrp`, or null (another prefix, a bad character or checksum). */
+function decode(hrp, text) {
+  if (text.length > 1000 || !text.startsWith(hrp + '1')) return null;
+  const data = [...text.slice(hrp.length + 1)].map((c) => CHARSET.indexOf(c));
+  if (data.length < 6 || data.includes(-1)) return null;
+  const hv = [...hrp].map((c) => c.charCodeAt(0) >> 5).concat([0], [...hrp].map((c) => c.charCodeAt(0) & 31));
+  if (polymod(hv.concat(data)) !== 1) return null;
+  const out = [];
+  let acc = 0, bits = 0;
+  for (const d of data.slice(0, -6)) {
+    acc = (acc << 5) | d; bits += 5;
+    if (bits >= 8) { bits -= 8; out.push((acc >> bits) & 255); }
+    acc &= (1 << bits) - 1;
+  }
+  return out;
+}
+
+/** The hex id of a note1 string, or null. */
+export function decodeNote(text) {
+  const bytes = decode('note', text);
+  return bytes?.length === 32 ? toHex(bytes) : null;
+}
+
+/** {id, author, kind} of an nevent1 string (author and kind may be null), or null. */
+export function decodeNevent(text) {
+  const bytes = decode('nevent', text);
+  if (!bytes) return null;
+  const out = { id: null, author: null, kind: null };
+  for (let i = 0; i < bytes.length; i += 2 + bytes[i + 1]) {
+    const [type, length] = [bytes[i], bytes[i + 1]];
+    const value = bytes.slice(i + 2, i + 2 + length);
+    if (value.length !== length) return null;
+    if (type === 0 && length === 32) out.id = toHex(value);
+    else if (type === 2 && length === 32) out.author = toHex(value);
+    else if (type === 3 && length === 4) out.kind = value.reduce((n, b) => n * 256 + b, 0);
+  }
+  return out.id ? out : null;
 }

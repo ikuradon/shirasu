@@ -35,17 +35,23 @@ export function isTraining(tags) {
 }
 
 /**
- * Whether a bot event is a post the page shows: every kind 1, and a kind 42 posted in the channel (an
- * `e` tag with the root marker naming it, and no reply) that is a test or training post. A normal
- * report's kind 42 is the copy of its kind 1, which the page already has: not shown, so nothing is
- * counted twice.
+ * Whether a bot event is a post the page shows: every kind 1, and every kind 42 posted in the channel (an
+ * `e` tag with the root marker naming it, and no reply). A normal report's kind 42 is a copy of its
+ * kind 1: the Feed (js/feed.js) keeps the two as one post, so nothing is counted twice.
  */
 export function isPost(e, channel = CHANNEL) {
   if (e.kind === 1) return true;
   if (!channel || e.kind !== CHANNEL_MESSAGE_KIND) return false;
   const marked = (marker) => e.tags.some((t) => t[0] === 'e' && t[3] === marker);
-  return e.tags.some((t) => t[0] === 'e' && t[1] === channel && t[3] === 'root') && !marked('reply') && isTraining(e.tags);
+  return e.tags.some((t) => t[0] === 'e' && t[1] === channel && t[3] === 'root') && !marked('reply');
 }
+
+/**
+ * What a kind 1 post and its channel copy share: the author, `created_at` and `content` (the receiver
+ * makes the copy from the signed kind 1's own, docs/design/nip28-channel.md 3章). Tags are not compared:
+ * the copy has an `e` tag more, and a training copy may have `#訓練` more.
+ */
+export const copyKey = (e) => JSON.stringify([e.pubkey, e.created_at, e.content]);
 export const STATUS_D = 'shirasu/status';
 export const STALE_STATUS_SECONDS = 15 * 60;
 /** How far ahead of this device's clock an event may be and still count (device clocks drift). */
@@ -72,7 +78,7 @@ export function safeImage(value) {
 
 const LEGACY_ATTRIBUTION = /^出典・利用条件：/;
 
-/** A bot post (kind 1, or a training post of the channel: isPost; already verified) as the page shows it. */
+/** A bot post (kind 1, or a post of the channel: isPost; already verified) as the page shows it. */
 export function parse(e) {
   const ts = e.tags.filter((t) => t[0] === 't').map((t) => String(t[1] ?? ''));
   // The family is the one `t` tag of the fixed vocabulary; the area and 訓練 tags around it are not.
@@ -99,7 +105,7 @@ export function parse(e) {
   const bodyLines = body.split('\n').filter((l) => l.trim());
   const title = bodyLines[0] || '(本文なし)';
   return {
-    id: e.id, created_at: e.created_at, type, training: isTraining(e.tags),
+    id: e.id, kind: e.kind, created_at: e.created_at, type, training: isTraining(e.tags),
     image: safeImage(im.url), alt: typeof im.alt === 'string' ? im.alt : '', body,
     title,
     rest: bodyLines.length ? body.slice(body.indexOf(title) + title.length).trim() : '',
