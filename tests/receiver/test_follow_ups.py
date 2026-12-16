@@ -513,6 +513,14 @@ class RootTests(FollowUpCase):
         self.assertLess(row['created_at'], self.clock.now)  # The root's time, not the reply's.
         self.assertReply(self.collect(marine((0, SOUTH), extra=(minute(36),))), root)
 
+    def test_newest_means_the_newest_warning_post_not_the_newest_thread(self):
+        first = self.collect(marine((WIND, WEST)))
+        later = self.collect(marine((WIND, SOUTH), extra=(minute(36),)))
+        self.assertReply(self.collect(marine((WIND, EAST), index=1)), first)
+        cleared = self.collect(marine((0, EAST), (0, SOUTH), extra=(minute(37),)))
+        self.assertNotEqual(first.id(), later.id())
+        self.assertReply(cleared, first)
+
     def test_a_first_post_that_replies_records_its_issuance_under_the_root(self):
         root = self.collect(marine((WIND, WEST)))
         clear = self.collect(marine((0, WEST), extra=(minute(36),)))
@@ -640,14 +648,15 @@ class RestartAndBackupTests(FollowUpCase):
             self.outbox.connection.execute('DROP TABLE post_threads')
             self.outbox.connection.execute(
                 "CREATE VIEW post_threads AS SELECT '' AS identity, '' AS thread_key, '' AS event_id, "
-                "'' AS outbox_key, 0 AS created_at WHERE 0"
+                "'' AS outbox_key, 0 AS created_at, 0 AS recorded_at WHERE 0"
             )
         with self.assertRaisesRegex(ValueError, 'テーブル構造'):
             create_backup(self.path, self.directory / 'view.sqlite3')
 
     def test_a_backup_with_a_damaged_record_is_refused(self):
         self.post(weather())
-        for column, value in (('event_id', 'x'), ('outbox_key', ''), ('thread_key', ''), ('created_at', 'soon')):
+        damaged = (('event_id', 'x'), ('outbox_key', ''), ('thread_key', ''), ('created_at', 'soon'))
+        for column, value in (*damaged, ('recorded_at', 'soon')):
             with self.subTest(column=column):
                 with self.outbox.connection:
                     self.outbox.connection.execute('DELETE FROM post_threads')

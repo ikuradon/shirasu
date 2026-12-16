@@ -331,6 +331,7 @@ class Outbox:
                         event_id TEXT NOT NULL,
                         outbox_key TEXT NOT NULL,
                         created_at REAL NOT NULL,
+                        recorded_at REAL NOT NULL,
                         PRIMARY KEY (identity, thread_key)
                     )
                 """)
@@ -480,24 +481,29 @@ class Outbox:
         for thread_key in thread.keys:
             self.connection.execute(
                 """
-                INSERT OR REPLACE INTO post_threads (identity, thread_key, event_id, outbox_key, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO post_threads
+                    (identity, thread_key, event_id, outbox_key, created_at, recorded_at)
+                VALUES (?, ?, ?, ?, ?, ?)
             """,
-                (self.identity, thread_key, root.event_id, root.outbox_key, root.created_at),
+                (self.identity, thread_key, root.event_id, root.outbox_key, root.created_at, now),
             )
 
     def thread_root(self, keys, now):
-        """The newest root recorded under ``keys``, or None unless every one of them has a usable root.
+        """The root of the newest post recorded under ``keys``, or None unless every one has a usable root.
+
+        "Newest" is the time a key was recorded (recorded_at), which for a reply is
+        later than its root; the root's own time (created_at) only limits its age.
 
         A root is usable for THREAD_MAX_AGE_SECONDS while its saved event is sent
         or still within its retry deadline; once the dedup window has purged the
         event, the record itself is trusted (a failed root's record is deleted).
         """
         newest = None
+        newest_at = -math.inf
         for thread_key in keys:
             row = self.connection.execute(
                 """
-                SELECT t.event_id, t.outbox_key, t.created_at, e.state, e.created_at AS saved_at
+                SELECT t.event_id, t.outbox_key, t.created_at, t.recorded_at, e.state, e.created_at AS saved_at
                 FROM post_threads AS t LEFT JOIN events AS e
                     ON e.identity = t.identity AND e.key = t.outbox_key AND e.event_id = t.event_id
                 WHERE t.identity = ? AND t.thread_key = ?
@@ -510,7 +516,8 @@ class Outbox:
                 row['state'] == 'pending' and self.max_age_seconds and row['saved_at'] <= now - self.max_age_seconds
             ):
                 return None
-            if newest is None or row['created_at'] > newest.created_at:
+            if row['recorded_at'] > newest_at:
+                newest_at = row['recorded_at']
                 newest = ThreadRoot(row['event_id'], row['outbox_key'], row['created_at'])
         return newest
 

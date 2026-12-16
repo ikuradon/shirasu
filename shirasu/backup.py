@@ -147,9 +147,8 @@ def _check_threads(connection):
     if kind['type'] != 'table':
         raise ValueError('状態DBのテーブル構造が不正です')
     columns = connection.execute('PRAGMA table_info(post_threads)').fetchall()
-    if not {'identity', 'thread_key', 'event_id', 'outbox_key', 'created_at'}.issubset(
-        {row['name'] for row in columns}
-    ):
+    expected = {'identity', 'thread_key', 'event_id', 'outbox_key', 'created_at', 'recorded_at'}
+    if not expected.issubset({row['name'] for row in columns}):
         raise ValueError('状態DBに必要な列がありません')
     if tuple(row['name'] for row in sorted(columns, key=lambda row: row['pk']) if row['pk']) != (
         'identity',
@@ -162,7 +161,8 @@ def _check_threads(connection):
             raise ValueError('保存された返信先のイベントIDが不正です')
         if any(not isinstance(row[name], str) or not row[name] for name in ('thread_key', 'outbox_key')):
             raise ValueError('保存された返信先のキーが不正です')
-        _finite(row['created_at'], '返信先の日時')
+        for name in ('created_at', 'recorded_at'):
+            _finite(row[name], '返信先の日時')
 
 
 def _count_events(connection, account):
