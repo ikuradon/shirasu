@@ -54,6 +54,98 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
   const attr = (sel, name) => `document.querySelector(${JSON.stringify(sel)})?.getAttribute(${JSON.stringify(name)}) ?? null`;
   const cards = `document.querySelectorAll('#cards .card').length`;
 
+  // Unsigned marine posts for the preview: `areas` as the receiver's `area` tags.
+  const marinePost = (n, issued, areas, { title = '【海上警報】発表（通常）', training = false } = {}) => ({
+    id: n.toString(16).padStart(64, 'c'), pubkey: sample[0].event.pubkey, kind: 1, created_at: 0, content: `${title}\n本文${n}`,
+    tags: [['t', '海上警報'], ...(training ? [['t', '訓練']] : []), ['shirasu', '1'], ['l', 'marine', 'shirasu.type'],
+      ...areas.map(([code, ...regions]) => ['area', 'marine', code, ...regions]), ['issued', String(issued)]],
+  });
+  const add = (page, event, age) => page.eval(`window.shirasuPreview.add(${JSON.stringify(event)}, { age: ${age} })`);
+  const foldTitle = `document.querySelector('#cards [data-fold="real"] b')?.textContent`;
+
+  test('the regular marine warnings fold into one row that opens by keyboard, each with its diff', async () => {
+    const page = await open('&type=海上警報', { ready: `!!document.querySelector('#cards .fold')` });
+    // The four of the sample, all of one stream.
+    assert.equal(await page.eval(foldTitle), '定時の海上警報 4 件');
+    assert.equal(await page.eval(cards), 0);
+    assert.match(await page.eval(text('#result-count')), /の4件/);
+    await add(page, marinePost(1, 1890000000, [['20', '1010', '1030']]), 40);
+    await add(page, marinePost(2, 1890021600, [['20', '1010', '1050', '1110']]), 30);
+    await add(page, marinePost(3, 1890021600, [['20', '1120']], { title: '【追加】【海上警報】発表（通常）' }), 20);
+    await page.until(`${foldTitle} === '定時の海上警報 6 件'`);
+    assert.match(await page.eval(text('#cards .fold-range')), /^（\d+\/\d+ \d{2}:\d{2}〜\d+\/\d+ \d{2}:\d{2}）$/);
+    // Added: 1050, 1110 and the 【追加】 area 1120; gone: 1030.
+    assert.equal(await page.eval(text('#cards .fold-btn .marine-diff')), '前回から +3 海域 / −1 海域');
+    // The 【追加】 post stays a card of its own.
+    assert.equal(await page.eval(cards), 1);
+    assert.match(await page.eval(text('#cards .card h3')), /^【追加】/);
+
+    assert.equal(await page.eval(attr('#cards [data-fold="real"]', 'aria-expanded')), 'false');
+    await page.eval(`document.querySelector('#cards [data-fold="real"]').focus()`);
+    for (const type of ['keyDown', 'keyUp']) {   // Enter with its character, as a keyboard sends it
+      await page.call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    }
+    await page.until(`document.querySelector('#cards [data-fold="real"]').getAttribute('aria-expanded') === 'true'`);
+    assert.equal(await page.eval(`document.activeElement.dataset.fold`), 'real');
+    assert.equal(await page.eval(`document.querySelectorAll('#cards .fold-cards .card').length`), 6);
+    assert.equal(await page.eval(text('#cards .fold-cards .card .marine-diff')), '前回から +3 海域 / −1 海域');
+    assert.match(await page.eval(attr('#cards .fold-cards .card', 'aria-label')), /前回から \+3 海域/);
+    // A card inside opens like any other; a new arrival keeps the fold open.
+    await page.eval(`document.querySelector('#cards .fold-cards .card').click()`);
+    await page.until(`document.querySelector('#detail').open`);
+    await page.eval(`document.querySelector('#detail').close()`);
+    await add(page, marinePost(4, 1890043200, [['20', '1010']]), 10);
+    await page.until(`${foldTitle} === '定時の海上警報 7 件'`);
+    assert.equal(await page.eval(attr('#cards [data-fold="real"]', 'aria-expanded')), 'true');
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  test('a card folded away by a new warning leaves the focus on the fold', async () => {
+    const page = await open('&type=海上警報&training=only', { ready: `!!document.querySelector('#cards .empty')` });
+    assert.equal(await page.eval(cards), 0);
+    await add(page, marinePost(1, 1890000000, [['20', '1010']], { training: true }), 40);
+    await page.until(`${cards} === 1`);
+    await page.eval(`document.querySelector('#cards .card').focus()`);
+    await add(page, marinePost(2, 1890021600, [['20', '1010']], { training: true }), 30);
+    await page.until(`!!document.querySelector('#cards [data-fold="training"]')`);
+    assert.equal(await page.eval(`document.activeElement.dataset.fold`), 'training');
+    await page.close();
+  });
+
+  test('the bars stack the marine warnings apart and say how many', async () => {
+    const page = await open('');
+    const labels = await page.eval(`[...document.querySelectorAll('#bars button')].filter((b) => b.querySelector('.sea')).map((b) => b.getAttribute('aria-label'))`);
+    assert.ok(labels.length);
+    for (const l of labels) assert.match(l, /件（うち海上警報 \d+件）/);
+    assert.equal(labels.reduce((a, l) => a + Number(l.match(/うち海上警報 (\d+)件/)[1]), 0), 4);
+    const colour = await page.eval(`getComputedStyle(document.querySelector('#bars .sea')).backgroundColor`);
+    assert.notEqual(colour, await page.eval(`getComputedStyle(document.querySelector('#bars button.has span')).backgroundColor`));
+    await page.close();
+  });
+
+  test('marine areas are muted on the map unless the marine warnings are the only type chosen', async () => {
+    const page = await open('');
+    await page.eval(`document.querySelector('#map-panel').scrollIntoView()`);
+    await page.until(`!!document.querySelector('#map .area.sea')`);
+    const look = `[document.querySelectorAll('#map .area.sea').length,
+      document.querySelectorAll('#map .area.muted').length,
+      document.querySelectorAll('#map .area.muted:not(.sea)').length,
+      document.querySelector('#map .area.sea').style.getPropertyValue('--c'),
+      document.querySelector('#map-legend [data-f="海上警報"]').style.getPropertyValue('--c')]`;
+    let [sea, muted, other, colour, legend] = await page.eval(look);
+    assert.deepEqual([muted, other, colour, legend], [sea, 0, 'var(--muted-marine)', 'var(--muted-marine)']);
+    await page.eval(`document.querySelector('.chip[data-type="海上警報"]').click()`);
+    await page.until(`!document.querySelector('#map .area.muted')`);
+    [sea, muted, other, colour, legend] = await page.eval(look);
+    assert.ok(sea > 0);
+    assert.deepEqual([muted, colour, legend], [0, 'var(--t-海上警報)', 'var(--t-海上警報)']);
+    await page.eval(`document.querySelector('.chip[data-type="地震"]').click()`);
+    await page.until(`!!document.querySelector('#map .area.muted')`);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
   test('a shared link opens the same view and drops what does not parse', async () => {
     const page = await open('&period=6h&type=地震,津波,bogus&training=maybe&area=eew%3A46');
     assert.equal(await page.eval(attr('[data-preset="6"]', 'aria-pressed')), 'true');

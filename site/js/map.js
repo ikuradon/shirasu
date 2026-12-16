@@ -20,14 +20,16 @@ const inView = ([x, y]) => x >= 0 && x <= WIDTH && y >= 0 && y <= HEIGHT;
 export class ReportMap {
   /**
    * @param {{svg: SVGSVGElement, base?: string, color: (family: string) => string,
+   *          muted?: (family: string) => boolean,
    *          onSelect: (selection: {key: string, title: string, items: object[]} | null) => void,
    *          onState: (state: 'loading' | 'ready' | 'error') => void,
    *          onDrawn: (result: {choices: object[], drawn: Set<string>, failed: string[]}) => void}} opts
    */
-  constructor({ svg, base = 'map/', color, onSelect, onState, onDrawn }) {
+  constructor({ svg, base = 'map/', color, muted = () => false, onSelect, onState, onDrawn }) {
     this.svg = svg;
     this.base = base;
     this.color = color;
+    this.muted = muted;
     this.onSelect = onSelect;
     this.onState = onState;
     this.onDrawn = onDrawn;
@@ -158,6 +160,7 @@ export class ReportMap {
       const path = el('path', { d: f.path, 'data-key': key });
       const classes = ['area', f.closed ? 'fill' : 'line'];
       if (area.system === 'marine') classes.push('sea');
+      if (this.muted(record.map.family)) classes.push('muted');
       if (record.map.cleared) classes.push('cleared');
       if (record.map.truncated && record.map.byPrefecture) classes.push('approx');
       if (this.selected === key) classes.push('selected');
