@@ -11,7 +11,8 @@ const HEX32 = /^[0-9a-f]{64}$/;
  * The post an `e` value names: {id}, or {error: 'link'} (not an nevent, note or 64-digit hex id) or
  * {error: 'author'} (an nevent naming another author than the bot).
  */
-export function parseTarget(value, author = BOT) {
+export function parseTarget(text, author = BOT) {
+  const value = text.replace(/^nostr:/, '');
   if (HEX32.test(value)) return { id: value };
   if (value.startsWith('note1')) {
     const id = decodeNote(value);

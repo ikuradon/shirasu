@@ -739,6 +739,7 @@ test('the e of a link names a post by nevent, note or hex, and an nevent must na
   const id = events[0].id;
   assert.deepEqual(parseTarget(id), { id });
   assert.deepEqual(parseTarget(bech32('note', id)), { id });
+  assert.deepEqual(parseTarget(`nostr:${nevent(id, 'wss://yabu.me', BOT)}`), { id });
   assert.deepEqual(parseTarget(nevent(id, 'wss://yabu.me', BOT, 42)), { id });
   assert.deepEqual(parseTarget(nevent(id, 'wss://yabu.me', 'ff'.repeat(32))), { error: 'author' });
   for (const bad of ['', 'abc', id.toUpperCase(), 'note1zzz', 'npub1' + 'q'.repeat(50)]) assert.deepEqual(parseTarget(bad), { error: 'link' }, bad);
