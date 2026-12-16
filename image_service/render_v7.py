@@ -5,8 +5,9 @@ Marine warnings that are not cancellations are drawn here
 warning named beside the map. The image URL carries only telegrams, so the
 previous issuance travels as telegrams too: when the URL holds marine warnings
 of different report times, the latest issuance is drawn and the latest older
-one is used only to mark what changed. Without it the map shows no
-difference.
+one is used only to mark what changed. Without it, or when the difference
+does not fit, the map shows no difference; only a current issuance that
+cannot be a map becomes v5's text summary.
 
 Everything else is v6's image, drawn by v6 (the same bytes): other reports,
 marine cancellations, the Nankai topic and anything v6 refuses. The logo, the
@@ -89,18 +90,26 @@ def _render(records, *, cancel_reference, finish, fallback):
         try:
             with v6._reserved():
                 fig = layout.figure()
-                phase = 'render'
-                try:
-                    draw_marine(fig, current, previous)
-                    phase = 'layout'
-                    layout.context_names(fig)
-                    layout.validate(fig)
-                    decision = Decision('map')
-                except ValueError as error:
-                    # As v5: the whole map or the text summary, never a partial map.
-                    fig.clear()
+                decision, reasons = None, ()
+                # With the difference, then the current issuance alone, then
+                # (as v5) the text summary: never a partial map.
+                for compared in (previous, ()) if previous else ((),):
+                    phase = 'render'
+                    try:
+                        draw_marine(fig, current, compared)
+                        phase = 'layout'
+                        layout.context_names(fig)
+                        layout.validate(fig)
+                    except ValueError as error:
+                        fig.clear()
+                        reasons = unique_reasons((*reasons, *error_reasons(error, stage=phase)))
+                        continue
+                    # A map without the difference keeps the reason it was left out.
+                    decision = Decision('map', reasons)
+                    break
+                if decision is None:
                     layout.summary(fig, current)
-                    decision = Decision('summary', unique_reasons(error_reasons(error, stage=phase)))
+                    decision = Decision('summary', reasons)
                     layout.validate(fig)
                 return finish(fig, 'Marine', decision)
         finally:

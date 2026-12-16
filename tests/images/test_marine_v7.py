@@ -9,6 +9,7 @@ import importlib.util
 from itertools import pairwise
 import json
 from pathlib import Path
+import random
 import unittest
 from unittest.mock import patch
 
@@ -37,6 +38,8 @@ LEAVES = (
     1010, 1020, 1030, 1040, 1050, 1110, 1120, 1130, 1140, 1150, 2010, 2020, 3010, 3020, 3110, 3120, 3130, 3140,
     3210, 3220, 3230, 4010, 4020, 4030, 4110, 4120, 4130, 5110, 5120, 5130, 5210, 5220, 5230, 6010, 6020, 6030,
 )  # fmt: skip
+WIDE = (1000, 1100, 2000, 3000, 3100, 3200, 4000, 4100, 5100, 5200, 6000)
+KINDS = (20, 21, 22, 23, 12, 10, 11, 31, 0)
 
 
 def telegram(pairs, *, hour=None, minute=None, classification=None, information=None):
@@ -66,6 +69,23 @@ def telegram(pairs, *, hour=None, minute=None, classification=None, information=
     for char in body[1:]:
         checksum ^= ord(char)
     return body + f'*{checksum:02X}', EXAMPLE['received_ms']
+
+
+def national(seed, count):
+    """A national-size issuance and a changed previous one: ``count`` distinct (area, warning) pairs each.
+
+    Areas mix wide codes and members, and an area may have several warnings,
+    as scheduled issuances do (20-37 pairs each).
+    """
+    rng = random.Random(seed)
+
+    def sample():
+        pairs = set()
+        while len(pairs) < count:
+            pairs.add((rng.choice(LEAVES + WIDE), rng.choice(KINDS)))
+        return sorted(pairs)
+
+    return sample(), sample()
 
 
 def issuance(pairs, **kwargs):
@@ -269,6 +289,30 @@ class DrawingTests(unittest.TestCase):
             self.assertIn(kinds.marine_forecast_region[code], text)
         self.assertEqual(len(plan.codes), len(LEAVES))
 
+    def test_a_national_issuance_with_a_changed_previous_one_keeps_every_name_and_the_difference(self):
+        # Seed 36: 37 pairs, 20 new areas and 11 dropped names (the most dropped of seeds 30-59).
+        current, previous = national(36, 37)
+        figure, plan, texts = self.draw(issuance(current), issuance(previous, hour=2, minute=35))
+        self.assertTrue(plan.compared and plan.new_areas and plan.dropped)
+        text = ''.join(item.get_text() for item in texts)
+        for code, _ in current:
+            self.assertIn(kinds.marine_forecast_region[code], text)
+        for item in plan.dropped:
+            self.assertIn(item.name, text)
+        self.assertEqual(text.count(drawing.NEW_MARK), 1 + sum(entry.new for entry in plan.entries))
+        self.assertEqual(len(self.gids(figure, 'marine-new-edge-')), len(plan.new_areas))
+        self.assertEqual(len(self.gids(figure, 'marine-dropped-')), len(plan.dropped_areas))
+
+    def test_the_compact_panel_breaks_lines_between_names(self):
+        figure = layout.figure()
+        self.addCleanup(figure.clear)
+        names = [kinds.marine_forecast_region[code] for code in LEAVES]
+        lines = drawing._wrap_names(figure, [drawing.NEW_MARK + name for name in names], 11, 360)
+        self.assertEqual(''.join(lines), '・'.join(drawing.NEW_MARK + name for name in names))
+        for line in lines:
+            self.assertFalse(line.startswith('・'))
+            self.assertLessEqual(layout._width(figure, line, 11), 360)
+
 
 @unittest.skipUnless(HAS_RENDERER, 'image dependencies are not installed')
 class RenderTests(unittest.TestCase):
@@ -306,6 +350,29 @@ class RenderTests(unittest.TestCase):
         current, previous = draw.call_args.args[1:]
         self.assertEqual([report.marine_forecast_regions_raw for report in current], [[2010]])
         self.assertEqual([report.marine_forecast_regions_raw for report in previous], [[2020]])
+
+    def test_national_sizes_with_a_changed_previous_issuance_stay_maps(self):
+        for count in range(20, 38):
+            current, previous = national(count, count)
+            with self.subTest(count=count):
+                result = v7.render(issuance(current) + issuance(previous, hour=2, minute=35))
+                if result.decision.mode != 'map':
+                    # Only a current issuance that is no map alone may be a summary.
+                    self.assertEqual(v7.render(issuance(current)).decision.mode, 'summary')
+
+    def test_a_difference_without_room_leaves_the_current_map(self):
+        real = v7.draw_marine
+
+        def no_room_for_the_difference(fig, current, previous):
+            if previous:
+                raise ValueError('Complete sidebar does not fit')
+            return real(fig, current, previous)
+
+        with patch.object(v7, 'draw_marine', side_effect=no_room_for_the_difference) as draw:
+            result = v7.render(recorded(CURRENT_FRAMES + PREVIOUS_FRAMES))
+        self.assertEqual(result.decision.mode, 'map')
+        self.assertEqual([reason.code for reason in result.decision.reasons], ['layout_unavailable'])
+        self.assertEqual([len(call.args[2]) for call in draw.call_args_list], [2, 0])
 
     def test_a_wide_code_with_a_differently_coloured_member_is_a_map_in_v7_only(self):
         records = issuance([(3100, 0), (3110, 11)])

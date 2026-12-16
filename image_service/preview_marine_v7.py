@@ -35,6 +35,9 @@ NEW_MARK = '【新】'
 # body (preview_wide_layout.BODY) and left of the locator.
 LEGEND_LEFT, LEGEND_RIGHT = 0.026, 0.545
 LEGEND_ROWS = {1: (0.072,), 2: (0.089, 0.057)}
+KEY_Y = 0.768
+HEADING = '海域と警報'
+COMPACT_SIZES = (13, 12, 11)
 
 
 def _areas(plan):
@@ -201,11 +204,110 @@ def _legend(fig, plan):
                 label.set_bbox(dict(facecolor=colour, edgecolor=colour, linewidth=1.1, boxstyle='square,pad=.25'))
 
 
-def _intro(plan):
+def _key(plan):
+    """The difference's key, under the header's scope line; empty without a previous issuance."""
     if not plan.compared:
-        return ()
+        return ''
     stamp = plan.previous_time.astimezone(base.JST).strftime('%m/%d %H:%M')
-    return (f'前回 {stamp} 発表との差', f'白枠と{NEW_MARK}は新たな警報', '破線は今回は警報なし')
+    return f'前回 {stamp} 発表との差：白枠と{NEW_MARK}は新たな警報、破線は今回は警報なし'
+
+
+def _draw_key(fig, plan):
+    key = _key(plan)
+    if not key:
+        return
+    if wide._width(fig, key, 13) > wide.WIDTH * 0.69:
+        raise ValueError('Wide scope does not fit')
+    # Between the scope line (0.800) and the map body (BODY's top, 0.76).
+    wide.text(fig, 0.026, KEY_Y, key, 13, wide.MUTED, va='bottom', gid='wide-header')
+
+
+def _groups(plan, letters):
+    """(title, colour, names, gid) per listed warning, strongest first, then the dropped areas."""
+
+    def token(entry):
+        letter = letters.get(entry.code)
+        return (letter + ' ' if letter else '') + (NEW_MARK if entry.new else '') + entry.name
+
+    names = {}
+    for entry in plan.entries:
+        names.setdefault(entry.warning, []).append(token(entry))
+    groups = [
+        (LABELS[warning], COLORS[warning], names[warning], f'marine-warning-{warning}')
+        for warning in sorted(names, key=RANK.__getitem__)
+    ]
+    if plan.dropped:
+        groups.append(('今回は警報なし', DROPPED_EDGE, [item.name for item in plan.dropped], 'marine-dropped'))
+    return groups
+
+
+def _rows(plan, letters, *, joined):
+    return [
+        wide.Row(title, ('・'.join(names),) if joined else tuple(names), color=colour, gid=gid)
+        for title, colour, names, gid in _groups(plan, letters)
+    ]
+
+
+def _wrap_names(fig, names, size, width):
+    """Names joined by ・, breaking lines between names; a name wider than a line wraps on its own."""
+    lines, current = [], ''
+    for name in names:
+        candidate = current + '・' + name if current else name
+        if current and wide._width(fig, candidate + '・', size) > width:
+            lines.append(current + '・')
+            candidate = name
+        if wide._width(fig, candidate, size) > width:
+            *full, candidate = wide._wrap(fig, candidate, size, width)
+            lines.extend(full)
+        current = candidate
+    if current:
+        lines.append(current)
+    return lines
+
+
+def _compact_sidebar(fig, heading, groups):
+    """A denser right panel for issuances v5's sidebar cannot hold (it stops at 14 pt).
+
+    Every name is kept: smaller text and tighter lines, never fewer names. The
+    text ends above the reserved logo corner; layout.validate checks it.
+    """
+    width = (wide.PANEL_RIGHT - wide.PANEL_LEFT) * wide.WIDTH - 10
+    corner = wide.RESERVED_CORNER.get()
+    bottom = (corner[3] * wide.HEIGHT if corner else 0) + 6
+    bottom = max(bottom, 0.055 * wide.HEIGHT)
+    top = 0.929 * wide.HEIGHT
+    for size in COMPACT_SIZES:
+        step = size * wide.DPI / 72 * 1.18
+        blocks = [('heading', heading, 21, wide.WHITE, 40, 'wide-sidebar-heading')]
+        for title, colour, names, gid in groups:
+            for line in wide._wrap(fig, title, size + 1, width, True):
+                blocks.append(('title', line, size + 1, colour, step + 2, gid))
+            for line in _wrap_names(fig, names, size, width - 6):
+                blocks.append(('line', line, size, wide.WHITE, step, gid))
+            blocks.append(('gap', '', size, wide.WHITE, 6, None))
+        if top - sum(block[4] for block in blocks) >= bottom:
+            break
+    else:
+        raise ValueError('Complete sidebar does not fit')
+    y = top
+    for kind, value, size, colour, height, gid in blocks:
+        if kind != 'gap':
+            x = wide.PANEL_LEFT + (0 if kind == 'heading' else 0.005)
+            bold = kind in ('heading', 'title')
+            label = wide.text(fig, x, y / wide.HEIGHT, value, size, colour, bold=bold, va='top', gid=gid)
+            label._wide_sidebar = True
+        y -= height
+
+
+def _sidebar(fig, plan, letters):
+    """v5's sidebar, one name per line, then shared lines, then v7's denser panel."""
+    for joined in (False, True):
+        try:
+            wide.sidebar(fig, HEADING, _rows(plan, letters, joined=joined))
+            return
+        except ValueError:
+            continue
+    _compact_sidebar(fig, HEADING, _groups(plan, letters))
 
 
 def draw_marine(fig, reports, previous=()):
@@ -218,10 +320,7 @@ def draw_marine(fig, reports, previous=()):
     letters = _letters(fig, view, plan, anchors)
     scope = '地方海上予報区 / 塗りは海域で最も強い警報' + (' / 記号は右欄と対応' if letters else '')
     wide.header(fig, reports[0], '海上警報', scope)
+    _draw_key(fig, plan)
     _legend(fig, plan)
-    try:
-        wide.sidebar(fig, '海域と警報', _rows(plan, letters, joined=False), intro=_intro(plan))
-    except ValueError:
-        # A national issuance lists many areas: put each warning's areas on shared lines.
-        wide.sidebar(fig, '海域と警報', _rows(plan, letters, joined=True), intro=_intro(plan))
+    _sidebar(fig, plan, letters)
     return plan
