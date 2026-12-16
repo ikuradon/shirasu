@@ -15,7 +15,8 @@ from nostr_sdk import Keys
 from shirasu import service as main
 from shirasu.backup import create_backup, verify_backup
 from shirasu.channel import Channel
-from shirasu.images.protocol import parse_path
+from shirasu.images import protocol
+from shirasu.images.protocol import MAX_REPORTS, parse_path
 from shirasu.images.publication import ImagePublisher
 from shirasu.outbox import Outbox, read_status, report_key
 from shirasu.reports.format import marine_pairs, report_message
@@ -710,6 +711,135 @@ class MarineServiceTests(unittest.IsolatedAsyncioTestCase):
         self.service.save_status()
         status = read_status(self.path, now=self.clock())['status']
         self.assertEqual(status['marine_buffered_reports'], 2)
+
+
+class MarinePreviousIssuanceTests(unittest.IsolatedAsyncioTestCase):
+    """Image v7 also gets the previous issuance's messages, to draw what changed."""
+
+    def setUp(self):
+        # v7 is not registered in this checkout; the older candidates are not either.
+        self.enterContext(patch.object(protocol, 'SUPPORTED_VERSIONS', ('v1', 'v4', 'v5', 'v6', 'v7')))
+        MarineServiceTests.setUp(self)
+        self.use_version('v7')
+
+    open = MarineServiceTests.open
+    sent = MarineServiceTests.sent
+
+    def use_version(self, version):
+        self.images = ImagePublisher('https://images.example.test', 'k1', IMAGE_KEY, version=version)
+        self.open()
+
+    async def issuance(self, at, messages):
+        """Receive (issue minute, extra fields) messages one second apart, then post them."""
+        reports = []
+        for offset, (issued, fields) in enumerate(messages):
+            self.clock.now = at + offset
+            reports.append(frame(0, (minute(issued), *fields), at=at + offset))
+            self.assertEqual(self.service.accept(reports[-1]), 'buffered')
+        self.clock.now = at + 500
+        (event,) = await self.sent()
+        return [(report.nmea, RECEIVED_MS + (at + i) * 1000) for i, report in enumerate(reports)], event
+
+    async def previous(self, at=0, issued=35):
+        entries, _ = await self.issuance(at, [(issued, slots((21, 5110))), (issued, slots((11, 5120)))])
+        return entries
+
+    def image_records(self, event):
+        (tag,) = image_tags(event)
+        url = next(value for value in tag if value.startswith('url '))[4:]
+        return list(parse_path(urlsplit(url).path, {'k1': IMAGE_KEY}))
+
+    def alt(self, event):
+        (tag,) = image_tags(event)
+        return next(value for value in tag if value.startswith('alt '))
+
+    async def test_v7_gets_the_whole_previous_issuance_before_the_current_one(self):
+        older = await self.previous(issued=30)
+        previous = await self.previous(1000, issued=35)
+        current, event = await self.issuance(2000, [(41, slots((22, 5110)))])
+        self.assertEqual(self.image_records(event), previous + current)
+        self.assertNotIn(older[0], self.image_records(event))
+        # The text, tags and ALT are those of the current issuance.
+        self.assertEqual(marine_areas(event), {('22', '5110')})
+        self.assertEqual(event.content().count('NMEA: '), 1)
+        self.assertIn('発表日時：2026年12月07日11時41分', self.alt(event))
+
+    async def test_messages_of_the_previous_issuance_that_its_posts_did_not_list_are_included(self):
+        previous = await self.previous()
+        # An addendum of the previous issuance: still the same issuance.
+        addendum, event = await self.issuance(1000, [(35, slots((20, 5130)))])
+        self.assertEqual(self.image_records(event), addendum)
+        current, event = await self.issuance(2000, [(41, slots((22, 5110)))])
+        self.assertEqual(self.image_records(event), previous + addendum + current)
+
+    async def test_older_image_versions_get_only_the_current_messages(self):
+        for version in ('v1', 'v4', 'v5', 'v6'):
+            with self.subTest(version=version):
+                self.path = Path(self.directory.name) / (version + '.sqlite3')
+                self.use_version(version)
+                await self.previous()
+                current, event = await self.issuance(1000, [(41, slots((22, 5110)))])
+                self.assertEqual(self.image_records(event), current)
+
+    async def test_an_addendum_gets_no_previous_issuance(self):
+        await self.previous()
+        await self.issuance(1000, [(41, slots((22, 5110)))])
+        addendum, event = await self.issuance(2000, [(41, slots((20, 5130)))])
+        self.assertIn('【追加】', event.content())
+        self.assertEqual(self.image_records(event), addendum)
+
+    async def test_training_and_regular_issuances_are_not_compared_with_each_other(self):
+        await self.issuance(0, [(30, (TRAINING, *slots((21, 5110))))])
+        current, event = await self.issuance(1000, [(35, slots((22, 5110)))])
+        self.assertEqual(self.image_records(event), current)
+        training, event = await self.issuance(2000, [(41, (TRAINING, *slots((22, 5110))))])
+        self.assertEqual(len(self.image_records(event)), 2)  # With the training one only.
+        self.assertNotIn(current[0], self.image_records(event))
+        self.assertIn(training[0], self.image_records(event))
+
+    async def test_corrections_are_neither_compared_nor_compared_with(self):
+        await self.previous(issued=30)
+        await self.previous(1000)
+        corrected, event = await self.issuance(2000, [(35, (CORRECTION, *slots((22, 5110))))])
+        self.assertEqual(self.image_records(event), corrected)
+        # The previous time now holds a correction too.
+        current, event = await self.issuance(3000, [(41, slots((22, 5110)))])
+        self.assertEqual(self.image_records(event), current)
+
+    async def test_a_round_that_lists_part_of_its_issuance_is_not_compared(self):
+        await self.previous(issued=30)
+        messages = [(35, 5110), (35, 5120), (41, 5110)]
+        reports = []
+        for offset, (issued, region) in enumerate(messages):
+            self.clock.now = 1000 + offset
+            reports.append(frame(0, (minute(issued), *slots((22, region))), at=1000 + offset))
+            self.assertEqual(self.service.accept(reports[-1]), 'buffered')
+        self.clock.now = 1500
+        events = await self.sent()
+        # 11:41 names 5110, so the 11:35 post lists only 5120: no difference for a partial list.
+        self.assertEqual(marine_areas(events[0]), {('22', '5120')})
+        self.assertEqual([record[0] for record in self.image_records(events[0])], [reports[1].nmea])
+
+    async def test_a_stored_message_that_no_longer_decodes_leaves_the_difference_out(self):
+        previous = await self.previous()
+        with self.outbox.connection:
+            self.outbox.connection.execute(
+                'UPDATE marine_reports SET nmea = ? WHERE nmea = ?', (previous[0][0][:-2] + '00', previous[0][0])
+            )
+        current, event = await self.issuance(1000, [(41, slots((22, 5110)))])
+        self.assertEqual(self.image_records(event), current)
+
+    async def test_a_url_beyond_the_protocol_limits_leaves_the_difference_out(self):
+        self.outbox.max_pending = 100
+        await self.issuance(0, [(35, slots((21, 1000 + i))) for i in range(MAX_REPORTS)])
+        current, event = await self.issuance(1000, [(41, slots((22, 5110)))])
+        self.assertEqual(self.image_records(event), current)
+
+    async def test_an_issuance_older_than_the_retention_is_not_compared(self):
+        self.outbox.dedup_seconds = 3600
+        await self.previous()
+        current, event = await self.issuance(7200, [(41, slots((22, 5110)))])
+        self.assertEqual(self.image_records(event), current)
 
 
 if __name__ == '__main__':
