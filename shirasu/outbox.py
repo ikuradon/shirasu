@@ -6,6 +6,7 @@ report, so a retry after a crash uses the same Nostr event ID.
 """
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
 import json
 import math
@@ -28,6 +29,8 @@ MAX_ATTEMPTS = 66
 # Status row counting every expiry; kept out of the receiver's own status so
 # its periodic saves cannot overwrite it, and it survives purging.
 EXPIRED_TOTAL = 'expired_reports_total'
+# How long a root post stays a target of follow-up replies (post_threads), counted from the root.
+THREAD_MAX_AGE_SECONDS = 7 * 86400
 EVENTS_TABLE = """
     CREATE TABLE IF NOT EXISTS {} (
         identity TEXT NOT NULL,
@@ -80,6 +83,29 @@ def check_events(key, events):
     if len(set(keys)) != len(keys):
         raise ValueError('A post has at most one event under each key')
     return events
+
+
+@dataclass(frozen=True)
+class ThreadRoot:
+    """The top-level kind 1 post a follow-up replies to, as post_threads holds it."""
+
+    event_id: str
+    outbox_key: str
+    created_at: float
+
+
+@dataclass(frozen=True)
+class PostThread:
+    """What one post records in post_threads when its kind 1 event is saved.
+
+    ``first`` keys keep the first post recorded under them; ``latest`` keys take
+    the newest one. ``root`` is the post this one replies to: a reply records
+    that root's values, never its own.
+    """
+
+    first: tuple[str, ...] = ()
+    latest: tuple[str, ...] = ()
+    root: ThreadRoot | None = None
 
 
 def report_key(report):
@@ -297,6 +323,17 @@ class Outbox:
                         value TEXT NOT NULL
                     )
                 """)
+                # An added table, not a schema version change: an older receiver ignores it.
+                self.connection.execute("""
+                    CREATE TABLE IF NOT EXISTS post_threads (
+                        identity TEXT NOT NULL,
+                        thread_key TEXT NOT NULL,
+                        event_id TEXT NOT NULL,
+                        outbox_key TEXT NOT NULL,
+                        created_at REAL NOT NULL,
+                        PRIMARY KEY (identity, thread_key)
+                    )
+                """)
                 self.connection.execute(
                     """
                     INSERT INTO metadata (name, value) VALUES ('current_identity', ?)
@@ -332,6 +369,13 @@ class Outbox:
         """In the caller's transaction, expire old pending events and purge old records."""
         expired = 0
         if self.max_age_seconds:
+            self.connection.execute(
+                """
+                DELETE FROM post_threads WHERE identity = ? AND outbox_key IN (
+                    SELECT key FROM events WHERE identity = ? AND state = 'pending' AND created_at <= ?)
+            """,
+                (self.identity, self.identity, now - self.max_age_seconds),
+            )
             expired = self.connection.execute(
                 """
                 UPDATE events SET state = 'expired'
@@ -347,6 +391,10 @@ class Outbox:
         """,
             (self.identity, now - self.dedup_seconds),
         ).rowcount
+        self.connection.execute(
+            'DELETE FROM post_threads WHERE identity = ? AND created_at < ?',
+            (self.identity, now - THREAD_MAX_AGE_SECONDS),
+        )
         return {'expired': expired, 'purged': purged}
 
     def maintain(self, now):
@@ -361,12 +409,13 @@ class Outbox:
             raise ValueError('key, event_json and event_id must be nonempty strings')
         return self.enqueue_events(key, ((key, event_json, event_id),), now)
 
-    def enqueue_events(self, key, events, now):
+    def enqueue_events(self, key, events, now, thread=None):
         """Save the signed events of one post (see check_events), or refresh a duplicate.
 
         A report is a duplicate when any event of it is saved, under either key:
         none of its events is saved again. All of them are saved, or none when
         the report does not fit: capacity counts reports, not events (pending_count).
+        ``thread`` (PostThread) is recorded only when the events are saved.
         """
         now = _timestamp(now)
         events = check_events(key, events)
@@ -376,7 +425,7 @@ class Outbox:
                 return 'duplicate'
             if self.pending_count() >= self.max_pending:
                 return 'full'
-            self.insert_events_in_transaction(events, now)
+            self.insert_events_in_transaction(events, now, thread)
             return 'queued'
 
     def refresh_in_transaction(self, key, now):
@@ -416,10 +465,61 @@ class Outbox:
             (self.identity, key, event_json, event_id, now, now, now),
         )
 
-    def insert_events_in_transaction(self, events, now):
-        """In the caller's transaction, save the checked events of one post in sending order."""
+    def insert_events_in_transaction(self, events, now, thread=None):
+        """In the caller's transaction, save the checked events of one post in sending order.
+
+        ``thread`` is recorded with the post's kind 1 event; a channel-only post records nothing.
+        """
         for key, event_json, event_id in events:
             self.insert_in_transaction(key, event_json, event_id, now)
+            if thread is not None and not key.endswith(CHANNEL_SUFFIX):
+                self._record_thread(thread, ThreadRoot(event_id, key, now), now)
+
+    def _record_thread(self, thread, own, now):
+        root = thread.root or own
+        for keys, keep in ((thread.first, True), (thread.latest, False)):
+            for thread_key in keys:
+                if keep and self.thread_root((thread_key,), now) is not None:
+                    continue
+                self.connection.execute(
+                    """
+                    INSERT OR REPLACE INTO post_threads (identity, thread_key, event_id, outbox_key, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                """,
+                    (self.identity, thread_key, root.event_id, root.outbox_key, root.created_at),
+                )
+
+    def thread_root(self, keys, now):
+        """The newest root recorded under ``keys``, or None unless every one of them has a usable root.
+
+        A root is usable for THREAD_MAX_AGE_SECONDS while its saved event is sent
+        or still within its retry deadline; once the dedup window has purged the
+        event, the record itself is trusted (a failed root's record is deleted).
+        """
+        newest = None
+        for thread_key in keys:
+            row = self.connection.execute(
+                """
+                SELECT t.event_id, t.outbox_key, t.created_at, e.state, e.created_at AS saved_at
+                FROM post_threads AS t LEFT JOIN events AS e
+                    ON e.identity = t.identity AND e.key = t.outbox_key AND e.event_id = t.event_id
+                WHERE t.identity = ? AND t.thread_key = ?
+            """,
+                (self.identity, thread_key),
+            ).fetchone()
+            if row is None or row['created_at'] < now - THREAD_MAX_AGE_SECONDS:
+                return None
+            if row['state'] not in (None, 'sent', 'pending') or (
+                row['state'] == 'pending' and self.max_age_seconds and row['saved_at'] <= now - self.max_age_seconds
+            ):
+                return None
+            if newest is None or row['created_at'] > newest.created_at:
+                newest = ThreadRoot(row['event_id'], row['outbox_key'], row['created_at'])
+        return newest
+
+    def _forget_threads(self, key):
+        """Drop the records that point at the event saved under ``key``: it is no target of replies."""
+        self.connection.execute('DELETE FROM post_threads WHERE identity = ? AND outbox_key = ?', (self.identity, key))
 
     def save_in_transaction(self, key, events, now):
         """In the caller's transaction, save the events of a post that replaces a buffered report.
@@ -487,6 +587,10 @@ class Outbox:
             raise ValueError('key, event_json and event_id must be nonempty strings')
         with self.connection:
             if replace:
+                if self.connection.execute(
+                    "SELECT 1 FROM events WHERE identity = ? AND key = ? AND state = 'pending'", (self.identity, key)
+                ).fetchone():
+                    self._forget_threads(key)
                 return bool(
                     self.connection.execute(
                         """
@@ -578,6 +682,7 @@ class Outbox:
                 == 'expired'
             ):
                 self._count_expired(1, now)
+                self._forget_threads(key)
 
     def mark_rejected(self, key, error, now):
         """Take an event every relay refused for good out of the FIFO.
@@ -587,14 +692,15 @@ class Outbox:
         """
         now = _timestamp(now)
         with self.connection:
-            self.connection.execute(
+            if self.connection.execute(
                 """
                 UPDATE events SET state = 'rejected', attempts = attempts + 1, last_error = ?,
                                   last_seen = MAX(last_seen, ?)
                 WHERE identity = ? AND key = ? AND state = 'pending'
             """,
                 (str(error)[:1000], now, self.identity, key),
-            )
+            ).rowcount:
+                self._forget_threads(key)
 
     def mark_corrupt(self, key, now):
         """Quarantine a saved event whose JSON, ID, signature or author is damaged.
@@ -604,14 +710,15 @@ class Outbox:
         """
         now = _timestamp(now)
         with self.connection:
-            self.connection.execute(
+            if self.connection.execute(
                 """
                 UPDATE events SET state = 'corrupt', last_error = 'Invalid signed event in outbox',
                                   last_seen = MAX(last_seen, ?)
                 WHERE identity = ? AND key = ? AND state = 'pending'
             """,
                 (now, self.identity, key),
-            )
+            ).rowcount:
+                self._forget_threads(key)
 
     def set_status(self, name, value, now):
         self.set_status_many({name: value}, now)
