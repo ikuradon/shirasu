@@ -166,7 +166,7 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
   test('during a time-lapse the fold holds only the warnings played so far', async () => {
     // The sample's four marine posts: two early in the period, two near its end.
     const page = await open('&type=海上警報', { ready: `!!document.querySelector('#cards .fold')` });
-    await page.eval(`document.querySelector('[data-speed="4"]').click(); document.querySelector('#play').click()`);
+    await page.eval(`document.querySelector('[data-rate="21600"]').click(); document.querySelector('#play').click()`);
     await page.until(`/（[23]\\/4件）/.test(document.querySelector('#period-label').textContent)`);
     await page.eval(`document.querySelector('#play').click()`);    // pause
     const shown = Number((await page.eval(text('#period-label'))).match(/（(\d)\/4件）/)[1]);
@@ -221,7 +221,7 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
 
   test('a time-lapse shows only the posts it has reached, whatever arrives meanwhile', async () => {
     const page = await open('');
-    await page.eval(`document.querySelector('[data-speed="4"]').click(); document.querySelector('#play').click()`);
+    await page.eval(`document.querySelector('[data-rate="21600"]').click(); document.querySelector('#play').click()`);
     await page.until(`/（[1-9]\\d*\\/\\d+件）/.test(document.querySelector('#period-label').textContent)`);
     await page.eval(`document.querySelector('#play').click()`);    // pause
     const label = await page.eval(text('#period-label'));
@@ -512,7 +512,7 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     const at = await page.eval(`Math.floor(Date.now() / 1000) - 120`);
     const add = (e) => page.eval(`window.shirasuPreview.add(${JSON.stringify(e)}, { age: Math.floor(Date.now() / 1000) - ${at} })`);
     await add(only);
-    await page.eval(`document.querySelector('[data-speed="4"]').click(); document.querySelector('#play').click()`);
+    await page.eval(`document.querySelector('[data-rate="21600"]').click(); document.querySelector('#play').click()`);
     await page.until(`document.querySelector('#period-label').textContent.startsWith('再生終了')`, 15000);
     const label = await page.eval(text('#period-label'));
     await page.until(`!!document.querySelector('#cards [data-id="${only.id}"]')`);
@@ -520,6 +520,125 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.until(`!!document.querySelector('#cards [data-id="${post.id}"]')`);
     assert.equal(await page.eval(`!!document.querySelector('#cards [data-id="${only.id}"]')`), false);
     assert.equal(await page.eval(text('#period-label')), label);
+    await page.close();
+  });
+  const play = `document.querySelector('#play').click()`;
+  const clock = () => `document.querySelector('#clock-time').textContent`;
+  const pressedRate = `document.querySelector('[data-rate][aria-pressed="true"]').dataset.rate`;
+  // Posts about one sea area each, the newest last; ages in seconds.
+  const stepPost = (n, areas) => marinePost(n, 1790000000 + n, [['20', ...areas]], { title: `【追加】見出し${n}` });
+
+  test('the clock follows the play head, and the speed buttons switch the rate', async () => {
+    const page = await open('&period=6h');
+    assert.equal(await page.eval(`document.querySelector('#play-clock').hidden`), true);
+    assert.equal(await page.eval(pressedRate), '3600');    // 6 hours: an hour a second
+    await page.eval(`document.querySelector('[data-rate="600"]').click()`);
+    assert.equal(await page.eval(pressedRate), '600');
+    await page.eval(play);
+    assert.equal(await page.eval(`document.querySelector('#play-clock').hidden`), false);
+    assert.equal(await page.eval(attr('#play-clock', 'aria-hidden')), 'true');
+    assert.match(await page.eval(clock()), /^\d{1,2}\/\d{1,2}\(.\) \d{1,2}:\d{2}$/);
+    assert.match(await page.eval(text('#clock-sub')), /^\d+\/\d+件・1秒＝10分$/);
+    const first = await page.eval(clock());
+    await page.until(`${clock()} !== ${JSON.stringify(first)}`);
+    await page.eval(`document.querySelector('[data-rate="21600"]').click()`);
+    assert.equal(await page.eval(pressedRate), '21600');
+    assert.equal(await page.eval(`document.querySelectorAll('[data-rate][aria-pressed="true"]').length`), 1);
+    await page.eval(play);    // pause: the clock stays, at the play head
+    assert.equal(await page.eval(`document.querySelector('#play-clock').hidden`), false);
+    assert.match(await page.eval(text('#clock-sub')), /1秒＝6時間$/);
+    const at = await page.eval(text('#period-label'));
+    assert.ok(at.includes((await page.eval(clock())).split(' ')[1]), at);
+    // The choice is kept for the next play.
+    await page.eval(`document.querySelector('#play-stop').click()`);
+    assert.equal(await page.eval(`document.querySelector('#play-clock').hidden`), true);
+    assert.equal(await page.eval(pressedRate), '21600');
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  test('the post that appeared last is marked on the map and in the list, until the next one', async () => {
+    const page = await open('&q=見出し&period=1h', { ready: `!!window.shirasuPreview` });
+    await add(page, stepPost(1, ['1030']), 2700);
+    await add(page, stepPost(2, ['1050']), 900);
+    await page.eval(`document.querySelector('#map-panel').scrollIntoView()`);
+    await page.until(`!!document.querySelector('.m-areas [data-key="marine:1050"]')`);
+    await page.eval(`document.querySelector('[data-rate="600"]').click(); ${play}`);
+    const marked = `[[...document.querySelectorAll('#cards .card.playing h3')].map((h) => h.textContent),
+      [...document.querySelectorAll('.m-latest path')].map((p) => p.dataset.latest)]`;
+    const is = (n, code) => `JSON.stringify(${marked}) === '[["【追加】見出し${n}"],["marine:${code}"]]'`;
+    await page.until(is(1, '1030'));
+    assert.match(await page.eval(text('#clock-latest')), /海上警報 【追加】見出し1/);
+    assert.equal(await page.eval(`document.querySelector('#cards .card.playing').getAttribute('aria-current')`), 'true');
+    assert.notEqual(await page.eval(`getComputedStyle(document.querySelector('#cards .card.playing .tag-now')).display`), 'none');
+    await page.until(is(2, '1050'));
+    assert.match(await page.eval(text('#clock-latest')), /見出し2/);
+    assert.equal(await page.eval(`document.querySelectorAll('#cards [aria-current]').length`), 1);
+    // The end keeps it; stopping removes it.
+    await page.until(`document.querySelector('#period-label').textContent.startsWith('再生終了')`, 15000);
+    assert.equal(await page.eval(is(2, '1050')), true);
+    await page.eval(`document.querySelector('#play-stop').click()`);
+    await page.until(`!document.querySelector('.card.playing') && !document.querySelector('.m-latest path')`);
+    await page.close();
+  });
+
+  test('posts appearing together are counted, and a closed fold carries the mark', async () => {
+    const page = await open('&q=見出し&period=1h', { ready: `!!window.shirasuPreview` });
+    for (const n of [1, 2, 3]) await add(page, marinePost(n, 1790000000 + n, [['20', '1030']], { title: `見出し${n}` }), 900);
+    await page.until(`!!document.querySelector('#cards .fold')`);
+    await page.eval(play);
+    await page.until(`document.querySelector('#clock-more').textContent === '（ほか2件）'`);
+    assert.equal(await page.eval(`document.querySelector('#cards .fold').classList.contains('playing')`), true);
+    await page.close();
+  });
+
+  test('the hint shows on the first play only, and every time when nothing can be stored', async () => {
+    const page = await open('');
+    await page.eval(`localStorage.removeItem('shirasu-play-hint')`);
+    const hidden = `document.querySelector('#play-hint').hidden`;
+    await page.eval(play);
+    assert.equal(await page.eval(hidden), false);
+    await page.eval(`document.querySelector('#play-hint-close').click()`);
+    assert.equal(await page.eval(hidden), true);
+    await page.eval(`document.querySelector('#play-stop').click(); ${play}`);
+    assert.equal(await page.eval(hidden), true);
+    await page.close();
+    const again = await open('');
+    await again.eval(play);
+    assert.equal(await again.eval(hidden), true);
+    await again.eval(`document.querySelector('#play-stop').click();
+      Storage.prototype.getItem = () => { throw new Error('blocked'); }`);
+    for (let i = 0; i < 2; i += 1) {
+      await again.eval(play);
+      assert.equal(await again.eval(hidden), false);
+      await again.eval(`document.querySelector('#play-stop').click()`);
+    }
+    assert.deepEqual(again.errors, []);
+    await again.close();
+  });
+
+  test('with reduced motion nothing slides or glows, and the clock moves a second at a time', async () => {
+    const page = await open('&period=6h', { reducedMotion: true });
+    // Every class put on an element from here on, and every time the clock is rewritten.
+    await page.eval(`
+      window.__moving = [];
+      window.__ticks = [];
+      new MutationObserver((list) => {
+        for (const m of list) {
+          for (const n of m.type === 'attributes' ? [m.target] : m.addedNodes) {
+            if (n.matches?.('.card.new, .fold.new, .glow')) window.__moving.push(n.getAttribute('class'));
+          }
+          if (m.target.id === 'clock-time') window.__ticks.push(performance.now());
+        }
+      }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+      document.querySelector('[data-rate="600"]').click(); ${play}`);
+    await page.until(`window.__ticks.length >= 4`, 15000);
+    const ticks = await page.eval('window.__ticks');
+    for (let i = 2; i < ticks.length; i += 1) assert.ok(ticks[i] - ticks[i - 1] >= 900, `${ticks}`);
+    await page.eval(`document.querySelector('[data-rate="21600"]').click()`);
+    await page.until(`!!document.querySelector('.card.playing')`, 15000);
+    assert.deepEqual(await page.eval('window.__moving'), []);
+    assert.equal(await page.eval(`getComputedStyle(document.querySelector('.card.playing')).animationName`), 'none');
     await page.close();
   });
 });
