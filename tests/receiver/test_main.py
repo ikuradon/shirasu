@@ -30,6 +30,8 @@ NULL_NMEA = '$QZQSM,55,53B0000DE000000000000000000000000000000000000000000000000
 UNKNOWN_NMEA = '$QZQSM,55,53B0000DFF00000000000000000000000000000000000000000000000B82B78*71'
 DCR_NMEA = '$QZQSM,55,C6AF89A820000324000050400548C5E2C000000003DFF8001C00001185443FC*05'
 MARINE_NMEA = '$QZQSM,58,53ADF5A111800283FC5083541042820D5047EA17994309A8622000113240198*7B'
+# A one-message report posted at once (marine warnings wait for the rest of their issuance).
+WEATHER_NMEA = '$QZQSM,57,C6AD54E0170001B02EE0B03E800000000000000000000000000000101089374*08'
 RECEIVED_AT = datetime(2026, 11, 8, tzinfo=UTC)
 TYPHOON_NMEA = (
     '$QZQSM,56,C6ADE5A5990002580100008004619010EC80F511B200000000000012D31A380*0C',
@@ -73,6 +75,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock)
         self.report = azarashi.decode(DCR_NMEA, timestamp=RECEIVED_AT)
         self.marine = azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT)
+        self.weather = azarashi.decode(WEATHER_NMEA, timestamp=RECEIVED_AT)
         self.enterContext(patch.object(main, 'logger'))
 
     def reopen(self, **options):
@@ -257,7 +260,11 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             '・能登沖\n'
             f'\n{post_footer(self.marine)}\n---\nNMEA: {MARINE_NMEA}'
         )
-        self.assertEqual(self.service.accept(self.marine), 'queued')
+        self.assertEqual(self.service.accept(self.marine), 'buffered')
+        # Posted once no further message of its issuance has come for the wait.
+        self.assertFalse(await self.service.publish_one())
+        self.clock.now += main.DEFAULT_MARINE_WAIT_SECONDS
+        self.service._summarize_marine()
         record = self.outbox.next_due(self.clock())
         event = Event.from_json(record['event_json'])
         self.assertTrue(event.verify())
@@ -370,7 +377,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_fifo_keeps_later_reports_behind_a_retrying_older_report(self):
         self.service.accept(self.report)
         self.clock.now += 0.1
-        self.service.accept(self.marine)
+        self.service.accept(self.weather)
         self.nostr.send.side_effect = [main.DeliveryError('temporarily blocked'), None, None]
         await self.service.publish_one()
         # The later report is already due, but cannot overtake the failed head.
@@ -382,19 +389,19 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
         self.assertEqual(
             contents,
-            [main.report_message(self.report), main.report_message(self.report), main.report_message(self.marine)],
+            [main.report_message(self.report), main.report_message(self.report), main.report_message(self.weather)],
         )
 
     async def test_capacity_failure_is_visible_and_can_be_queued_when_capacity_returns(self):
         self.reopen(max_pending=1)
         self.service.accept(self.report)
-        self.assertEqual(self.service.accept(self.marine), 'full')
+        self.assertEqual(self.service.accept(self.weather), 'full')
         self.service.save_status()
         status = read_status(self.path, now=self.clock())['status']
         self.assertEqual(status['dropped_full'], 1)
         self.assertIn('Outbox full', status['last_delivery_error'])
         await self.service.publish_one()
-        self.assertEqual(self.service.accept(self.marine), 'queued')
+        self.assertEqual(self.service.accept(self.weather), 'queued')
 
     async def test_expired_reports_are_not_delivered_or_revived_by_reception(self):
         self.service.accept(self.report)
@@ -432,18 +439,18 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unformattable_report_is_published_as_decoder_text(self):
         with patch.object(main, 'report_message', side_effect=ValueError('broken report')):
-            self.assertEqual(self.service.accept(self.marine), 'queued')
+            self.assertEqual(self.service.accept(self.weather), 'queued')
         event = Event.from_json(self.outbox.next_due(self.clock())['event_json'])
         self.assertTrue(event.verify())
-        self.assertTrue(event.content().startswith(str(self.marine)))
-        self.assertTrue(event.content().endswith('NMEA: ' + MARINE_NMEA))
+        self.assertTrue(event.content().startswith(str(self.weather)))
+        self.assertTrue(event.content().endswith('NMEA: ' + WEATHER_NMEA))
         self.assertEqual(self.service.state['text_fallbacks'], 1)
-        self.assertEqual(self.service.accept(self.marine), 'duplicate')
+        self.assertEqual(self.service.accept(self.weather), 'duplicate')
 
     async def test_report_that_cannot_be_signed_is_discarded_and_reception_continues(self):
         build_event = self.nostr.build_event.side_effect
         self.nostr.build_event.side_effect = ValueError('cannot sign')
-        self.assertEqual(self.service.accept(self.marine), 'failed')
+        self.assertEqual(self.service.accept(self.weather), 'failed')
         self.assertEqual(self.service.state['discarded_reports'], 1)
         self.assertEqual(self.outbox.snapshot(self.clock())['counts']['pending'], 0)
         self.nostr.build_event.side_effect = build_event
@@ -457,12 +464,12 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_permanently_rejected_head_is_set_aside_so_later_reports_go_out(self):
         self.service.accept(self.report)
         self.clock.now += 0.1
-        self.service.accept(self.marine)
+        self.service.accept(self.weather)
         self.nostr.send.side_effect = [main.RejectedError('blocked: banned'), None]
         self.assertTrue(await self.service.publish_one())
         self.assertTrue(await self.service.publish_one())
         contents = [call.args[0].content() for call in self.nostr.send.await_args_list]
-        self.assertEqual(contents, [main.report_message(self.report), main.report_message(self.marine)])
+        self.assertEqual(contents, [main.report_message(self.report), main.report_message(self.weather)])
         self.assertEqual(
             self.outbox.snapshot(self.clock())['counts'], {'pending': 0, 'sent': 1, 'expired': 0, 'rejected': 1}
         )
@@ -472,7 +479,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_damaged_saved_event_is_quarantined_so_delivery_and_backups_continue(self):
         self.service.accept(self.report)
         self.clock.now += 0.1
-        self.service.accept(self.marine)
+        self.service.accept(self.weather)
         with self.outbox.connection:
             self.outbox.connection.execute(
                 "UPDATE events SET event_json = '{}' WHERE key = ?", (main.report_key(self.report),)
@@ -480,7 +487,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.service.publish_one())
         self.assertTrue(await self.service.publish_one())
         self.assertEqual(
-            [call.args[0].content() for call in self.nostr.send.await_args_list], [main.report_message(self.marine)]
+            [call.args[0].content() for call in self.nostr.send.await_args_list], [main.report_message(self.weather)]
         )
         counts = self.outbox.snapshot(self.clock())['counts']
         self.assertEqual((counts['corrupt'], counts.get('rejected', 0)), (1, 0))
@@ -599,6 +606,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.service = main.Service(self.nostr, self.outbox, self.stop, clock=self.clock, images=self.images)
         self.report = azarashi.decode(DCR_NMEA, timestamp=RECEIVED_AT)
         self.marine = azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT)
+        self.weather = azarashi.decode(WEATHER_NMEA, timestamp=RECEIVED_AT)
         self.typhoons = tuple(
             azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))
             for nmea, ms in zip(TYPHOON_NMEA, (1794228531340, 1794228535353))
@@ -628,7 +636,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_other_reports_publish_immediately_while_typhoon_points_wait(self):
         self.assertEqual(self.service.accept(self.typhoons[0]), 'buffered')
         self.assertFalse(await self.service.publish_one())
-        for report in (self.report, self.marine):
+        for report in (self.report, self.weather):
             self.assertEqual(self.service.accept(report), 'queued')
             self.assertTrue(await self.service.publish_one())
             event = self.nostr.send.await_args.args[0]
@@ -718,7 +726,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.accept(self.typhoons[0]), 'buffered')
         self.assertEqual(self.service.accept(self.report), 'queued')
         original = self.outbox.next_due(self.clock())['event_json']
-        self.assertEqual(self.service.accept(self.marine), 'full')
+        self.assertEqual(self.service.accept(self.weather), 'full')
         self.assertEqual(self.service.state['dropped_full'], 1)
         self.clock.now += 5
         self.assertEqual(self.service.accept(self.report), 'duplicate')
@@ -729,7 +737,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row['event_json'], original)
         self.assertEqual(row['last_seen'], self.clock())
         self.assertTrue(await self.service.publish_one())
-        self.assertEqual(self.service.accept(self.marine), 'queued')
+        self.assertEqual(self.service.accept(self.weather), 'queued')
 
     async def test_disabled_images_still_count_saved_raw_points_towards_capacity(self):
         self.reopen(max_pending=1)
@@ -1304,7 +1312,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unformattable_report_does_not_stop_the_receiver(self):
         stop = asyncio.Event()
-        report = azarashi.decode(MARINE_NMEA, timestamp=RECEIVED_AT)
+        report = azarashi.decode(WEATHER_NMEA, timestamp=RECEIVED_AT)
         loop = self.loop
         callbacks = []
 

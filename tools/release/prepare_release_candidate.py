@@ -40,6 +40,8 @@ from tools.release.layout import (
     SCHEMA5_RECEIVER_FILES,
     SCHEMA6_IMAGE_FILES,
     SCHEMA6_RECEIVER_FILES,
+    SCHEMA7_IMAGE_FILES,
+    SCHEMA7_RECEIVER_FILES,
     profile_path,
 )
 
@@ -47,8 +49,8 @@ from tools.release.layout import (
 CANDIDATE_VERSION = 'v5'
 ROLLBACK_VERSION = 'v4'
 MANIFEST_NAME = 'candidate-manifest.json'
-MANIFEST_SCHEMA = 7
-SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, 5, 6, MANIFEST_SCHEMA)
+MANIFEST_SCHEMA = 8
+SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, 5, 6, 7, MANIFEST_SCHEMA)
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
@@ -70,6 +72,7 @@ RECEIVER_FILES = (
     *MOVED_FILES.values(),
     'shirasu/reports/dcx_ja.py',
     'shirasu/reports/dcx_text.py',
+    'shirasu/reports/marine.py',
     'shirasu/reports/publication.py',
     'shirasu/reports/tags.py',
     'shirasu/status_event.py',
@@ -122,7 +125,8 @@ def candidate_profile(schema_version):
     """The generation profile a bundle of this manifest schema carries."""
     if schema_version <= 5:
         return SCHEMA5_PROFILE
-    return SCHEMA6_PROFILE if schema_version == 6 else CANDIDATE_PROFILE
+    # images-v5-r10 (schema 7) carried the schema 6 profile unchanged.
+    return SCHEMA6_PROFILE if schema_version in (6, 7) else CANDIDATE_PROFILE
 
 
 def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
@@ -149,6 +153,9 @@ def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
     elif schema_version == 6:
         image_names = SCHEMA6_IMAGE_FILES
         receiver_names = SCHEMA6_RECEIVER_FILES
+    elif schema_version == 7:
+        image_names = SCHEMA7_IMAGE_FILES
+        receiver_names = SCHEMA7_RECEIVER_FILES
     return {*(f'images/{name}' for name in image_names), *(f'receiver/{name}' for name in receiver_names)}
 
 

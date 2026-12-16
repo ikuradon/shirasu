@@ -140,6 +140,8 @@ class _Tags:
         self.levels: dict[tuple[str, str], list[str]] = {}
         self.tags: list[list[str]] = []
         self.geohashes: list[str] = []
+        # The (warning, region) pairs a marine post lists, or None for every pair of its messages.
+        self.marine: set[tuple[int, int]] | None = None
 
     def label(self, namespace, value):
         values = self.labels.setdefault(namespace, [])
@@ -291,7 +293,8 @@ def _flood(tags, report):
 
 def _marine(tags, report):
     for code, level in _pairs(report.marine_forecast_regions_raw, report.marine_warning_codes_raw):
-        tags.area('marine', code, _int(level))
+        if tags.marine is None or (_int(level), code) in tags.marine:
+            tags.area('marine', code, _int(level))
 
 
 def _typhoon(tags, report):
@@ -397,12 +400,17 @@ def _dcx(tags, report, key):
                 _jis_area(tags, (bits >> shift) & 0xFFFF, prefectures=False)
 
 
-def report_tags(reports):
-    """Tags for a post of one report, or of the points of one typhoon summary."""
+def report_tags(reports, *, marine=None):
+    """Tags for a post of one report, or of the points of one typhoon summary.
+
+    ``marine`` names the (warning, region) pairs a marine post lists: only those get area tags.
+    """
     reports = tuple(reports)
     if not reports:
         raise ValueError('At least one report is required')
     tags = _Tags()
+    if marine is not None:
+        tags.marine = {(int(code), int(region)) for code, region in marine}
     for report in reports:
         if isinstance(report, dcr.Base):
             _dcr(tags, report, report_key(report))

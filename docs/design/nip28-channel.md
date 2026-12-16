@@ -36,7 +36,7 @@
 kind 40 の `content`（`channel.channel_content`）:
 
 ```json
-{"name":"しらす","about":"みちびき（QZSS）の災危通報を受信して流す非公式のボットのチャンネル。通常の通報に加えて、訓練・試験の通報もここに流します。https://shirasu.yabu.me/","picture":"https://shirasu.yabu.me/icon-1024.png","relays":["wss://yabu.me"]}
+{"name":"しらす 災危通報","about":"みちびき（QZSS）の災危通報を受信して流す非公式のチャンネル。訓練・試験の通報も流します","picture":"https://shirasu.yabu.me/icon-1024.png","relays":["wss://yabu.me"]}
 ```
 
 - `relays` は `SHIRASU_RELAY_URLS` のうち、利用者情報・パス・クエリ・フラグメントのない ws/wss の URL だけ（秘密を出さない）。
@@ -75,12 +75,13 @@ ID と署名は kind ごとに別になります（kind が署名の対象のた
   `--history`・`--show` は写しの行に「（チャンネル）」、JSON に `destination`（`post`/`channel`）。
 - バックアップの検証は行ごとに署名を確かめるので、kind 42 も検証され、そのまま復元できます。
 
-## 5. サイト（site/、別の PR）
+## 5. サイト（site/）
 
-- 読むもの: `{"kinds":[1,42],"authors":[BOT]}` の1つのフィルター。kind 1 は全部、kind 42 は「チャンネルの root `e` を持ち、訓練（`#訓練` か `shirasu.flag`=`training`）」だけを表示し、
-  通常の通報の写しは表示しません（kind 1 にあるので）。
+- 読むもの: `{"kinds":[1,42],"authors":[BOT]}` の1つのフィルター。kind 1 は全部、kind 42 はチャンネルの root `e` を持ち返信でないものを、訓練に限らず表示します
+  （2026-12-17 にサイトの改善案（PR #8）の1章で変更。それまでは訓練の kind 42 だけでした）。
+  kind 1 とその写し（作者・`created_at`・`content` が同じ）は1件にまとめ、kind 1 を残します。kind 1 のない kind 42 には「チャンネルのみ」の印を付けます。
 - ページ送り・取りこぼしの判断は表示するかどうかと分け、署名を確かめたボットのイベントすべてで進めます（写しだけのページでも止まらない）。
-- チャンネル ID はサイトの定数（作成後に入れる）。未設定なら今までどおり kind 1 だけ。
+- チャンネル ID はサイトの定数（`site/js/model.js` の `CHANNEL`）。未設定なら kind 1 だけ。
 
 ## 6. 本番に入れる手順と戻し方
 
@@ -108,7 +109,7 @@ Fumi さんの確認: kind 1 と 30078 は日本の IP から通る。kind 40・
 ## 8. 決めてほしいこと
 
 1. yabu.me の許可リストに kind 40・41・42 を入れてもらうか（入れてからチャンネルを作るのが安全）。
-2. kind 40 の `name`・`about` の文面。
+2. kind 40 の `name`・`about` の文面（2026-12-06 決定: 2章の文面）。
 3. kind 41 を今後出すか（今は出さない）。
 4. 版の分からない・一致しない DCX の A1=0 を、通常扱い（kind 1 にも出す）のままにするか（今の実装。`UNKNOWN_VERSION_DCX_TEST_IS_TRAINING`）。
 5. サイトの読み方（5章）でよいか（写しも `limit` に数えるので、1ページで読める通報が減る）。

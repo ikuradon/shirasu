@@ -558,7 +558,7 @@ class PostTagTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(main, 'logger'))
 
     async def test_post_keeps_its_text_hashtags_and_dedup_and_adds_the_tags(self):
-        report = first('Marine')
+        report = first('Hypocenter')
         self.assertEqual(self.service.accept(report), 'queued')
         self.assertEqual(self.service.accept(report), 'duplicate')
         self.assertTrue(await self.service.publish_one())
@@ -569,7 +569,7 @@ class PostTagTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event.content(), main.report_message(report))
 
     async def test_a_tag_failure_still_posts_the_report_without_them(self):
-        report = first('Marine')
+        report = first('Hypocenter')
         with patch.object(main, 'report_tags', side_effect=RuntimeError('broken')):
             self.assertEqual(self.service.accept(report), 'queued')
         self.assertTrue(await self.service.publish_one())
@@ -579,7 +579,7 @@ class PostTagTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.state['tag_failures'], 1)
 
     async def test_tags_the_sdk_cannot_convert_are_left_out_and_counted(self):
-        report = first('Marine')
+        report = first('Hypocenter')
         unconvertible = [['shirasu', '1'], []]  # Tag.parse rejects an empty tag.
         with patch.object(main, 'report_tags', return_value=unconvertible):
             self.assertEqual(self.service.accept(report), 'queued')
@@ -615,7 +615,7 @@ class PostTagTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.state['tag_failures'], 1)
 
     async def test_a_text_fallback_keeps_the_tags(self):
-        report = first('Marine')
+        report = first('Hypocenter')
         with patch.object(main, 'report_message', side_effect=ValueError('no text')):
             self.assertEqual(self.service.accept(report), 'queued')
         self.assertTrue(await self.service.publish_one())

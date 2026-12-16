@@ -157,8 +157,8 @@ class RestoreReleaseTests(unittest.TestCase):
         return retained
 
     def test_retained_candidate_schemas_restore_without_adding_current_modules(self):
-        # Schemas 6 and 5 first: the older schemas leave files they do not retain.
-        for schema in (6, 5, 1, 2, 3):
+        # Schemas 7, 6 and 5 first: the older schemas leave files they do not retain.
+        for schema in (7, 6, 5, 1, 2, 3):
             with self.subTest(schema=schema):
                 retained = self.retain(schema)
                 manifest = {
@@ -178,6 +178,12 @@ class RestoreReleaseTests(unittest.TestCase):
                     release.restore(self.release_path, self.manifest_path, output)
                 self.assertEqual((output / candidate.MANIFEST_NAME).read_bytes(), raw)
                 self.assertEqual(candidate.verify_bundle(output)['files'], manifest['files'])
+                if schema == 7:
+                    # images-v5-r10, as published: no module added after it.
+                    self.assertEqual(paths_sha256(manifest['files']), PUBLISHED_PATHS_SHA256[7])
+                    self.assertFalse((output / 'receiver/shirasu/reports/marine.py').exists())
+                    self.assertTrue((output / 'receiver/shirasu/channel.py').exists())
+                    continue
                 if schema == 6:
                     # images-v5-r9, as published: no module added after it.
                     self.assertEqual(paths_sha256(manifest['files']), PUBLISHED_PATHS_SHA256[6])

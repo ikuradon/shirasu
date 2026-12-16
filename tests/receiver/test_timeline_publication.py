@@ -193,8 +193,8 @@ class TimelinePublicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([second for second, _ in expected], expected_times)
         # A receipt at the otherwise-idle second wakes the publisher, with the
         # already-queued ordinary post preceding the newly-built second group.
-        marine = cases['marine'].records[0]
-        expected = await self.assert_matches_service((*records, marine), (*arrivals, 390), 390)
+        weather = cases['weather'].records[0]
+        expected = await self.assert_matches_service((*records, weather), (*arrivals, 390), 390)
         self.assertEqual(
             [(second, post.kind) for second, post in expected], [(180, 'nankai'), (390, 'single'), (390, 'nankai')]
         )

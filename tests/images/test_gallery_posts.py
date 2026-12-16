@@ -50,7 +50,6 @@ class GalleryPostTests(unittest.TestCase):
 
     def test_single_reports_use_the_exact_formatter_and_weather_frames_stay_separate(self):
         for slug in (
-            'marine',
             'weather-many',
             'weather-cancel-area',
             'tsunami-release',
@@ -66,6 +65,11 @@ class GalleryPostTests(unittest.TestCase):
                     self.assertEqual((post.record_indexes, post.kind, post.image_enabled), ((index,), 'single', True))
                     self.assertEqual(post.image_record_indexes, (index,))
         self.assertEqual(len(plan_posts(self.cases['weather-many'].records)), 3)
+        # A marine warning is collected with the rest of its issuance; one message keeps its exact text.
+        (marine,) = self.cases['marine'].records
+        (post,) = plan_posts((marine,))
+        self.assertEqual((post.text, post.record_indexes, post.kind), (report_message(decode(marine)), (0,), 'marine'))
+        self.assertEqual((post.image_enabled, post.image_record_indexes), (True, (0,)))
 
     def test_all_current_gallery_inputs_form_deterministic_posts_without_mutating_inputs(self):
         for case in self.cases.values():
@@ -80,7 +84,7 @@ class GalleryPostTests(unittest.TestCase):
                     self.assertTrue(post.text)
                     self.assertTrue(post.record_indexes)
                     self.assertTrue(all(0 <= index < len(records) for index in post.record_indexes))
-                    self.assertIn(post.kind, ('single', 'typhoon', 'nankai'))
+                    self.assertIn(post.kind, ('single', 'typhoon', 'nankai', 'marine'))
                     self.assertNotIn('https://images.', post.text)
                     self.assertTrue(set(post.image_record_indexes) <= set(post.record_indexes))
                     self.assertEqual(bool(post.image_record_indexes), post.image_enabled)
@@ -116,8 +120,8 @@ class GalleryPostTests(unittest.TestCase):
 
     def test_an_immediate_post_precedes_the_waiting_typhoon_without_changing_input_order(self):
         typhoon = self.cases['typhoon-cancel-reference'].cancel_reference
-        marine = self.cases['marine'].records[0]
-        posts = plan_posts((typhoon[1], marine, typhoon[0]))
+        weather = self.cases['weather'].records[0]
+        posts = plan_posts((typhoon[1], weather, typhoon[0]))
         self.assertEqual([(post.kind, post.record_indexes) for post in posts], [('single', (1,)), ('typhoon', (2, 0))])
 
     def nankai_pages(self):

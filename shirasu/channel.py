@@ -15,12 +15,9 @@ from urllib.parse import urlsplit
 
 CREATE_KIND = 40
 MESSAGE_KIND = 42
-NAME = 'しらす'
-ABOUT = (
-    'みちびき（QZSS）の災危通報を受信して流す非公式のボットのチャンネル。'
-    '通常の通報に加えて、訓練・試験の通報もここに流します。'
-    'https://shirasu.yabu.me/'
-)
+# The owner-approved name and about (2026-12-06), sent once in the kind 40.
+NAME = 'しらす 災危通報'
+ABOUT = 'みちびき（QZSS）の災危通報を受信して流す非公式のチャンネル。訓練・試験の通報も流します'
 PICTURE = 'https://shirasu.yabu.me/icon-1024.png'
 # The tag every channel-only (test or training) post carries, added to the copy
 # when the post's own footer could not be made; the site reads it.

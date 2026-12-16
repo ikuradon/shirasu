@@ -127,7 +127,7 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_ordinary_marine_post_uses_live_grouped_warning_text(self):
         posts = await self.assert_matches_service(self.cases['marine'].records)
         self.assertEqual(len(posts), 1)
-        self.assertEqual(posts[0].kind, 'single')
+        self.assertEqual(posts[0].kind, 'marine')  # Collected with any later message of its issuance.
         self.assertEqual(posts[0].record_indexes, (0,))
         self.assertTrue(posts[0].image_enabled)
         self.assertTrue(posts[0].text.startswith('【海上警報】'))

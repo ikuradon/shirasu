@@ -120,8 +120,8 @@ class GalleryTimelineTests(unittest.TestCase):
         first = self.nankai[0]
         changed = variant(first, ((57, 8, 65),))
         other_group = variant(first, ((53, 4, 3),))
-        marine = self.cases['marine'].records[0]
-        steps = plan_timeline((first, changed, first, other_group, marine), (0, 200, 210, 210, 390), until_seconds=390)
+        weather = self.cases['weather'].records[0]
+        steps = plan_timeline((first, changed, first, other_group, weather), (0, 200, 210, 210, 390), until_seconds=390)
         self.assertEqual(
             [(at, post.kind) for at, post in published(steps)], [(180, 'nankai'), (390, 'single'), (390, 'nankai')]
         )
@@ -152,10 +152,19 @@ class GalleryTimelineTests(unittest.TestCase):
         self.assertEqual([step.outcomes for step in steps if step.received_indexes == (6,)], [('duplicate',)])
 
     def test_mixed_collectors_use_service_priority_before_same_time_receipt(self):
-        marine = self.cases['marine'].records[0]
-        records = (self.typhoon[0], self.nankai[0], marine)
+        weather = self.cases['weather'].records[0]
+        records = (self.typhoon[0], self.nankai[0], weather)
         posts = published(plan_timeline(records, (0, 0, 180)))
         self.assertEqual([(at, post.kind) for at, post in posts], [(180, 'nankai'), (180, 'typhoon'), (180, 'single')])
+
+    def test_marine_messages_of_one_issuance_wait_for_the_quiet_time_and_post_once(self):
+        marine = self.cases['marine'].records[0]
+        records = (marine, variant(marine, ((53, 5, 21),)))
+        steps = plan_timeline(records, (0, 20))
+        ((at, post),) = published(steps)
+        self.assertEqual(
+            (at, post.kind, post.record_indexes, post.image_record_indexes), (80, 'marine', (0, 1), (0, 1))
+        )
 
     def test_expired_missing_group_does_not_complete_from_very_late_pages(self):
         steps = plan_timeline(self.nankai, (0, 3601, 3602, 3603, 3604))

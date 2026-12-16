@@ -511,7 +511,7 @@ def _export(path, *, manifest=None):
             isinstance(row, dict)
             and isinstance(row.get('case'), str)
             and _SLUG.fullmatch(row['case'])
-            and row.get('kind') in ('single', 'typhoon', 'nankai')
+            and row.get('kind') in ('single', 'typhoon', 'nankai', 'marine')
             and isinstance(row.get('text'), str),
             'Invalid exported post',
         )

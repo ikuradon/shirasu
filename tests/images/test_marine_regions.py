@@ -1,10 +1,23 @@
 """Marine warning interpretation: keep independent hazards and report meanings."""
 
 import copy
+from datetime import UTC, datetime
 import unittest
+
+import azarashi
 
 from image_service.marine_regions import marine_map
 from tests.images.test_regional_reports import report
+
+
+ISSUANCE = (
+    '$QZQSM,56,9AADF61C518002D3F65A7ECB4FD969FB2D3F65A7ECB4FD969FB00011CACB54C*75',
+    '$QZQSM,56,53ADF61C518002D3F65A7ECB4FD969FB2D4005A800B50016A00000131A90770*08',
+    '$QZQSM,56,C6ADF61C518002D4005A800B50016A002D4005A800B50016A00000104DD862C*73',
+    '$QZQSM,56,9AADF61C518002D40A5A814B50296A052D40A5A814B50296A0500011A150BC0*70',
+    '$QZQSM,56,53ADF61C518002D40A5A814B50296A05513F6A27ED44FDA89FB00012CC1367C*09',
+    '$QZQSM,56,C6ADF61C51800513F6A27ED44FDA89FB513F6A27ED44FDA89FB000100E08AEC*02',
+)
 
 
 def training_marine(*fields):
@@ -30,6 +43,13 @@ class MarineRegionTests(unittest.TestCase):
         self.assertEqual(notices[1050].lines, ('着氷警報', '風警報'))
         self.assertEqual(notices[1020].lines, ('着氷警報',))
         self.assertEqual(notices[3020].lines, ('風警報',))
+
+    def test_one_issuance_spread_over_messages_shows_every_region_once(self):
+        # The six real messages of one issuance (2026-12-07 11:35 JST), posted together.
+        received = datetime(2026, 12, 7, 4, 6, 59, tzinfo=UTC)
+        result = marine_map([azarashi.decode(nmea, timestamp=received) for nmea in ISSUANCE])
+        notices = {notice.code: notice.lines for notice in result.notices}
+        self.assertEqual(notices, {5110: ('濃霧警報', '風警報'), 5120: ('濃霧警報',), 5130: ('濃霧警報',)})
 
     def test_repeated_reports_do_not_repeat_identical_warnings(self):
         received = report('marine')

@@ -1,6 +1,6 @@
 {
   "generator": "tools/assets/prepare_site_map.py",
-  "mapshaper": "mapshaper@0.6.121",
+  "mapshaper": "mapshaper@0.8.19",
   "settings": {
     "area_simplify": "0.5%",
     "city_simplify": "1%",
@@ -49,15 +49,15 @@
   },
   "files": {
     "base.json": {
-      "sha256": "12d6c66fc214439d2862d9cd8abba46b772377c3130449c40b09b9a047743c81",
-      "bytes": 185447
+      "sha256": "7050d3ea0858a89f1d030f09b1516d2ff74ef26ceb54f3f4202a23432ee2f47a",
+      "bytes": 185344
     },
     "city/01.json": {
-      "sha256": "f8c498e5e055652559cab95dfeed69162720552f7ced99fe8e1331726dc41ccc",
+      "sha256": "1d5619d18a48091d8e4e1b638b900d0da62ab28d0ee63813aaa96d7071ad5406",
       "bytes": 131202
     },
     "city/02.json": {
-      "sha256": "b609f3cd6303fdd337789d3fa78f15b5665a072c76733c47669adfef41b9da59",
+      "sha256": "8e327bd081f5d1b4bc77f11f97caddef60c8cfe7cc77d7c337acbd8e1cac7ebb",
       "bytes": 27780
     },
     "city/03.json": {
@@ -69,55 +69,55 @@
       "bytes": 26025
     },
     "city/05.json": {
-      "sha256": "b7d50a12f2c89c2bca4c9796944aae6bc2c7fd2df66db314de08c2f0d77d7932",
+      "sha256": "0a3bc22e630a64aadc53b859a5bcf7985c7ec14de012e8741dce6c798cf352b7",
       "bytes": 22497
     },
     "city/06.json": {
-      "sha256": "8d608f154304e8ba414893c6ce521e294cfdd1a711e627e20db64a43d7511f0f",
+      "sha256": "26052730a49777e3c3ee2ee18162af95a6782b77c03532315fa5d11256af2af5",
       "bytes": 24419
     },
     "city/07.json": {
-      "sha256": "314101a6cddfa574c7ef444f76007836ae3a3f830623c3dbebe466db57866c65",
-      "bytes": 37052
+      "sha256": "8e1cda482f9eb2c27dc838da243f3bce84ab8c81005ae7a3dee2cbc0d0ffe34d",
+      "bytes": 37023
     },
     "city/08.json": {
-      "sha256": "a3814e726dcd02aaca4cd77e62dbba8bf492eb17001cea7bd3c4883ca4317ede",
+      "sha256": "fed6bb4a9f33b2ae0c5207f431a73e1011f31352f69f07893fb74e0e256e783a",
       "bytes": 25490
     },
     "city/09.json": {
-      "sha256": "675b6acb0b68d087b8c8811dc6974fd0e87f3b13a8e436e79e5da6ee1e802b7d",
+      "sha256": "2786a695f9c75099763a5171e1c9d430702a63749921f5491c61844fd7fa69e7",
       "bytes": 17203
     },
     "city/10.json": {
-      "sha256": "db78331d01ef774fd93599a068d3725f2e8b169d387e5293620993e85c75151b",
+      "sha256": "fb5dbd7e3467cd37049bdebc93f68140ab7e2fa95c1338940b50862b016b396d",
       "bytes": 21793
     },
     "city/11.json": {
-      "sha256": "e5ba8e1f70c21353fafb6dce28d91205cd6be980c2a3954a23fbf772e2afd0c5",
+      "sha256": "49d15297e6af185b7c4cca6aba42ae28916f071871f92f0265ee098266c346fc",
       "bytes": 42995
     },
     "city/12.json": {
-      "sha256": "5197695ef8ab5a8050eebba1fe057bdf3e91411251250fb9c61d0df813d8d14b",
-      "bytes": 42970
+      "sha256": "e98420642bdd67f9f3890ca7fcbd62d9d557e0e18ad07c42b29849ccd0711eba",
+      "bytes": 42964
     },
     "city/13.json": {
-      "sha256": "9b7f09d1367ccd7aa78628c2968b1f29c79ed9e74d610319e5c02ab53362c531",
+      "sha256": "1e3c37c7d32afa692bfeee29098e2e4017ac9cfbf86f5f6d6e805c4c562a6ffd",
       "bytes": 25298
     },
     "city/14.json": {
-      "sha256": "ff3bfa68303b600a5bb7a5ccb7d4d2e85fd5c65ea8e9ac9cbfea9e5dea2f64d8",
-      "bytes": 33785
+      "sha256": "7543846a6ad915eca4d7ec4bd87a5f94a95b724df6745ae0f558387800e1dd4e",
+      "bytes": 33772
     },
     "city/15.json": {
-      "sha256": "8a4b0ab47b09c9607cf6b7e89c24e53d8ce1002901d6d80451fe412669a1b685",
-      "bytes": 27792
+      "sha256": "a30c46cda65ec0203305e5422b881d08ad5793db4c5e53151774444096563fb7",
+      "bytes": 27779
     },
     "city/16.json": {
-      "sha256": "6623c59d62494b534fdf2eb2f6416d2d30ddc17ced7b8490db572d7e96cda06c",
+      "sha256": "736c17c35bcad3f82bbcaf789071bdae818b98787e688aaa8c6401c3e84ace9c",
       "bytes": 7947
     },
     "city/17.json": {
-      "sha256": "c6e853eb4fe39988c16fc03cc7a5a0a81851f6f662a2cd872dfaa8618ccce5e9",
+      "sha256": "f7c9c851d61a1cc91889762e137f52ba61073c5224c6e0164ae4ad58644ffbf0",
       "bytes": 12270
     },
     "city/18.json": {
@@ -125,15 +125,15 @@
       "bytes": 10542
     },
     "city/19.json": {
-      "sha256": "1552835e113fec1f681c88006211da796fb3935d1fba4cb5900bc807b9942fdd",
+      "sha256": "034d7edc02542de41830b1b6b6daa8fd64c498f3f6a1c106e68414161ca7a2e1",
       "bytes": 16435
     },
     "city/20.json": {
-      "sha256": "f87405ba07e59e66f7458b0d2d8f46390216125f66ce8205385073c968dfa214",
+      "sha256": "af77c17831ed90a74302c01ca6fa5e38ac63bc7a3c3fb4202905505772a5a577",
       "bytes": 44256
     },
     "city/21.json": {
-      "sha256": "b2f62ba2b2dd4378cda12c16cb59b890acfc5934bd58ce04118789661215b52c",
+      "sha256": "ae6b6fc4919c0f8e6a479194d6999d784904b3af9c7e92e2091a837597ba9e75",
       "bytes": 30880
     },
     "city/22.json": {
@@ -145,7 +145,7 @@
       "bytes": 34287
     },
     "city/24.json": {
-      "sha256": "f48c15ac8231e27bc776682de731941a96a8ef8aa8332497f11871c4dcfdc921",
+      "sha256": "1792447a5050749180906eb51109f7f7da65f6b756370a36ef68d1d62613e589",
       "bytes": 17504
     },
     "city/25.json": {
@@ -153,15 +153,15 @@
       "bytes": 11892
     },
     "city/26.json": {
-      "sha256": "22e2f07d4be14f3fb17a45764cbd841c38adaf0db7d66ebb4632dc2db3ddb496",
+      "sha256": "b6c50ee7fda0997a2cf210e06b12ae0e6874a162197c859728d91ecd14ea05ca",
       "bytes": 22135
     },
     "city/27.json": {
-      "sha256": "cffa5ddf16731bd8661b717860f1e09074c4dfdc773666fd2e9f407f2f2f652c",
+      "sha256": "d69890178305dcd44099c0e5a621f997023b5d770906f67ea810b3641347267b",
       "bytes": 37484
     },
     "city/28.json": {
-      "sha256": "bdee4a04ec5b5bb328f5a8d7a30f66c3c2361953df15f6d652bc0e8f20ae3913",
+      "sha256": "a7742c22d6677c5bf5702e7119bd2b963b05b862e6475fedbbc97b455a8922c7",
       "bytes": 30699
     },
     "city/29.json": {
@@ -169,7 +169,7 @@
       "bytes": 21047
     },
     "city/30.json": {
-      "sha256": "85c914f426c255446efe17c62ef9ad09ad72ca9f5a005100b59885a341fae53b",
+      "sha256": "b388927109a236bb2110a371e808e6acbaf458f4a7a48e4a86473a5d93832464",
       "bytes": 16861
     },
     "city/31.json": {
@@ -177,7 +177,7 @@
       "bytes": 10458
     },
     "city/32.json": {
-      "sha256": "c43118803ac8ac3b88e46269981a830ebbf9aafb2afd7d23a71b56d4efc9b82c",
+      "sha256": "5a7a460ef57a5b856499cf6c6d26e2ebec005dd1fb1c817fffb01ff7570c0f37",
       "bytes": 11590
     },
     "city/33.json": {
@@ -185,15 +185,15 @@
       "bytes": 21602
     },
     "city/34.json": {
-      "sha256": "f64de2616046bb4cd002e2d8fafc25eb88279b5aba19dffc90e9f60d9134b1a0",
+      "sha256": "eeecc5dd7cbf19c8ae7d0e1f807d01a9ccd6aacb0cfad22bf1e1083d3502333f",
       "bytes": 23113
     },
     "city/35.json": {
-      "sha256": "6112808bf1c79c20ddb7394b29d15e3797b3c1249fe0e3cac02cc93c4cf86ded",
+      "sha256": "12c083625f11f105ce38fcde05a3217ef8892fb07bfa71925e066d4640137a7d",
       "bytes": 12086
     },
     "city/36.json": {
-      "sha256": "2828c03750ba04a2423652bb2d5b056b408e72b04e30789112b79c53a64d74c7",
+      "sha256": "33b8524ebb1c248150067c686cd0096deabe0f61fb7ceb2f1ba4b3c98d6318c8",
       "bytes": 11782
     },
     "city/37.json": {
@@ -209,7 +209,7 @@
       "bytes": 17505
     },
     "city/40.json": {
-      "sha256": "4ef8b0b92f646a0a251d0f633255e6db41da3a189117ecbb513e57d20b9d8647",
+      "sha256": "0e9da4322d81a407ee9b820d759da3c250ff8f0ae9c1a7c66be53c194cda49a7",
       "bytes": 39628
     },
     "city/41.json": {
@@ -217,7 +217,7 @@
       "bytes": 10552
     },
     "city/42.json": {
-      "sha256": "a20c03036b1ac6ef749499bff0b1156cde11edc5e40e86dd1b4a9d9056742c65",
+      "sha256": "3a548a3411a5dc41d74ab6666ba13668642f92f02497115154cca6bd3be52167",
       "bytes": 9316
     },
     "city/43.json": {
@@ -233,7 +233,7 @@
       "bytes": 15371
     },
     "city/46.json": {
-      "sha256": "f8e84c97bc81930812cc84de90b17b2730511ef42520c0cdaa8a91bed190bfd4",
+      "sha256": "459f40bc2c83f05ffb23ddcd2cebd57109eb265936431e2ea4bf8ae04f5ba472",
       "bytes": 20477
     },
     "city/47.json": {
@@ -253,7 +253,7 @@
       "bytes": 1703
     },
     "marine.json": {
-      "sha256": "6680456d0bb306e996d71b1bd5a0156b84b53a542f9d0daf168b4b174ed6d6fa",
+      "sha256": "b6a4d52fe35c9c80953414fb24c6ccaa4ad1b5ffd15b8f27cadd72afb9f80302",
       "bytes": 23383
     },
     "tsunami.json": {
