@@ -29,7 +29,8 @@ export function isRead(e, { author = BOT, channel = CHANNEL } = {}) {
 
 /**
  * Whether a post is a test or training post: the `#訓練` hashtag, or the machine flag the receiver adds
- * by the same rule (shirasu.flag training). The receiver also puts `#訓練` on every channel-only post.
+ * by the same rule (shirasu.flag training). The receiver puts `#訓練` on every test or training post,
+ * not on channel-only repeats (isChannelOnly).
  */
 export function isTraining(tags) {
   return tags.some((t) => (t[0] === 't' && t[1] === '訓練') || (t[0] === 'l' && t[1] === 'training' && t[2] === 'shirasu.flag'));
