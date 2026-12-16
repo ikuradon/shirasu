@@ -550,8 +550,8 @@ class MarineCollector:
         It is the latest older issue time of the batch's stream, with all its
         stored messages (not only the pairs a post listed). Empty when a
         comparison could mislead: an addendum or correction, a round that does
-        not list its whole issuance, a previous time with a correction, or no
-        stored message or one that no longer decodes.
+        not list its whole issuance, a previous time with a correction or with
+        messages still waiting, or no stored message or one that no longer decodes.
         """
         if batch.update:
             return ()
@@ -576,7 +576,10 @@ class MarineCollector:
             # A correction names only some areas, and one image cannot hold it beside its issue.
             if previous is None or previous['information_type'] != 0:
                 return ()
-            rows = [row for row in self._rows(previous['group_key']) if row['state'] == 'done']
+            rows = self._rows(previous['group_key'])
+            # Messages still waiting (an addendum) leave the previous issuance partial.
+            if any(row['state'] != 'done' for row in rows):
+                return ()
         try:
             for row in rows:
                 _check_stored(row, previous)

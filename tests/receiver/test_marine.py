@@ -850,6 +850,18 @@ class MarinePreviousIssuanceTests(unittest.IsolatedAsyncioTestCase):
         with broken, self.assertRaises(sqlite3.OperationalError):
             await self.service.publish_one()
 
+    async def test_a_previous_issuance_with_waiting_messages_is_not_compared(self):
+        await self.previous()
+        self.clock.now = 1000
+        current = frame(0, (minute(41), *slots((22, 5110))), at=1000)
+        self.assertEqual(self.service.accept(current), 'buffered')
+        self.clock.now = 1001
+        self.assertEqual(self.service.accept(frame(0, slots((20, 5130)), at=1001)), 'buffered')
+        # The 11:41 round is due; the 11:35 addendum is not yet.
+        self.clock.now = 1000 + DEFAULT_MARINE_WAIT_SECONDS
+        (event,) = await self.sent()
+        self.assertEqual([record[0] for record in self.image_records(event)], [current.nmea])
+
     async def test_an_issuance_older_than_the_retention_is_not_compared(self):
         self.outbox.dedup_seconds = 3600
         await self.previous()
