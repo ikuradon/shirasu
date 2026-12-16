@@ -17,6 +17,7 @@
   --t-洪水: #2563eb; --t-海上警報: #0f766e; --t-台風: #7c3aed; --t-火山: #b91c1c;
   --t-降灰: #78716c; --t-jアラート: #be123c; --t-lアラート: #a16207; --t-自治体情報: #4d7c0f;
   --t-海外災害情報: #6d28d9; --t-other: #475569;
+  --muted-marine: #7f9a9c;   /* marine warnings in the activity bars and the map */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -29,6 +30,7 @@
     --t-洪水: #93c5fd; --t-海上警報: #2dd4bf; --t-台風: #a78bfa; --t-火山: #f87171;
     --t-降灰: #a8a29e; --t-jアラート: #fda4af; --t-lアラート: #facc15; --t-自治体情報: #a3e635;
     --t-海外災害情報: #c4b5fd; --t-other: #94a3b8;
+    --muted-marine: #56767a;
     color-scheme: dark;
   }
 }
@@ -41,6 +43,7 @@
   --t-洪水: #93c5fd; --t-海上警報: #2dd4bf; --t-台風: #a78bfa; --t-火山: #f87171;
   --t-降灰: #a8a29e; --t-jアラート: #fda4af; --t-lアラート: #facc15; --t-自治体情報: #a3e635;
   --t-海外災害情報: #c4b5fd; --t-other: #94a3b8;
+  --muted-marine: #56767a;
   color-scheme: dark;
 }
 
@@ -130,6 +133,10 @@ h2 { font-size: 1.4rem; margin: 0; }
 .bars button span { display: block; width: 100%; background: var(--bg-3); border-radius: 2px 2px 0 0; }
 .bars button.has span { background: color-mix(in srgb, var(--accent) 70%, var(--bg-3)); }
 .bars button:hover span, .bars button[aria-pressed="true"] span { background: var(--accent); }
+/* The marine warnings' part of a bar, under the rest, in a calmer colour. */
+.bars button span { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+.bars button span .sea { display: block; flex: none; min-height: 2px; background: var(--muted-marine); }
+.bars button:hover span .sea, .bars button[aria-pressed="true"] span .sea { background: color-mix(in srgb, var(--muted-marine) 65%, var(--fg)); }
 .bars button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .bars button.gap { cursor: default; }
 .bars button.gap span { background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px); }
@@ -286,6 +293,22 @@ h2 { font-size: 1.4rem; margin: 0; }
   animation: sk 1.2s infinite linear; border-radius: var(--radius); border: 1px solid var(--line); }
 @keyframes sk { to { background-position: -200% 0; } }
 .more { text-align: center; margin: 18px 0 0; }
+
+/* the regular marine warnings folded into one row (js/marine.js) */
+.marine-diff { margin: 0; font-size: .82rem; font-weight: 600; color: var(--fg-2); }
+.fold { --c: var(--t-other); grid-column: 1 / -1; display: grid; gap: 10px; min-width: 0; }
+.fold-btn { display: grid; gap: 4px; width: 100%; text-align: left; font: inherit; color: var(--fg); cursor: pointer; background: var(--bg-2);
+  border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: var(--radius); padding: 10px 14px; box-shadow: var(--shadow); }
+.fold-btn:hover { border-color: var(--c); }
+.fold-btn:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+.fold-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fold-title .type { font-size: .76rem; }
+.fold-title .tag-train { font-size: .76rem; }
+.fold-range { color: var(--muted); font-size: .84rem; }
+.fold-title::after { content: "▾"; margin-left: auto; color: var(--muted); }
+.fold-btn[aria-expanded="true"] .fold-title::after { content: "▴"; }
+.fold-cards { padding-left: 12px; border-left: 2px solid var(--line); }
+.fold.new .fold-btn { animation: flash 2.4s ease-out; }
 
 /* permanent page of one report */
 .perma-state { margin: 0 0 12px; }
