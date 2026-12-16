@@ -482,7 +482,8 @@ h2 { font-size: 1.4rem; margin: 0; }
   .now-btn { padding: 12px 14px; }
   .period-head .seg button { padding: 7px 4px; white-space: nowrap; }
   .play { margin-left: 0; width: 100%; }
-  .play .seg { width: auto; flex: 1; }
+  .play .seg { width: auto; flex: 1 0 100%; }
+  .play .seg button { white-space: nowrap; padding-left: 4px; padding-right: 4px; }
 }
 /* The night sky (dark theme only): slow stars and now and then a satellite's trail, warm white rather than
    an official-looking blue, and no orbit drawn. Two layers that only move (transform), so the browser composites

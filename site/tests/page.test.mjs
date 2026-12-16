@@ -166,7 +166,7 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
   test('during a time-lapse the fold holds only the warnings played so far', async () => {
     // The sample's four marine posts: two early in the period, two near its end.
     const page = await open('&type=海上警報', { ready: `!!document.querySelector('#cards .fold')` });
-    await page.eval(`document.querySelector('[data-speed="4"]').click(); document.querySelector('#play').click()`);
+    await page.eval(`document.querySelector('[data-rate="21600"]').click(); document.querySelector('#play').click()`);
     await page.until(`/（[23]\\/4件）/.test(document.querySelector('#period-label').textContent)`);
     await page.eval(`document.querySelector('#play').click()`);    // pause
     const shown = Number((await page.eval(text('#period-label'))).match(/（(\d)\/4件）/)[1]);
@@ -221,7 +221,7 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
 
   test('a time-lapse shows only the posts it has reached, whatever arrives meanwhile', async () => {
     const page = await open('');
-    await page.eval(`document.querySelector('[data-speed="4"]').click(); document.querySelector('#play').click()`);
+    await page.eval(`document.querySelector('[data-rate="21600"]').click(); document.querySelector('#play').click()`);
     await page.until(`/（[1-9]\\d*\\/\\d+件）/.test(document.querySelector('#period-label').textContent)`);
     await page.eval(`document.querySelector('#play').click()`);    // pause
     const label = await page.eval(text('#period-label'));
@@ -512,7 +512,7 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     const at = await page.eval(`Math.floor(Date.now() / 1000) - 120`);
     const add = (e) => page.eval(`window.shirasuPreview.add(${JSON.stringify(e)}, { age: Math.floor(Date.now() / 1000) - ${at} })`);
     await add(only);
-    await page.eval(`document.querySelector('[data-speed="4"]').click(); document.querySelector('#play').click()`);
+    await page.eval(`document.querySelector('[data-rate="21600"]').click(); document.querySelector('#play').click()`);
     await page.until(`document.querySelector('#period-label').textContent.startsWith('再生終了')`, 15000);
     const label = await page.eval(text('#period-label'));
     await page.until(`!!document.querySelector('#cards [data-id="${only.id}"]')`);

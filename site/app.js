@@ -14,7 +14,7 @@ import { LAYER, cityFile, drawKey, drawnAreas, levelText } from './js/map-model.
 import { features } from './js/topo.js';
 import { CatchUp, calendar, countSince, coverage, dayStart, weekStart } from './js/stats.js';
 import {
-  ALL, Q_MAX, REACH, advance, cover, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
+  ALL, Q_MAX, REACH, advance, cover, defaultRate, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from './js/period.js';
 
 // ---- settings -------------------------------------------------------------
@@ -93,7 +93,7 @@ const state = {
   q: view.q,
   period: view.period || ALL,   // the map's and the list's period (js/period.js)
   area: view.area,         // the area or mark chosen on the map (its key), kept in the URL
-  play: null,              // the time-lapse: {plan, at, speed, running, count, shown: Set of the ids played so far}
+  play: null,              // the time-lapse: {plan, at, rate, running, count, shown: Set of the ids played so far}
   bucket: null,            // index into the activity bars, or null
   bucketSize: 1,           // hours per bar (3 on narrow screens)
   shown: PAGE,
@@ -629,8 +629,9 @@ function renderPlay() {
     const min = periodMin();
     head.style.setProperty('--p', `${Math.min(100, Math.max(0, ((play.at - now() - min) / -min) * 100))}%`);
   }
-  const speed = play?.speed ?? playSpeed;
-  document.querySelectorAll('[data-speed]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.speed) === speed)));
+  // Before a play, the rate it would start with.
+  const rate = play?.rate ?? playRate ?? defaultRate(planNow());
+  document.querySelectorAll('[data-rate]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.rate) === rate)));
 }
 
 function setPeriod(period) {
@@ -687,19 +688,22 @@ for (const [input, which] of [[fromInput, 'from'], [toInput, 'to']]) {
 }
 
 // The time-lapse plays the chosen period: posts appear on the map and in the list in time order.
-let playSpeed = 1;
+let playRate = null;           // the rate the user chose (kept while the page is open); null: the default
 let playTimer = null;
 let playLast = 0;
 const PLAY_TICK_MS = 100;        // the play head moves 10 times a second; the page redraws only when a post appears
 const PLAY_DRAWS_PER_SECOND = 4;
 let playDrawn = 0;
 
+/** What a time-lapse started now would play. */
+const planNow = () => playPlan([...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true })),
+  state.period, now());
+
 function startPlay() {
   if (state.play) { resumePlay(); return; }
-  const records = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true }));
-  const plan = playPlan(records, state.period, now());
+  const plan = planNow();
   if (!plan.posts.length) { $('#play-status').textContent = 'この期間に再生できる通報はありません。'; toast('この期間の通報はありません'); return; }
-  state.play = { plan, at: plan.start, speed: playSpeed, running: false, count: 0, shown: new Set() };
+  state.play = { plan, at: plan.start, rate: playRate ?? defaultRate(plan), running: false, count: 0, shown: new Set() };
   $('#play-status').textContent = `${plan.posts.length}件の通報をタイムラプスで再生します。`;
   resumePlay();
   render();
@@ -745,7 +749,7 @@ function tickPlay() {
   // With reduced motion the play head still moves (the user started it), in whole seconds without transitions.
   const ms = Math.min(1000, t - playLast);
   playLast = t;
-  play.at = advance(play.plan, play.at, ms, play.speed);
+  play.at = advance(play.plan, play.at, ms, play.rate);
   const count = shownBy(play.plan, play.at);
   // Posts that appear close together are drawn together: at most PLAY_DRAWS_PER_SECOND redraws.
   if (count !== play.count && (t - playDrawn >= 1000 / PLAY_DRAWS_PER_SECOND || play.at >= play.plan.end)) {
@@ -767,9 +771,9 @@ function tickPlay() {
 
 $('#play').addEventListener('click', () => (state.play?.running ? pausePlay() : startPlay()));
 $('#play-stop').addEventListener('click', () => { stopPlay(); $('#play').focus(); });
-document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => {
-  playSpeed = Number(b.dataset.speed);
-  if (state.play) state.play.speed = playSpeed;
+document.querySelectorAll('[data-rate]').forEach((b) => b.addEventListener('click', () => {
+  playRate = Number(b.dataset.rate);
+  if (state.play) state.play.rate = playRate;
   renderPlay();
 }));
 // A hidden tab does not play: pause, and let the user continue when they come back.
