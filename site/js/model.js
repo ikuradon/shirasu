@@ -6,7 +6,8 @@ export const STATUS_KIND = 30078;
 /**
  * The bot's NIP-28 channel: the id of its kind 40 event, or null before it exists
  * (docs/design/nip28-channel.md). The receiver posts normal reports to kind 1 and the
- * channel (kind 42), test and training reports to the channel only.
+ * channel (kind 42), test and training reports and repeated marine and weather issuances to the
+ * channel only.
  * Created 2026-12-06 (kind 40 「しらす 災危通報」 on wss://yabu.me).
  */
 export const CHANNEL = '47f628c4570c7b6231a0133021bf15b263f0be5266b87b37eee500d557d88493';
@@ -34,17 +35,23 @@ export function isTraining(tags) {
   return tags.some((t) => (t[0] === 't' && t[1] === '訓練') || (t[0] === 'l' && t[1] === 'training' && t[2] === 'shirasu.flag'));
 }
 
+/** Whether a post is a repeated issuance the receiver put in the channel only (shirasu.flag channel-only). */
+export function isChannelOnly(tags) {
+  return tags.some((t) => t[0] === 'l' && t[1] === 'channel-only' && t[2] === 'shirasu.flag');
+}
+
 /**
  * Whether a bot event is a post the page shows: every kind 1, and a kind 42 posted in the channel (an
- * `e` tag with the root marker naming it, and no reply) that is a test or training post. A normal
- * report's kind 42 is the copy of its kind 1, which the page already has: not shown, so nothing is
- * counted twice.
+ * `e` tag with the root marker naming it, and no reply) that has no kind 1: a test or training post, or
+ * a channel-only repeat. A normal report's kind 42 is the copy of its kind 1, which the page already
+ * has: not shown, so nothing is counted twice.
  */
 export function isPost(e, channel = CHANNEL) {
   if (e.kind === 1) return true;
   if (!channel || e.kind !== CHANNEL_MESSAGE_KIND) return false;
   const marked = (marker) => e.tags.some((t) => t[0] === 'e' && t[3] === marker);
-  return e.tags.some((t) => t[0] === 'e' && t[1] === channel && t[3] === 'root') && !marked('reply') && isTraining(e.tags);
+  return e.tags.some((t) => t[0] === 'e' && t[1] === channel && t[3] === 'root') && !marked('reply')
+    && (isTraining(e.tags) || isChannelOnly(e.tags));
 }
 export const STATUS_D = 'shirasu/status';
 export const STALE_STATUS_SECONDS = 15 * 60;
@@ -72,7 +79,7 @@ export function safeImage(value) {
 
 const LEGACY_ATTRIBUTION = /^出典・利用条件：/;
 
-/** A bot post (kind 1, or a training post of the channel: isPost; already verified) as the page shows it. */
+/** A bot post (kind 1, or a channel-only one: isPost; already verified) as the page shows it. */
 export function parse(e) {
   const ts = e.tags.filter((t) => t[0] === 't').map((t) => String(t[1] ?? ''));
   // The family is the one `t` tag of the fixed vocabulary; the area and 訓練 tags around it are not.

@@ -9,7 +9,7 @@ import { Relay, bech32, nevent } from '../js/relay.js';
 import { renderMarkdown, repoLinkResolver } from '../js/markdown.js';
 import {
   BOT, CHANNEL, CLOCK_SKEW_SECONDS, STALE_STATUS_SECONDS, STATUS_D, STATUS_KIND,
-  buckets, isPost, isRead, isTraining, overallState, parse, postFilter, postKinds, safeImage, statusFrom,
+  buckets, isChannelOnly, isPost, isRead, isTraining, overallState, parse, postFilter, postKinds, safeImage, statusFrom,
 } from '../js/model.js';
 import { eventId, verifyEvent, wellFormed } from '../js/verify.js';
 import { schnorr } from '../vendor/noble-secp256k1-3.2.0/index.js';
@@ -129,7 +129,7 @@ test('without a channel the page reads kind 1 only, as before', () => {
   assert.equal(isPost(copy(events[0]), null), false);
 });
 
-test('with a channel only its training posts are taken from kind 42, so nothing counts twice', () => {
+test('with a channel only posts without a kind 1 are taken from kind 42, so nothing counts twice', () => {
   const [drill, normal] = events;
   assert.deepEqual(postKinds(CHANNEL_ID), [1, 42]);
   assert.equal(isPost(normal, CHANNEL_ID), true);
@@ -170,6 +170,18 @@ test('the machine flag alone also marks a training post, as the receiver decides
   assert.equal(isPost(flagged, CHANNEL_ID), true);
   assert.equal(parse(flagged).training, true);
   assert.equal(isTraining([['l', 'training', 'other'], ['l', 'test', 'shirasu.flag']]), false);
+});
+
+test('a channel-only repeat is shown, and not as training', () => {
+  const [, normal] = events;
+  const flagged = { ...normal, tags: [...normal.tags, ['L', 'shirasu.flag'], ['l', 'channel-only', 'shirasu.flag']] };
+  const repeat = copy(flagged);
+  assert.equal(isChannelOnly(repeat.tags), true);
+  assert.equal(isPost(repeat, CHANNEL_ID), true);
+  assert.equal(isPost(repeat, null), false);
+  assert.equal(parse(repeat).training, false);
+  assert.equal(isPost(copy(flagged, 'cd'.repeat(32)), CHANNEL_ID), false);
+  assert.equal(isChannelOnly([['l', 'channel-only', 'other'], ['t', 'channel-only']]), false);
 });
 
 // ---- status -----------------------------------------------------------------------
