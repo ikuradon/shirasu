@@ -117,7 +117,9 @@ def marine_plan(reports, previous=()):
     """Plan the current issuance, compared with ``previous`` when given.
 
     ``reports`` are one issuance's telegrams; ``previous`` are the previous
-    issuance's, which v7 uses for the comparison only.
+    issuance's, which v7 uses for the comparison only. A previous issuance
+    that is not a valid, older one of the same kind (an unknown area or
+    warning, for example) is not compared: it never changes the current map.
     """
     reports = _reports(reports, dcr.Marine)
     regions = _received(reports)
@@ -125,15 +127,18 @@ def marine_plan(reports, previous=()):
     fills = {member: _strongest(warnings) for member, warnings in members.items()}
     previous_time, previous_members, before = None, {}, {}
     if previous:
-        previous = _reports(previous, dcr.Marine)
-        if (
-            previous[0].report_classification_no != reports[0].report_classification_no
-            or previous[0].report_time >= reports[0].report_time
-        ):
-            raise ValueError('Mixed or cancelled regional announcement')
-        previous_time = previous[0].report_time
-        before = _received(previous)
-        previous_members = _members(before)
+        try:
+            previous = _reports(previous, dcr.Marine)
+            if (
+                previous[0].report_classification_no != reports[0].report_classification_no
+                or previous[0].report_time >= reports[0].report_time
+            ):
+                raise ValueError('Mixed or cancelled regional announcement')
+            before = _received(previous)
+            previous_members = _members(before)
+            previous_time = previous[0].report_time
+        except ValueError:
+            previous_time, previous_members, before = None, {}, {}
 
     def warned(warnings):
         return {warning for warning in warnings if warning != RELEASE}

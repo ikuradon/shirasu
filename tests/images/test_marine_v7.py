@@ -26,6 +26,7 @@ if HAS_RENDERER:
     from image_service import render_preview as v5
     from image_service import render_v6 as v6
     from image_service import render_v7 as v7
+    from image_service.preview_diagnostics import Decision
     from tools.preview.gallery_catalog import load_cases
 
 
@@ -185,7 +186,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan.entries[0].warning, 31)
 
     def test_unknown_areas_are_refused_as_in_v6(self):
-        for pairs in ([(10000, 20)],):
+        # Area 10000 and codes outside azarashi's tables (area 16383, warning 5), alone or beside valid pairs.
+        for pairs in ([(10000, 20)], [(16383, 20)], [(2010, 5)], [(2010, 20), (10000, 20)], [(2010, 20), (2020, 5)]):
             with self.subTest(pairs=pairs), self.assertRaisesRegex(ValueError, 'Unknown marine area or warning'):
                 self.plan(pairs)
 
@@ -213,14 +215,20 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(plan.dropped or plan.new_areas)
         self.assertEqual([(entry.code, entry.warning, entry.new) for entry in plan.entries], [(3100, 0, False)])
 
-    def test_the_previous_issuance_must_be_older_and_of_the_same_kind(self):
-        current = decode(issuance([(2010, 20)]))
-        for previous in (
-            issuance([(2010, 20)], hour=23, minute=59, classification=7),
-            issuance([(2010, 20)], hour=23, minute=59),
+    def test_an_invalid_previous_issuance_is_not_compared(self):
+        current = decode(issuance([(2010, 20), (3110, 11)]))
+        alone = kinds.marine_plan(current)
+        for name, previous in (
+            ('unknown warning', issuance([(2010, 20), (2020, 5)], hour=2, minute=35)),
+            ('area 10000', issuance([(10000, 20), (1010, 21)], hour=2, minute=35)),
+            ('unknown area', issuance([(16383, 20)], hour=2, minute=35)),
+            ('training', issuance([(1010, 20)], hour=2, minute=35, classification=7)),
+            ('not older', issuance([(1010, 20)], hour=23, minute=59)),
         ):
-            with self.subTest(previous=previous), self.assertRaises(ValueError):
-                kinds.marine_plan(current, decode(previous))
+            with self.subTest(previous=name):
+                plan = kinds.marine_plan(current, decode(previous))
+                self.assertFalse(plan.compared)
+                self.assertEqual(plan, alone)
 
 
 @unittest.skipUnless(HAS_RENDERER, 'image dependencies are not installed')
@@ -373,6 +381,15 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(result.decision.mode, 'map')
         self.assertEqual([reason.code for reason in result.decision.reasons], ['layout_unavailable'])
         self.assertEqual([len(call.args[2]) for call in draw.call_args_list], [2, 0])
+
+    def test_an_invalid_previous_issuance_leaves_the_current_map_without_a_difference(self):
+        for previous in ([(2010, 20), (2020, 5)], [(10000, 20)]):
+            with self.subTest(previous=previous):
+                current = issuance([(2010, 20), (3110, 11)])
+                result = v7.render(current + issuance(previous, hour=2, minute=35))
+                self.assertEqual(result.decision, Decision('map'))
+                # The same image as without the previous telegrams.
+                self.assertEqual(result.png, v7.render(current).png)
 
     def test_a_wide_code_with_a_differently_coloured_member_is_a_map_in_v7_only(self):
         records = issuance([(3100, 0), (3110, 11)])
