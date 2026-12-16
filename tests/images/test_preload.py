@@ -17,6 +17,7 @@ ALL = (
     'image_service.render_v4',
     'image_service.render_preview',
     'image_service.render_v6',
+    'image_service.render_v7',
 )
 # Cached functions that are not whole-asset loaders: checksum checks (cheap,
 # and /healthz calls them) and per-region polygons derived from a catalogue.

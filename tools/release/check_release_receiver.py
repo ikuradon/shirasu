@@ -383,6 +383,8 @@ async def run_checks(modules, manifest):
     require(publisher(modules, candidate).supports_nankai_topic is True, 'candidate topic capability disabled')
     # v6 is v5 with the logo: the same topic images, selected by SHIRASU_IMAGE_VERSION.
     require(publisher(modules, 'v6').supports_nankai_topic is True, 'v6 topic capability disabled')
+    # v7 changes marine images only, so it keeps the topic images too.
+    require(publisher(modules, 'v7').supports_nankai_topic is True, 'v7 topic capability disabled')
     require(
         all(publisher(modules, version).supports_nankai_topic is False for version in ('v1', 'v2', 'v3', 'v4')),
         'a published generation enabled a Nankai topic',

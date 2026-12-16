@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare and verify an isolated image/receiver release candidate.
 
-Only the emitted artifacts register v5 and v6. The checkout and the normal
+Only the emitted artifacts register v5, v6 and v7. The checkout and the normal
 image package retain v1-v4. The manifest identifies the complete snapshot that must
 be tested and, if approved for release, promoted without rebuilding it from a
 later working tree. Its hash is an integrity identifier, not a signature.
@@ -42,6 +42,8 @@ from tools.release.layout import (
     SCHEMA6_RECEIVER_FILES,
     SCHEMA7_IMAGE_FILES,
     SCHEMA7_RECEIVER_FILES,
+    SCHEMA8_IMAGE_FILES,
+    SCHEMA8_RECEIVER_FILES,
     profile_path,
 )
 
@@ -49,8 +51,8 @@ from tools.release.layout import (
 CANDIDATE_VERSION = 'v5'
 ROLLBACK_VERSION = 'v4'
 MANIFEST_NAME = 'candidate-manifest.json'
-MANIFEST_SCHEMA = 8
-SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, 5, 6, 7, MANIFEST_SCHEMA)
+MANIFEST_SCHEMA = 9
+SUPPORTED_MANIFEST_SCHEMAS = (1, 2, 3, 4, 5, 6, 7, 8, MANIFEST_SCHEMA)
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
@@ -89,10 +91,11 @@ CANDIDATE_PROFILE = '''"""Frozen release-candidate profile; generated only in is
 
 RENDERERS = {'v1': 'image_service.render', 'v2': 'image_service.render_v2',
              'v3': 'image_service.render_v3', 'v4': 'image_service.render_v4',
-             'v5': 'image_service.render_preview', 'v6': 'image_service.render_v6'}
+             'v5': 'image_service.render_preview', 'v6': 'image_service.render_v6',
+             'v7': 'image_service.render_v7'}
 SUPPORTED_VERSIONS = tuple(RENDERERS)
-NANKAI_TOPIC_VERSIONS = ('v5', 'v6')
-WEBP_VERSIONS = ('v5', 'v6')
+NANKAI_TOPIC_VERSIONS = ('v5', 'v6', 'v7')
+WEBP_VERSIONS = ('v5', 'v6', 'v7')
 CANDIDATE_VERSION = 'v5'
 '''
 # The profile of every published release up to schema 5 (images-v5-r8), kept
@@ -108,7 +111,7 @@ WEBP_VERSIONS = ('v5',)
 CANDIDATE_VERSION = 'v5'
 '''
 
-# The profile of images-v5-r9 (schema 6), kept byte for byte.
+# The profile of images-v5-r9 to r11 (schemas 6 to 8), kept byte for byte.
 SCHEMA6_PROFILE = '''"""Frozen release-candidate profile; generated only in isolated artifacts."""
 
 RENDERERS = {'v1': 'image_service.render', 'v2': 'image_service.render_v2',
@@ -125,8 +128,8 @@ def candidate_profile(schema_version):
     """The generation profile a bundle of this manifest schema carries."""
     if schema_version <= 5:
         return SCHEMA5_PROFILE
-    # images-v5-r10 (schema 7) carried the schema 6 profile unchanged.
-    return SCHEMA6_PROFILE if schema_version in (6, 7) else CANDIDATE_PROFILE
+    # images-v5-r10 (schema 7) and r11 (schema 8) carried the schema 6 profile unchanged.
+    return SCHEMA6_PROFILE if schema_version in (6, 7, 8) else CANDIDATE_PROFILE
 
 
 def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
@@ -156,6 +159,9 @@ def _names(*, legacy=False, schema_version=MANIFEST_SCHEMA):
     elif schema_version == 7:
         image_names = SCHEMA7_IMAGE_FILES
         receiver_names = SCHEMA7_RECEIVER_FILES
+    elif schema_version == 8:
+        image_names = SCHEMA8_IMAGE_FILES
+        receiver_names = SCHEMA8_RECEIVER_FILES
     return {*(f'images/{name}' for name in image_names), *(f'receiver/{name}' for name in receiver_names)}
 
 

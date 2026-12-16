@@ -63,6 +63,8 @@ def event_details(modules, event, text, entries, publisher):
 
 
 V6_RECEIVER_CASE = 'nankai-advisory'
+# The one report type v7 draws itself.
+V7_RECEIVER_CASE = 'marine'
 
 
 def _case(slug):
@@ -79,7 +81,7 @@ def check_receiver(bundle, output):
     require(not output.resolve().is_relative_to(bundle), 'output must be outside the fixed bundle')
     manifest = verify_bundle(bundle)
     modules = receiver.runtime_modules(bundle)
-    require(modules['image_versions'].WEBP_VERSIONS == ('v5', 'v6'), 'candidate WebP capability differs')
+    require(modules['image_versions'].WEBP_VERSIONS == ('v5', 'v6', 'v7'), 'candidate WebP capability differs')
     base_transport = receiver.LocalTransport
 
     class Transport(base_transport):
@@ -98,7 +100,7 @@ def check_receiver(bundle, output):
                 'SHIRASU_IMAGE_KEY_ID': KEY_ID,
                 'SHIRASU_IMAGE_SIGNING_KEY': KEY.hex(),
                 'SHIRASU_IMAGE_VERSION': version,
-                'SHIRASU_IMAGE_ENCODING': 'w1' if version in ('v5', 'v6') else 'png',
+                'SHIRASU_IMAGE_ENCODING': 'w1' if version in ('v5', 'v6', 'v7') else 'png',
             }
         )
 
@@ -112,13 +114,19 @@ def check_receiver(bundle, output):
         # The switch to v6: the receiver itself, configured with v6 and w1, posts
         # the Nankai advisory; the images phase fetches its signed URL over HTTP.
         v6_posts = asyncio.run(receiver.replay_case(modules, _case(V6_RECEIVER_CASE), 'v6'))
+        v7_posts = asyncio.run(receiver.replay_case(modules, _case(V7_RECEIVER_CASE), 'v7'))
     require(
         any(row['url'] for row in v6_posts)
         and all(row['url'] is None or ('/v6/' in row['url'] and row['url'].endswith('.w1.webp')) for row in v6_posts),
         'receiver configured with v6 and w1 did not post v6 WebP URLs',
     )
+    require(
+        any(row['url'] for row in v7_posts)
+        and all(row['url'] is None or ('/v7/' in row['url'] and row['url'].endswith('.w1.webp')) for row in v7_posts),
+        'receiver configured with v7 and w1 did not post v7 WebP URLs',
+    )
     require(verify_bundle(bundle) == manifest, 'candidate changed during receiver verification')
-    result.update(mode='webp-receiver', encoding='w1', v6_posts=v6_posts)
+    result.update(mode='webp-receiver', encoding='w1', v6_posts=v6_posts, v7_posts=v7_posts)
     result['checks']['real_nostr_mime'] = True
     output.parent.mkdir(parents=True, exist_ok=True)
     images._write_output(output, result)
@@ -432,6 +440,60 @@ def _v6_receiver_posts(exported, baseline, protocol, request, approved_png, fold
     return result
 
 
+def _v7_image(protocol, request, records, v6_response, folder, name):
+    """Fetch the v7 WebP of a v6-checked input: v6's bytes, or for marine the pixels of v7's PNG."""
+    path = protocol.make_path(records, KEY_ID, KEY, version='v7', encoding='w1')
+    response = request(path, accept='image/png')
+    changed = response['body'] != v6_response['body']
+    if changed:
+        reference = request(protocol.make_path(records, KEY_ID, KEY, version='v7'))
+        require(reference['status'] == '200 OK', 'signed v7 PNG did not return HTTP 200')
+        details = webp_response(response, reference['body'])
+        (folder / name).write_bytes(response['body'])
+    else:
+        require(response['status'] == '200 OK', 'signed v7 WebP did not return HTTP 200')
+        data = response['body']
+        details = {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data), 'mime': 'image/webp'}
+        require(response['headers'].get('etag') == '"' + details['sha256'] + '"', 'v7 WebP ETag differs')
+        name = 'v6-' + name.removeprefix('v7-')
+    details.update(path=folder.name + '/' + name, url=ORIGIN + path, changed=changed)
+    return details
+
+
+def _v7_receiver_posts(exported, baseline, protocol, request, folder, machine):
+    """Fetch the receiver's own v7 posts: approved text and ALT, and the pixels of v7's PNG."""
+    approved = {
+        (case['slug'], number): post
+        for case in baseline.manifest['cases']
+        for number, post in enumerate(case['posts'], 1)
+    }
+    rows = exported.get('v7_posts')
+    require(isinstance(rows, list) and rows, 'receiver export has no v7 posts')
+    result = []
+    for row in rows:
+        require(row.get('case') == V7_RECEIVER_CASE, 'unexpected v7 receiver post')
+        expected = approved[(row['case'], row['number'])]
+        records = images._entries(row.get('records'))
+        entries = tuple(records[index] for index in row['image_record_indexes'])
+        require(row['text'] == expected['text'], 'v7 post text differs from the approved post')
+        path = attachment(
+            row, protocol, entries=entries, machine=machine, text=expected['text'], version='v7', encoding='w1'
+        )
+        details = None
+        if path:
+            require(row['alt'] == expected['images']['preview']['alt'], 'v7 post ALT differs')
+            print(f'HTTP WebP v7 post {row["case"]} / {row["number"]}', flush=True)
+            response = request(path, accept='image/png')
+            reference = request(protocol.make_path(entries, KEY_ID, KEY, version='v7'))
+            require(reference['status'] == '200 OK', 'signed v7 PNG did not return HTTP 200')
+            details = webp_response(response, reference['body'])
+            filename = f'v7-post-{row["case"]}-{row["number"]:02d}.webp'
+            (folder / filename).write_bytes(response['body'])
+            details.update(path=folder.name + '/' + filename, url=ORIGIN + path)
+        result.append({'case': row['case'], 'number': row['number'], 'event_id': row['event']['id'], 'image': details})
+    return result
+
+
 def check_images(bundle, events, gallery, output, *, all_v6=False):
     from tools.preview.gallery_compare import load_baseline
     from tools.release.prepare_release_candidate import verify_bundle
@@ -448,7 +510,7 @@ def check_images(bundle, events, gallery, output, *, all_v6=False):
         exported.get('mode') == 'webp-receiver' and exported.get('encoding') == 'w1', 'expected WebP receiver export'
     )
     protocol, app = images._runtime(bundle / 'images', candidate=True)
-    require(protocol.WEBP_VERSIONS == ('v5', 'v6'), 'WebP capability differs')
+    require(protocol.WEBP_VERSIONS == ('v5', 'v6', 'v7'), 'WebP capability differs')
     baseline = load_baseline(gallery)
     gallery_hash = hashlib.sha256((Path(gallery) / 'manifest.json').read_bytes()).hexdigest()
     machine = images.export_machine_tags(exported, manifest)
@@ -462,6 +524,7 @@ def check_images(bundle, events, gallery, output, *, all_v6=False):
     output.parent.mkdir(parents=True, exist_ok=True)
     folder.mkdir()
     rendered, corpus, omitted, transition_results, v6_corpus, approved_png = {}, [], [], [], [], {}
+    v7_corpus = []
     with images._test_keys(), local_http(app) as request:
         health = request('/healthz')
         require(health['status'] == '200 OK' and health['body'] == b'ok\n', 'candidate health failed')
@@ -490,6 +553,10 @@ def check_images(bundle, events, gallery, output, *, all_v6=False):
             (folder / filename).write_bytes(v6_response['body'])
             v6_details.update(path=folder.name + '/' + filename, url=ORIGIN + v6_path, png_sha256=row['png_sha256'])
             v6_corpus.append({'id': row['id'], 'cases': sorted(cases), **v6_details})
+            print('HTTP WebP v7 ' + row['id'], flush=True)
+            filename = 'v7-' + row['id'] + '.webp'
+            v7_details = _v7_image(protocol, request, row['records'], v6_response, folder, filename)
+            v7_corpus.append({'id': row['id'], 'cases': sorted(cases), **v7_details})
         post_results = []
         for row, path in posts:
             require(path is None or path in rendered, 'real post URL has no verified HTTP image')
@@ -516,12 +583,14 @@ def check_images(bundle, events, gallery, output, *, all_v6=False):
                 {'label': row['label'], 'event_id': row['event']['id'], 'url': row['url'], 'image': rendered.get(path)}
             )
         v6_posts = _v6_receiver_posts(exported, baseline, protocol, request, approved_png, folder, machine)
+        v7_posts = _v7_receiver_posts(exported, baseline, protocol, request, folder, machine)
         representative = next(path for row, path in posts if row['case'] == 'nankai-advisory')
         contract = request_contract(request, representative, rendered[representative])
     require(
         any(row['moved'] and images.V6_MOVED_CASES.intersection(row['cases']) for row in v6_corpus),
         'v6 WebP check lacks a cancellation over a map',
     )
+    images.marine_only([case for row in v7_corpus if row['changed'] for case in row['cases']])
     images._runtime_origins(bundle / 'images')
     require(verify_bundle(bundle) == manifest, 'candidate changed during HTTP verification')
     result = {
@@ -544,6 +613,8 @@ def check_images(bundle, events, gallery, output, *, all_v6=False):
         'v6_scope': 'all' if all_v6 else 'sample',
         'v6_corpus': v6_corpus,
         'v6_receiver_posts': v6_posts,
+        'v7_corpus': v7_corpus,
+        'v7_receiver_posts': v7_posts,
         'checks': {
             'real_loopback_http': True,
             'fixed_candidate': True,
@@ -553,6 +624,8 @@ def check_images(bundle, events, gallery, output, *, all_v6=False):
             'rgba_pixels_exact': True,
             'v6_logo_only': True,
             'v6_receiver_w1': True,
+            'v7_changes_marine_only': True,
+            'v7_receiver_w1': True,
             **contract,
         },
         'scope': 'Real Service/Nostr export and loopback HTTP; no deployment/CDN/TLS or external relay traffic.',

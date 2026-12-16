@@ -1,6 +1,6 @@
 """Image v7: marine warnings coloured by kind, compared with the previous issuance.
 
-v7 is not a published version (shirasu/images/versions.py lists v1-v4), so
+shirasu/images/versions.py lists only v1-v4 (release profiles add v5-v7), so
 these tests call render_v7 directly.
 """
 
