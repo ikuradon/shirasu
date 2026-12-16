@@ -141,8 +141,11 @@ def _check_signature(row):
 
 def _check_threads(connection):
     """Check the reply targets (post_threads); a backup made before they existed has none."""
-    if not connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'post_threads'").fetchone():
+    kind = connection.execute("SELECT type FROM sqlite_master WHERE name = 'post_threads'").fetchone()
+    if kind is None:
         return
+    if kind['type'] != 'table':
+        raise ValueError('状態DBのテーブル構造が不正です')
     columns = connection.execute('PRAGMA table_info(post_threads)').fetchall()
     if not {'identity', 'thread_key', 'event_id', 'outbox_key', 'created_at'}.issubset(
         {row['name'] for row in columns}

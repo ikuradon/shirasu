@@ -628,6 +628,16 @@ class RestartAndBackupTests(FollowUpCase):
         self.start(second)
         self.assertEqual(self.records(), {})
 
+    def test_a_backup_whose_post_threads_is_not_a_table_is_refused(self):
+        with self.outbox.connection:
+            self.outbox.connection.execute('DROP TABLE post_threads')
+            self.outbox.connection.execute(
+                "CREATE VIEW post_threads AS SELECT '' AS identity, '' AS thread_key, '' AS event_id, "
+                "'' AS outbox_key, 0 AS created_at WHERE 0"
+            )
+        with self.assertRaisesRegex(ValueError, 'テーブル構造'):
+            create_backup(self.path, self.directory / 'view.sqlite3')
+
     def test_a_backup_with_a_damaged_record_is_refused(self):
         self.post(weather())
         for column, value in (('event_id', 'x'), ('outbox_key', ''), ('thread_key', ''), ('created_at', 'soon')):
