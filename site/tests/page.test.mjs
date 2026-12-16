@@ -163,6 +163,21 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
+  test('during a time-lapse the fold holds only the warnings played so far', async () => {
+    // The sample's four marine posts: two early in the period, two near its end.
+    const page = await open('&type=海上警報', { ready: `!!document.querySelector('#cards .fold')` });
+    await page.eval(`document.querySelector('[data-speed="4"]').click(); document.querySelector('#play').click()`);
+    await page.until(`/（[23]\\/4件）/.test(document.querySelector('#period-label').textContent)`);
+    await page.eval(`document.querySelector('#play').click()`);    // pause
+    const shown = Number((await page.eval(text('#period-label'))).match(/（(\d)\/4件）/)[1]);
+    await page.until(`${foldTitle} === '定時の海上警報 ${shown} 件'`);
+    await page.eval(`document.querySelector('#cards [data-fold="real"]').click()`);
+    assert.equal(await page.eval(cards), shown);
+    await page.eval(`document.querySelector('#play-stop').click()`);
+    await page.until(`${foldTitle} === '定時の海上警報 4 件'`);
+    await page.close();
+  });
+
   test('a shared link opens the same view and drops what does not parse', async () => {
     const page = await open('&period=6h&type=地震,津波,bogus&training=maybe&area=eew%3A46');
     assert.equal(await page.eval(attr('[data-preset="6"]', 'aria-pressed')), 'true');
