@@ -123,7 +123,8 @@ CREATE TABLE IF NOT EXISTS post_threads (
 
 ### 1.5 実装の場所
 
-- `shirasu/threads.py`（新規）: 続報の判定（F1〜F6 の `follow_up_key(...)`）、元の投稿として記録する鍵（`original_keys(...)`）、タグの組み立て。電文の値だけから決め、表示用のハッシュタグからは決めない。
+- `shirasu/reports/tags.py`（電文の値を読む既存の場所）: 続報の判定（F1〜F6 の鍵）と、元の投稿として記録する鍵。電文の値だけから決め、表示用のハッシュタグからは決めない。
+  （新しいモジュールは配布物の一覧（release manifest）の版上げが要るため作らない。）
 - `shirasu/outbox.py`: `post_threads` の作成・記録・検索・消去（`*_in_transaction` の決まりに従う）。
 - `shirasu/service.py`: kind 1 を署名する前に元の投稿を引いてタグを足す（`Nostr.build_event` に `reply_to` を足す）。`build_channel_event` は NIP-10 の `e`・`p` を除く。
   `Settings` に `SHIRASU_FOLLOW_UP_REPLIES`（`--check-settings`・`settings_fingerprint` にも出す）。リレーのヒント（`Settings.channel_relay`）を `Service` に渡す（チャンネル未設定でも使う）。
