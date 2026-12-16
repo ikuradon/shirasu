@@ -139,6 +139,32 @@ def _check_signature(row):
         raise ValueError('保存された署名イベントの署名・ID・投稿アカウントが一致しません')
 
 
+def _check_threads(connection):
+    """Check the reply targets (post_threads); a backup made before they existed has none."""
+    kind = connection.execute("SELECT type FROM sqlite_master WHERE name = 'post_threads'").fetchone()
+    if kind is None:
+        return
+    if kind['type'] != 'table':
+        raise ValueError('状態DBのテーブル構造が不正です')
+    columns = connection.execute('PRAGMA table_info(post_threads)').fetchall()
+    expected = {'identity', 'thread_key', 'event_id', 'outbox_key', 'created_at', 'recorded_at'}
+    if not expected.issubset({row['name'] for row in columns}):
+        raise ValueError('状態DBに必要な列がありません')
+    if tuple(row['name'] for row in sorted(columns, key=lambda row: row['pk']) if row['pk']) != (
+        'identity',
+        'thread_key',
+    ):
+        raise ValueError('状態DBの主キーが不正です')
+    for row in connection.execute('SELECT * FROM post_threads'):
+        _identity(row['identity'])
+        if not isinstance(row['event_id'], str) or re.fullmatch('[0-9a-f]{64}', row['event_id']) is None:
+            raise ValueError('保存された返信先のイベントIDが不正です')
+        if any(not isinstance(row[name], str) or not row[name] for name in ('thread_key', 'outbox_key')):
+            raise ValueError('保存された返信先のキーが不正です')
+        for name in ('created_at', 'recorded_at'):
+            _finite(row[name], '返信先の日時')
+
+
 def _count_events(connection, account):
     total = dict.fromkeys(STATES, 0)
     for row in connection.execute('SELECT * FROM events'):
@@ -183,6 +209,7 @@ def verify_backup(path):
         validate_typhoon_storage(connection)
         validate_marine_storage(connection)
         validate_nankai_storage(connection)
+        _check_threads(connection)
         created_at = _created_at(connection)
         identity = _identity(identity)
         accounts: dict[str, dict] = {}

@@ -206,7 +206,8 @@ Docker secret のファイル（[`secrets/`](../secrets/README.md)と`compose.se
 | `MAX_PENDING` | `SHIRASU_MAX_PENDING` | 1000 |
 | （新設） | `SHIRASU_STATUS_EVENT`（`1`で[稼働状況の公開](#稼働状況の公開kind-30078)を有効にする） | 無効 |
 | （新設） | `SHIRASU_CHANNEL_ID`（[チャンネル](#チャンネルnip-28)のkind 40のID。空ならkind 1だけ） | 空 |
-| （新設） | `SHIRASU_CHANNEL_RELAY`（サイトが読むリレー。`e`タグと作成の確認に使う） | `SHIRASU_RELAY_URLS`の最初の公開できるURL |
+| （新設） | `SHIRASU_CHANNEL_RELAY`（サイトが読むリレー。`e`タグと作成の確認に使う） | `SHIRASU_RELAY_URLS`の最初の公開できるURL（チャンネル未設定時の[返信](#続報の返信)では空） |
+| （新設） | `SHIRASU_FOLLOW_UP_REPLIES`（[続報の返信](#続報の返信)。`0`で無効） | 有効 |
 | （環境変数のまま） | `SHIRASU_IMAGE_SIGNING_KEY`（秘密。`/run/secrets/shirasu_image_signing_key`か`SHIRASU_IMAGE_SIGNING_KEY_FILE`でも渡せる） | 空（画像なし） |
 
 画像・待ち時間・パス・バックアップの環境変数（`SHIRASU_IMAGE_*`、`SHIRASU_*_WAIT_SECONDS`など）は今までどおりです。
@@ -496,6 +497,23 @@ docker compose exec -T shirasu python -m shirasu --create-channel             # 
 wss://yabu.me の書き込みの方針は、kind 1と30078を日本のIPから受け付けると確認済みです。kind 40・41・42も同じく通るはずですが、
 許可リストには入っていません。作成の前に、kind 40・41・42を許可リストに入れてもらうか、受け付けられることを管理者に確かめてください。
 kind 42が拒否されてもkind 1の配送は止まりませんが、訓練はどこにも出なくなります（`channel_rejected_events`）。
+
+## 続報の返信
+
+追加・更新・解除などの続報は、元の投稿が記録されているとき、その返信にします（対象は[仕様](specification.md#続報の返信)）。
+
+| 通報 | kind 1 | チャンネル（kind 42） |
+| --- | --- | --- |
+| 最初の投稿 | トップレベル | 写し |
+| 続報（元が分かる） | 返信 | 写し（返信のタグなし） |
+| テスト・訓練（チャンネル設定時） | 出さない | 写しだけ |
+
+- 返信の`e`タグのリレーは公開されます。チャンネル設定時はチャンネルと同じリレー、未設定時は`SHIRASU_CHANNEL_RELAY`を設定したときだけその値で、設定がなければ空です（`SHIRASU_RELAY_URLS`からは選びません）。
+- 元の投稿は状態DBの表`post_threads`に7日間残ります。再起動や重複抑制（24時間）の後の解除も返信になります。
+- バックアップはこの表を含み、検証します。表のない古いバックアップもそのまま使えます。
+- `--status`の「返信にできず投稿」（メトリクスの`shirasu_thread_failures_total`）は、返信先を調べられずトップレベルで出した数です。
+- 戻すとき: `SHIRASU_FOLLOW_UP_REPLIES=0`で作り直すと、新しい続報はトップレベルに戻ります（署名済みの返信は変わりません）。
+  旧版へ戻しても`post_threads`は使われないだけで、消す必要はありません。
 
 ## 稼働状況の公開（kind 30078）
 

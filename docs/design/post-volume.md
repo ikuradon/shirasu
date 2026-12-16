@@ -1,7 +1,7 @@
 # 設計案: ホームのタイムラインに出る投稿を減らす（続報は返信、海上警報は案を選ぶ）
 
 状態: 2026-12-17 オーナーの依頼「フォロワーのホームが通報で埋まる」への計画。
-**C（続報を返信にする）はこの設計で実装する**。**A（海上警報を変わったときだけ kind 1 に出す）は保留**:
+**C（続報を返信にする）は実装済み**。**A（海上警報を変わったときだけ kind 1 に出す）は保留**:
 実データでは定時の発表がほぼ毎回変わるため、依頼どおりの規則では減らない（[2章](#2-海上警報a保留オーナーが規則を選ぶ)）。規則はオーナーが選ぶ。
 
 ## 0. 現状（2026-12-10〜12-17 の7日、wss://yabu.me にあるボットの kind 1）
@@ -60,6 +60,7 @@ kind・本文・ハッシュタグ・画像・機械タグ（NIP-32 `shirasu.*`�
 返信として出した投稿も、自分の「もっとも新しいもの」の鍵（F2 の海域・F5・F6）を**スレッドの root の ID** で記録する。
 また発表の最初の投稿が F2 の返信なら、組の鍵（F1）も root の ID で記録する（以後の【追加】は同じスレッドへ）。
 このとき `event_id`・`outbox_key`・`created_at` は**root の記録の値をそのまま写す**（返信自身の値は使わない。7日の期限は root から数え、root が拒否・期限切れになれば一緒に消える）。
+「もっとも新しいもの」は、その鍵を記録した投稿の新しさ（`recorded_at`。返信なら返信の時刻）で比べ、返信先はその記録の root。
 1つの投稿が F1 と F2 の両方に当たる（すべて解除の【追加】）ときは F1 を使い、F1 の記録が無ければ F2 を試す（それも無ければトップレベル）。
 海上の鍵（F1 の組・F2 の海域）は、その投稿が**実際に載せる組**（`batch.pairs`・`alone_pairs`）から作る（電文の全部の組ではない）。
 文字だけに切り替えて出す場合（要約の画像の失敗、`_report_event` の整形の失敗）も同じ返信のタグを付ける（タグは1か所で作り、その投稿のすべての `build_event` に渡す）。
@@ -89,7 +90,7 @@ kind 1 の続報に、先頭へ次を足します（直接の返信なので NIP
 ["p", "<ボットの公開鍵>"]
 ```
 
-- リレーのヒントは `SHIRASU_CHANNEL_RELAY` と同じ値（`channel_relay_from_settings`。公開できる URL か空文字）。
+- リレーのヒントは、チャンネル設定時はチャンネルと同じリレー、未設定時は `SHIRASU_CHANNEL_RELAY` を明示したときだけその値、なければ空文字（`reply_relay_from_settings`）。チャンネルがないとき `SHIRASU_RELAY_URLS` からは選ばない（非公開のリレーを公開しないため）。
 - 本文に `nostr:` の参照は足しません（本文は今のまま）。
 - ほかのタグ（`t`、`imeta`、`L`/`l`、`area`、`qzqsm` など）の値と順序は変えません。
 
@@ -104,7 +105,8 @@ CREATE TABLE IF NOT EXISTS post_threads (
     thread_key TEXT NOT NULL,   -- 例: marine-group:<group_key>、weather:<区分>:<区域>:<細分>
     event_id TEXT NOT NULL,     -- 元の kind 1 の ID
     outbox_key TEXT NOT NULL,   -- その outbox の行のキー
-    created_at REAL NOT NULL,
+    created_at REAL NOT NULL,    -- root の時刻（7日の期限）
+    recorded_at REAL NOT NULL,   -- この鍵を記録した投稿の時刻（「もっとも新しいもの」の順位だけに使う）
     PRIMARY KEY (identity, thread_key)
 )
 ```
@@ -127,7 +129,7 @@ CREATE TABLE IF NOT EXISTS post_threads (
   （新しいモジュールは配布物の一覧（release manifest）の版上げが要るため作らない。）
 - `shirasu/outbox.py`: `post_threads` の作成・記録・検索・消去（`*_in_transaction` の決まりに従う）。
 - `shirasu/service.py`: kind 1 を署名する前に元の投稿を引いてタグを足す（`Nostr.build_event` に `reply_to` を足す）。`build_channel_event` は NIP-10 の `e`・`p` を除く。
-  `Settings` に `SHIRASU_FOLLOW_UP_REPLIES`（`--check-settings`・`settings_fingerprint` にも出す）。リレーのヒント（`Settings.channel_relay`）を `Service` に渡す（チャンネル未設定でも使う）。
+  `Settings` に `SHIRASU_FOLLOW_UP_REPLIES`（`--check-settings`・`settings_fingerprint` にも出す）。リレーのヒント（`Settings.reply_relay`、1.3）を `Service` に渡す。
 - `shirasu/reports/marine.py`・`typhoon.py`・`nankai.py`: `complete` が記録する鍵を受け取り、kind 1 を入れたのと同じトランザクションで記録する。
 - `compose.yaml`・`.env.example`: `SHIRASU_FOLLOW_UP_REPLIES` を渡す・書く（compose は環境変数を1つずつ渡しているため）。
 - サイト（`site/`）: 変更なし（kind 1 はすべて表示、kind 42 で `reply` のあるものは表示しない今の規則のまま）。

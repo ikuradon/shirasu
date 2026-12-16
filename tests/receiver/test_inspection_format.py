@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 import unittest
 
-from shirasu.inspection import _clip, _width, format_backup, format_history
+from shirasu.inspection import _clip, _width, format_backup, format_history, format_status
 
 
 CREATED = datetime(2026, 11, 8, 3, 4, 5, tzinfo=UTC).timestamp()
@@ -22,6 +22,20 @@ def summary(**values):
     }
     result.update(values)
     return result
+
+
+class StatusFormatTests(unittest.TestCase):
+    def test_status_lists_the_follow_ups_posted_without_their_thread(self):
+        status = {
+            'status': {'thread_failures': 3},
+            'status_updated_at': {},
+            'counts': dict.fromkeys(('pending', 'sent', 'expired'), 0),
+            'oldest_pending_age_seconds': None,
+            'expired_total': 0,
+            'identity': 'a' * 64,
+        }
+        rows = [line.split() for line in format_status(status, now=CREATED).splitlines()]
+        self.assertIn(['返信にできず投稿', '3件'], rows)
 
 
 class BackupFormatTests(unittest.TestCase):
