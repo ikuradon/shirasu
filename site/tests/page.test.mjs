@@ -336,12 +336,14 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.until(`${has(only.id)} && document.querySelector('#cards [data-id="${only.id}"] .tag-channel')`);
     const count = await page.eval(cards);
     await page.eval(`document.querySelector('#cards [data-id="${only.id}"]').click()`);
+    await page.eval(`document.querySelector('#detail [data-act="body"]').focus()`);
     await add(post);
     // The old card takes the new id at once and is rebuilt, without the mark, in the next frame.
     await page.until(`${has(post.id)} && !${has(only.id)} && !document.querySelector('#cards [data-id="${post.id}"] .tag-channel')`);
     assert.equal(await page.eval(cards), count);
     assert.equal(await page.eval(`document.querySelector('#now [data-id="${post.id}"]') !== null`), true);
     assert.equal(await page.eval(`document.querySelector('#detail').open`), true);
+    assert.equal(await page.eval(`document.activeElement === document.querySelector('#detail [data-act="body"]')`), true);
     assert.equal(await page.eval(`document.querySelector('#detail .detail-actions [data-copy^="http"]').dataset.copy.endsWith('?e=${nevent(post.id, 'wss://yabu.me', BOT)}')`), true);
     assert.deepEqual(page.errors, []);
     await page.close();

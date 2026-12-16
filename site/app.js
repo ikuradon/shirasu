@@ -825,19 +825,19 @@ function renderStats() {
 function reportLinks(r) {
   const ne = neventOf(r);
   const page = `${location.origin}${location.pathname}?e=${ne}`;
-  return `<a class="btn" href="${WEB}/${ne}" target="_blank" rel="noopener noreferrer">Nostr で開く</a>
-    <a class="btn" href="nostr:${ne}">アプリで開く</a>
-    <a class="btn" href="https://njump.me/${ne}" target="_blank" rel="noopener noreferrer">njump で開く</a>
-    <button class="btn" type="button" data-copy="${esc(r.body)}">本文をコピー</button>
-    ${r.nmea.length ? `<button class="btn" type="button" data-copy="${esc(r.nmea.join('\n'))}">NMEA をコピー</button>` : ''}
-    <button class="btn ghost" type="button" data-copy="${esc(page)}">このページのリンクをコピー</button>`;
+  return `<a class="btn" data-act="web" href="${WEB}/${ne}" target="_blank" rel="noopener noreferrer">Nostr で開く</a>
+    <a class="btn" data-act="app" href="nostr:${ne}">アプリで開く</a>
+    <a class="btn" data-act="njump" href="https://njump.me/${ne}" target="_blank" rel="noopener noreferrer">njump で開く</a>
+    <button class="btn" type="button" data-act="body" data-copy="${esc(r.body)}">本文をコピー</button>
+    ${r.nmea.length ? `<button class="btn" type="button" data-act="nmea" data-copy="${esc(r.nmea.join('\n'))}">NMEA をコピー</button>` : ''}
+    <button class="btn ghost" type="button" data-act="link" data-copy="${esc(page)}">このページのリンクをコピー</button>`;
 }
 
 const reportImage = (r) =>
   // r.image is already limited to https URLs of the image service (model.safeImage).
-  (r.image ? `<a class="detail-img" href="${esc(r.image)}" target="_blank" rel="noopener noreferrer"><img src="${esc(r.image)}" alt="${esc(r.alt)}"></a>` : '');
+  (r.image ? `<a class="detail-img" data-act="image" href="${esc(r.image)}" target="_blank" rel="noopener noreferrer"><img src="${esc(r.image)}" alt="${esc(r.alt)}"></a>` : '');
 const reportNmea = (r) =>
-  (r.nmea.length ? `<details class="nmea"><summary>受信した電文（NMEA ${r.nmea.length}件）</summary>${r.nmea.map(esc).join('<br>')}</details>` : '');
+  (r.nmea.length ? `<details class="nmea"><summary data-act="telegrams">受信した電文（NMEA ${r.nmea.length}件）</summary>${r.nmea.map(esc).join('<br>')}</details>` : '');
 const reportFlags = (r, only) => `<span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}` +
   `${isCleared(r) ? '<span class="tag-cancel">取消・解除</span>' : ''}${only ? TAG_ONLY : ''}`;
 
@@ -846,7 +846,8 @@ function openDetail(id) {
   if (!r) return;
   const d = $('#detail');
   d.style.setProperty('--c', typeColor(r.type));
-  $('#detail-body').innerHTML = `
+  // A redraw of an open dialog (a post took its copy's place) keeps the focus on the same control.
+  keepFocus($('#detail-body'), 'act', () => { $('#detail-body').innerHTML = `
     ${reportImage(r)}
     <div class="detail-main">
       <div class="meta">${reportFlags(r, channelOnly(r))}
@@ -855,10 +856,10 @@ function openDetail(id) {
       ${r.rest ? `<pre>${esc(r.rest)}</pre>` : ''}
       ${reportNmea(r)}
       <div class="detail-actions">
-        <a class="btn primary" id="detail-page" href="${esc(permalinkUrl(neventOf(r)))}">この通報のページ</a>
+        <a class="btn primary" id="detail-page" data-act="page" href="${esc(permalinkUrl(neventOf(r)))}">この通報のページ</a>
         ${reportLinks(r)}
       </div>
-    </div>`;
+    </div>`; });
   detailId = r.id;
   history.replaceState(null, '', permalinkUrl(neventOf(r)));
   if (!d.open) d.showModal();
