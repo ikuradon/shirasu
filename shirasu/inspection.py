@@ -118,6 +118,8 @@ def format_status(snapshot, now):
         ('投稿できず破棄', f'{state.get("discarded_reports", 0)}件'),
         ('機械タグなしで投稿', f'{state.get("tag_failures", 0)}件'),
         ('返信にできず投稿', f'{state.get("thread_failures", 0)}件'),
+        ('チャンネルだけに投稿', f'{state.get("channel_only_reports", 0)}件'),
+        ('再発表を判定できず投稿', f'{state.get("volume_failures", 0)}件'),
         ('受信エラー', state.get('last_receiver_error') or 'なし'),
         ('配送エラー', _delivery_error(snapshot)),
     ]

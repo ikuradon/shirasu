@@ -36,6 +36,7 @@ from nostr_sdk import (
 
 from shirasu import configuration
 from shirasu.channel import (
+    CHANNEL_ONLY_TAGS,
     CREATE_KIND,
     MESSAGE_KIND,
     TRAINING_TAG,
@@ -67,8 +68,10 @@ from shirasu.reports.marine import (
     DEFAULT_MARINE_WAIT_SECONDS,
     MarineCollector,
     image_matches,
+    marine_cancellation,
     marine_message,
     marine_summary,
+    marine_volume,
     saved_report,
 )
 from shirasu.reports.nankai import NankaiCollector, late_page_message, nankai_page_message, nankai_summary
@@ -81,6 +84,7 @@ from shirasu.reports.tags import (
     report_tags,
     report_thread_keys,
     typhoon_thread_keys,
+    weather_volume,
 )
 from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 from shirasu.status_event import STATUS_IDENTIFIER, STATUS_KIND, StatusPublisher, receiver_version
@@ -117,6 +121,8 @@ class Settings:
     reply_relay: str = ''
     # Post a follow-up as a NIP-10 reply to its first post (docs/design/post-volume.md); SHIRASU_FOLLOW_UP_REPLIES.
     follow_up_replies: bool = True
+    # Post repeated marine and weather issuances to the channel only (docs/design/post-volume.md 2章).
+    channel_only_repeats: bool = True
 
     @classmethod
     def load(cls, legacy=_FIND_CONFIG, environ=None, secrets_dir=None):
@@ -148,6 +154,7 @@ class Settings:
             channel_relay=channel_relay_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
             follow_up_replies=switch(values, 'SHIRASU_FOLLOW_UP_REPLIES', cls.follow_up_replies),
             reply_relay=reply_relay_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
+            channel_only_repeats=switch(values, 'SHIRASU_CHANNEL_ONLY_REPEATS', cls.channel_only_repeats),
         )
         if (
             not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
@@ -276,6 +283,7 @@ def settings_fingerprint(settings):
         'marine_wait_seconds': settings.marine_wait_seconds,
         'status_event': 'enabled' if settings.status_event else 'disabled',
         'follow_up_replies': 'enabled' if settings.follow_up_replies else 'disabled',
+        'channel_only_repeats': 'enabled' if settings.channel_only_repeats else 'disabled',
         'channel': 'disabled'
         if settings.channel is None
         else f'{settings.channel.event_id} relay={settings.channel.relay or "(none)"}',
@@ -333,17 +341,20 @@ class Nostr:
         tags.extend(machine_tags)
         return builder.tags(tags).finalize(self.keys)
 
-    def build_channel_event(self, event, channel, training=False):
+    def build_channel_event(self, event, channel, training=False, channel_only=False):
         """The kind 42 copy of a signed kind 1 post in a NIP-28 channel.
 
         Content, created_at and tags are those of the post, except the NIP-10 e and p
         tags of a reply (an e root there means the channel); NIP-28's root tag comes
         first. A training copy always carries ["t", "訓練"], even when the post's
-        footer (and so its hashtag) could not be made: the site reads it.
+        footer (and so its hashtag) could not be made: the site reads it. A
+        ``channel_only`` repeat likewise always carries CHANNEL_ONLY_TAGS.
         """
         vectors = [vector for tag in event.tags() if (vector := tag.to_vec())[0] not in ('e', 'p')]
         if training and TRAINING_TAG not in vectors:
             vectors.append(TRAINING_TAG)
+        if channel_only:
+            vectors += [tag for tag in CHANNEL_ONLY_TAGS if tag not in vectors]
         tags = [Tag.parse(channel.root_tag()), *(Tag.parse(vector) for vector in vectors)]
         builder = EventBuilder(Kind(MESSAGE_KIND), event.content()).tags(tags)
         return builder.custom_created_at(event.created_at()).finalize(self.keys)
@@ -412,11 +423,13 @@ class Service:
         channel=None,
         reply_relay='',
         follow_up_replies=True,
+        channel_only_repeats=True,
     ):
         self.nostr = nostr
         self.channel = channel
         self.reply_relay = reply_relay
         self.follow_up_replies = follow_up_replies
+        self.channel_only_repeats = channel_only_repeats
         self.outbox = outbox
         self.stop = stop
         self.clock = clock
@@ -441,18 +454,20 @@ class Service:
         self.state['images_enabled'] = images is not None
         self.state['last_signing_error'] = None
 
-    def _post_events(self, key, event, training):
+    def _post_events(self, key, event, training, channel_only=False):
         """The outbox rows (outbox.check_events) of one signed kind 1 post under its key.
 
         ``training`` comes from the decoded messages (channel.is_training_report),
         never from the post's tags. Without a channel: the post alone, as before.
         With one: a normal post and its channel copy (kind 42), or the copy alone
-        for a test or training post. Raises when the copy cannot be signed.
+        for a test or training post, or a ``channel_only`` repeat. Raises when the
+        copy cannot be signed.
         """
         events = [(key, event)]
         if self.channel is not None:
-            channel_row = (channel_key(key), self.nostr.build_channel_event(event, self.channel, training))
-            events = [channel_row] if training else [*events, channel_row]
+            copy = self.nostr.build_channel_event(event, self.channel, training, channel_only)
+            channel_row = (channel_key(key), copy)
+            events = [channel_row] if training or channel_only else [*events, channel_row]
         return [(row_key, signed.as_json(), signed.id().to_hex()) for row_key, signed in events]
 
     def adopt_channel(self):
@@ -520,6 +535,56 @@ class Service:
             self._count('thread_failures')
             logger.warning('Follow-up thread unavailable: %s; publishing at the top level', type(error).__name__)
             return None
+
+    def _volume(self, decide):
+        """(channel only, VolumeRecord or None) of a post about to be signed.
+
+        ``decide()`` returns (on kind 1, VolumeRecord), or None for a post that
+        takes no part. Failing to decide leaves the post on kind 1; a database
+        failure stops the receiver as any other does.
+        """
+        if not self.channel_only_repeats:
+            return False, None
+        try:
+            decided = decide()
+        except sqlite3.Error:
+            raise
+        except Exception as error:
+            self._count('volume_failures')
+            logger.warning('Repeat check unavailable: %s; publishing to kind 1', type(error).__name__)
+            return False, None
+        if decided is None:
+            return False, None
+        kind1, record = decided
+        return not kind1, record
+
+    def _report_volume(self, report, now):
+        """_volume of a report posted on its own: a weather issuance or a marine cancellation."""
+
+        def decide():
+            cancelled = marine_cancellation(report)
+            if cancelled is not None:
+                return True, cancelled
+            return weather_volume(
+                report,
+                lambda *area: self.outbox.weather_seen(*area, now),
+                now,
+                channel=self.channel is not None,
+            )
+
+        return self._volume(decide)
+
+    def _marine_volume(self, batch, now):
+        """_volume of a marine round; training is channel only already."""
+        if batch.classification == 7:
+            return False, None
+        return self._volume(
+            lambda: marine_volume(
+                batch,
+                self.outbox.marine_state(str(batch.classification), now),
+                channel=self.channel is not None,
+            )
+        )
 
     def _reply_options(self, thread):
         """build_event's arguments that make a follow-up reply to its root; none otherwise."""
@@ -617,12 +682,14 @@ class Service:
         training=lambda: False,
         row_training=None,
         thread_keys=None,
+        volume=None,
     ):
         """Queue a collection summary, as text if only its image fails.
 
         ``tags()`` makes the summary's machine tags and ``row_tags(row)`` those of one saved report;
         ``training()`` and ``row_training(row)`` tell test or training messages (channel.is_training_report).
         ``thread_keys()`` places the summary among follow-ups (reports.tags.ThreadKeys).
+        ``volume()`` decides whether it is a channel-only repeat (see _volume).
         """
         try:
             message = summary()
@@ -632,7 +699,9 @@ class Service:
             self._fail_batch(collector, batch, single, label, now, row_tags, row_training or (lambda row: training()))
             return
         machine_tags = self._machine_tags(tags)
-        thread = None if thread_keys is None else self._thread(thread_keys, is_training, now)
+        channel_only, record = (False, None) if volume is None else volume()
+        # Decided before signing: a channel-only post neither replies nor is replied to.
+        thread = None if channel_only or thread_keys is None else self._thread(thread_keys, is_training, now)
         # One reply tag for every version of this post, the text fallback included.
         reply = self._reply_options(thread)
         try:
@@ -648,12 +717,13 @@ class Service:
                 return
             self._count('text_fallbacks')
         try:
-            events = self._post_events(batch.key, event, is_training)
+            events = self._post_events(batch.key, event, is_training, channel_only)
         except Exception as error:
             self._signing_failed(label, error, now)
             return
         self._signing_ok(label)
-        result = collector.complete(batch, events, now, **({} if thread is None else {'thread': thread}))
+        options = {name: value for name, value in (('thread', thread), ('volume', record)) if value is not None}
+        result = collector.complete(batch, events, now, **options)
         if result == 'full':
             # Nothing is lost: the reports stay saved in their collection and
             # the summary is tried again on every pass. It is not a dropped
@@ -665,6 +735,8 @@ class Service:
         self.full_summaries.discard((label, batch.key))
         if result == 'queued':
             self.state['last_queued'] = now
+            if channel_only:
+                self._count('channel_only_reports')
             logger.info('Queued %s summary event=%s', label, ','.join(row[2] for row in events))
 
     def _forget_full_summaries(self, label):
@@ -713,17 +785,20 @@ class Service:
             self.typhoons.maintain(now)
         self.marine.maintain(now)
 
-    def _enqueue(self, report, key, event, now, thread=None):
+    def _enqueue(self, report, key, event, now, thread=None, volume=(False, None)):
         self._maintain_collections(now)
         try:
-            events = self._post_events(key, event, is_training_report(report))
+            channel_only, record = volume
+            events = self._post_events(key, event, is_training_report(report), channel_only)
         except Exception:
             logger.exception('Report discarded report=%s; its channel copy cannot be signed', type(report).__name__)
             self._count('discarded_reports')
             return 'failed'
-        result = self.outbox.enqueue_events(key, events, now, thread)
+        result = self.outbox.enqueue_events(key, events, now, thread, record)
         if result == 'queued':
             self.state['last_queued'] = now
+            if channel_only:
+                self._count('channel_only_reports')
             logger.info('Queued report=%s event=%s', type(report).__name__, ','.join(row[2] for row in events))
             self.wake.set()
         elif result == 'full':
@@ -763,11 +838,14 @@ class Service:
         return self._post_alone(report, page, include_image, now, marine)
 
     def _post_alone(self, report, page, include_image, now, marine=None):
-        thread = self._thread(lambda: report_thread_keys(report, marine=marine), is_training_report(report), now)
+        volume = self._report_volume(report, now)
+        thread = None
+        if not volume[0]:
+            thread = self._thread(lambda: report_thread_keys(report, marine=marine), is_training_report(report), now)
         event = self._report_event(report, page, include_image, marine, self._reply_options(thread))
         if event is None:
             return 'failed'
-        result = self._enqueue(report, report_key(report), event, now, thread)
+        result = self._enqueue(report, report_key(report), event, now, thread, volume)
         if marine is not None and result == 'queued':
             # Its listed pairs are posted now.
             self.marine.posted_alone(report, now, marine)
@@ -906,6 +984,7 @@ class Service:
                 self._forget_full_summaries('marine')
         if batch is not None:
             training = batch.classification == 7
+            now = self.clock()
             self._summarize(
                 self.marine,
                 batch,
@@ -914,7 +993,7 @@ class Service:
                 batch.image_entries,
                 lambda row: marine_message(_saved_report(row), batch.row_pairs(row)),
                 'marine',
-                self.clock(),
+                now,
                 lambda: report_tags(batch.reports, marine=batch.pairs),
                 lambda row: report_tags((_saved_report(row),), marine=batch.row_pairs(row)),
                 training=lambda: training,
@@ -922,6 +1001,7 @@ class Service:
                 thread_keys=lambda: marine_thread_keys(
                     batch.group_key, batch.classification, batch.pairs, batch.update
                 ),
+                volume=lambda: self._marine_volume(batch, now),
             )
 
     async def _send(self, record, event):
@@ -1098,6 +1178,7 @@ async def run(settings, stop=None):
                 channel=settings.channel,
                 reply_relay=settings.reply_relay,
                 follow_up_replies=settings.follow_up_replies,
+                channel_only_repeats=settings.channel_only_repeats,
             )
             service.adopt_channel()
             thread_stop = threading.Event()
