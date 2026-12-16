@@ -701,6 +701,8 @@ test('a kind 1 post and its channel copy are one post, the kind 1, in either ord
       assert.equal(feed.version, 1);
     }
     assert.equal(feed.verifiedAt(twin.id), twin.created_at, 'the copy was read, for paging');
+    assert.equal(feed.shownFor(twin.id), drill.id, 'the copy leads to the post shown');
+    assert.equal(feed.shownFor('00'.repeat(32)), undefined);
   }
 });
 

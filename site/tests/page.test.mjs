@@ -347,6 +347,23 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
+  test('a shared area naming a copy chooses its post, when the post arrived first', async () => {
+    const source = sample.find((x) => x.event.tags.some((t) => t[0] === 'point' && t[1] === 'hypocenter'));
+    const post = { ...source.event, id: 'a'.repeat(64), content: '写しを指す共有リンク' };
+    const only = copyOf(post, 'b'.repeat(64));
+    const page = await open(`&area=post%3A${only.id}`);
+    await page.eval(`document.querySelector('#map-panel').scrollIntoView()`);
+    await page.until(`!!document.querySelector('.map-choices')`);
+    const at = await page.eval(`Math.floor(Date.now() / 1000) - 1`);
+    for (const e of [post, only]) {
+      await page.eval(`window.shirasuPreview.add(${JSON.stringify(e)}, { age: Math.floor(Date.now() / 1000) - ${at} })`);
+    }
+    await page.until(`!!document.querySelector('.map-side-head') && !!document.querySelector('.map-items [data-id="${post.id}"]')`);
+    assert.equal(new URL(await page.eval('location.href')).searchParams.get('area'), `post:${post.id}`);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
   test('a replacement while a time-lapse plays swaps the post in what is played', async () => {
     const page = await open('');
     const post = { ...sample[0].event, id: 'a'.repeat(64), content: '再生中に差し替える通報' };

@@ -1075,11 +1075,24 @@ async function ingest(e, { live = false } = {}) {
     state.oldest = Math.min(state.oldest, at);
     state.newest = Math.max(state.newest, at);
   }
-  if (!r) return false;
+  if (!r) { followCopy(e?.id); return false; }
   if (r.replaced) adopt(r.replaced, r);
   else if (live) { freshIds.add(r.id); markArrived(r.id); toast(`新しい通報: ${label(r.type)}`); }
   render();
   return true;
+}
+
+/** A copy that is not listed: a shared link naming it (area=post:<id>) means the post shown for it. */
+function followCopy(id) {
+  const shown = feed.shownFor(id);
+  if (!shown || shown === id || pendingArea !== `post:${id}`) return;
+  state.area = pendingArea = `post:${shown}`;
+  // Drawn already: nothing redraws for a copy, so it is chosen now.
+  if (mapDrawn?.choices.some((c) => c.key === pendingArea)) {
+    pendingArea = null;
+    reportMap.select(state.area, { keep: true });
+  }
+  saveUrl();
 }
 
 /** A post took the place of its copy: everything that holds the old id follows, so nothing shows twice. */
@@ -1409,7 +1422,7 @@ async function loadSampleMap() {
     const t = now();
     for (const { age, event } of await res.json()) {
       const r = feed.insert({ ...event, created_at: t - age });
-      if (!r) continue;
+      if (!r) { followCopy(event.id); continue; }
       state.oldest = Math.min(state.oldest, r.created_at);
       state.newest = Math.max(state.newest, r.created_at);
     }
@@ -1424,7 +1437,7 @@ async function loadSampleMap() {
   window.shirasuPreview = {
     add(event, { age = 0 } = {}) {
       const r = feed.insert({ ...event, created_at: now() - age });
-      if (!r) return null;
+      if (!r) { followCopy(event.id); return null; }
       state.oldest = Math.min(state.oldest, r.created_at);
       state.newest = Math.max(state.newest, r.created_at);
       if (r.replaced) adopt(r.replaced, r); else freshIds.add(r.id);

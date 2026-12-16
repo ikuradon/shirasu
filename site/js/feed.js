@@ -30,6 +30,7 @@ export class Feed {
     this.events = new Map();
     this.posts = new Map();
     this.copies = new Map();     // copyKey -> the id shown for it in events
+    this.keys = new Map();       // id in posts -> its copyKey
     this.version = 0;
     this.verified = new Map();
     this.checking = new Map();   // signedKey -> promise of the check
@@ -39,6 +40,9 @@ export class Feed {
   /** The created_at of a verified event with this id (shown or not), or undefined. */
   verifiedAt(id) { return this.verified.get(id); }
 
+  /** The id shown in events for the post `id` (itself, or the post it is a copy of), or undefined. */
+  shownFor(id) { return this.copies.get(this.keys.get(id)); }
+
   /**
    * Add a post that needs no check (already verified, or the local sample): the record now shown for it,
    * or null when a copy already stands for it. `replaced` on the record is the id it took the place of.
@@ -47,6 +51,7 @@ export class Feed {
     const r = this.parse(e);
     this.posts.set(e.id, r);
     const key = copyKey(e);
+    this.keys.set(e.id, key);
     const old = this.events.get(this.copies.get(key));
     if (old && !preferred(r, old)) return null;
     if (old) this.events.delete(old.id);
