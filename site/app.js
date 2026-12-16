@@ -217,11 +217,16 @@ function renderChips() {
 // (a new post, a time-lapse step) moves existing cards instead of building every card again.
 let cardCache = new Map();
 // Against the issuance before, over every post loaded: the same whatever the page shows.
-let diffCache = { version: -1, map: new Map() };
+let diffCache = { key: '', map: new Map() };
 function diffOf(r) {
-  if (diffCache.version !== feed.version) diffCache = { version: feed.version, map: marineDiffs(state.events.values()) };
+  const gaps = [...[...state.skipped].map((t) => ({ from: t, to: t })), ...missedSpans()];
+  const key = `${feed.version}|${gaps.map((g) => `${g.from}-${g.to}`)}`;
+  if (diffCache.key !== key) diffCache = { key, map: marineDiffs(state.events.values(), gaps) };
   return diffText(diffCache.map.get(r.id));
 }
+
+/** What the live subscription missed, and what it is missing while it is away. */
+const missedSpans = () => (state.liveLost !== null ? [...state.missed, { from: state.liveLost, to: Infinity }] : state.missed);
 
 function cardFor(r) {
   const stamp = `${Math.floor(now() / 60)}:${channelOnly(r)}:${diffOf(r)}`;
@@ -843,7 +848,7 @@ function renderStats() {
   const cov = coverage({
     history: state.history, oldest: state.oldest, windowStart: t - HOURS * 3600,
     truncated: state.truncated, exhausted: state.exhausted, skipped: state.skipped,
-    missed: state.liveLost !== null ? [...state.missed, { from: state.liveLost, to: Infinity }] : state.missed,
+    missed: missedSpans(),
   });
   // Posts dated after this device's clock are left out until their time comes: count them in the key.
   const records = sorted();

@@ -61,9 +61,11 @@ function compare(before, after) {
 /**
  * For each regular warning that can be compared, its id -> {added, removed, changed} against the
  * issuance before it in its stream. `records` are all the posts loaded, whatever the page shows.
- * No entry for the oldest issuance loaded, or when either issuance is incomplete (see union).
+ * No entry for the oldest issuance loaded, when either issuance is incomplete (see union), or when a
+ * loading gap ({from, to}, inclusive: stats.coverage) lies between the two's posts: an issuance in it
+ * may be the one before, or a post of either.
  */
-export function marineDiffs(records) {
+export function marineDiffs(records, gaps = []) {
   const streams = new Map();   // stream -> issued -> posts
   for (const r of records) {
     if (!r.marine || r.marine.issued === null) continue;
@@ -76,14 +78,18 @@ export function marineDiffs(records) {
   const out = new Map();
   for (const issuances of streams.values()) {
     let before = null;
+    let since = 0;          // the first post of the issuance before
     for (const issued of [...issuances.keys()].sort((a, b) => a - b)) {
       const posts = issuances.get(issued);
       const now = union(posts);
-      if (before?.complete && now.complete) {
+      const times = posts.map((r) => r.created_at);
+      const until = Math.max(...times);
+      if (before?.complete && now.complete && !gaps.some((g) => g.from <= until && g.to >= since)) {
         const diff = compare(before.areas, now.areas);
         for (const r of posts) if (isRegular(r)) out.set(r.id, diff);
       }
       before = now;
+      since = Math.min(...times);
     }
   }
   return out;

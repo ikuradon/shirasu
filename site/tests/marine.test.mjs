@@ -105,3 +105,18 @@ test('no diff against an issuance whose regular post is not loaded, only a ã€è¿
   assert.equal(diffOf([last, next, addendum], next), null);
   assert.deepEqual(diffOf([last, next, addendum], last), { added: 0, removed: 1, changed: 0 });
 });
+
+test('no diff across a loading gap between the two issuances', () => {
+  const a = post(100, [['20', '1010']]);
+  const b = post(200, [['20', '1030']]);
+  const c = post(300, [['20', '1050']]);
+  const diffs = (gap) => marineDiffs([c, b, a], [gap]);
+  for (const gap of [{ from: 150, to: 150 }, { from: 100, to: 100 }, { from: 200, to: 200 }, { from: 90, to: 110 }]) {
+    assert.equal(diffs(gap).has(b.id), false, `${gap.from}-${gap.to}`);
+  }
+  assert.equal(diffs({ from: 150, to: 150 }).has(c.id), true);
+  // Outside the two, and the open gap of a lost subscription after them.
+  assert.equal(diffs({ from: 50, to: 99 }).has(b.id), true);
+  assert.equal(diffs({ from: 301, to: Infinity }).has(c.id), true);
+  assert.equal(diffs({ from: 250, to: Infinity }).has(c.id), false);
+});
