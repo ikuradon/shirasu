@@ -1,5 +1,6 @@
 // Pure logic shared by the page and its tests (no DOM, no network).
 import { machineTags } from './map-model.js';
+import { marinePairs } from './marine.js';
 
 export const BOT = '00810deaa0cbe5c3aacdf9adae77f44d3c3c3526596c82e7467acf69090bf8b5';
 export const STATUS_KIND = 30078;
@@ -104,6 +105,7 @@ export function parse(e) {
   const body = lines.join('\n').trim();
   const bodyLines = body.split('\n').filter((l) => l.trim());
   const title = bodyLines[0] || '(本文なし)';
+  const map = machineTags(e.tags);
   return {
     id: e.id, kind: e.kind, created_at: e.created_at, type, training: isTraining(e.tags),
     image: safeImage(im.url), alt: typeof im.alt === 'string' ? im.alt : '', body,
@@ -112,7 +114,9 @@ export function parse(e) {
     snippet: bodyLines.slice(1).join(' ').replace(/\s+/g, ' ').slice(0, 160),
     nmea, search: (body + ' ' + label(type)).toLowerCase(),
     // What the map draws, from the v1 machine-readable tags; null for posts made before them.
-    map: machineTags(e.tags),
+    map,
+    // What the folding of marine warnings compares (js/marine.js); null for other posts.
+    marine: map?.type === 'marine' ? { pairs: marinePairs(e.tags), issued: map.issued, truncated: map.truncated } : null,
   };
 }
 
