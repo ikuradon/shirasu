@@ -385,6 +385,16 @@ class SwitchTests(VolumeCase):
         self.assertEqual(self.round(marine((WIND, WEST), issue=1)), 'kind1')
         self.assertEqual(self.rows('weather_volume') + self.rows('marine_volume'), [])
 
+    def test_starting_with_the_switch_off_forgets_the_records(self):
+        self.post(weather())
+        self.round(marine((WIND, WEST)))
+        self.arrive()
+        self.start(channel_only_repeats=False)
+        self.assertEqual(self.rows('weather_volume') + self.rows('marine_volume'), [])
+        self.start()
+        self.assertEqual(self.post(weather(1)), 'kind1')
+        self.assertEqual(self.round(marine((WIND, WEST), issue=1)), 'kind1')
+
 
 class RestartAndBackupTests(VolumeCase):
     """D5."""

@@ -431,6 +431,9 @@ class Service:
         self.follow_up_replies = follow_up_replies
         self.channel_only_repeats = channel_only_repeats
         self.outbox = outbox
+        if not channel_only_repeats:
+            # Nothing is recorded or deleted while off: what is saved would be stale when turned on again.
+            outbox.clear_volumes()
         self.stop = stop
         self.clock = clock
         self.images = images

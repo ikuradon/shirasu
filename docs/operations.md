@@ -509,6 +509,7 @@ kind 42が拒否されてもkind 1の配送は止まりませんが、訓練は�
 - 記録は状態DBの表`marine_volume`・`weather_volume`に7日間残り、再起動の後も同じ判定です。バックアップはこの表を含み、検証します。表のない古いバックアップもそのまま使えます。
 - `--status`の「チャンネルだけに投稿」（メトリクスの`shirasu_channel_only_reports_total`）はその件数、「再発表を判定できず投稿」（`shirasu_volume_failures_total`）は判定できずkind 1に出した件数です。
 - 戻すとき: `SHIRASU_CHANNEL_ONLY_REPEATS=0`で作り直すと、すべてkind 1に戻ります（保存済みで未送信の写しはそのまま送られます）。サイトはそのままで構いません。
+  0で起動すると`marine_volume`・`weather_volume`の行はすべて消すので、1に戻すと記録なしから始まります。
   旧版へ戻しても表は使われないだけで、消す必要はありません。
 
 ## 続報の返信

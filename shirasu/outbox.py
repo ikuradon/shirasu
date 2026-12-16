@@ -648,6 +648,12 @@ class Outbox:
         )
         return None if row is None else WeatherSeen(row['state'], row['seen_at'])
 
+    def clear_volumes(self):
+        """Delete every volume record, so that routing switched on again starts from none."""
+        with self.connection:
+            for table in VOLUME_TABLES:
+                self.connection.execute(f'DELETE FROM {table}')
+
     def _volume_row(self, table, column, condition, parameters, now):
         row = self.connection.execute(
             f"""
