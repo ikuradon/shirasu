@@ -17,6 +17,7 @@
   --t-洪水: #2563eb; --t-海上警報: #0f766e; --t-台風: #7c3aed; --t-火山: #b91c1c;
   --t-降灰: #78716c; --t-jアラート: #be123c; --t-lアラート: #a16207; --t-自治体情報: #4d7c0f;
   --t-海外災害情報: #6d28d9; --t-other: #475569;
+  --muted-marine: #7f9a9c;   /* marine warnings in the activity bars and the map */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -29,6 +30,7 @@
     --t-洪水: #93c5fd; --t-海上警報: #2dd4bf; --t-台風: #a78bfa; --t-火山: #f87171;
     --t-降灰: #a8a29e; --t-jアラート: #fda4af; --t-lアラート: #facc15; --t-自治体情報: #a3e635;
     --t-海外災害情報: #c4b5fd; --t-other: #94a3b8;
+    --muted-marine: #56767a;
     color-scheme: dark;
   }
 }
@@ -41,6 +43,7 @@
   --t-洪水: #93c5fd; --t-海上警報: #2dd4bf; --t-台風: #a78bfa; --t-火山: #f87171;
   --t-降灰: #a8a29e; --t-jアラート: #fda4af; --t-lアラート: #facc15; --t-自治体情報: #a3e635;
   --t-海外災害情報: #c4b5fd; --t-other: #94a3b8;
+  --muted-marine: #56767a;
   color-scheme: dark;
 }
 
@@ -130,6 +133,10 @@ h2 { font-size: 1.4rem; margin: 0; }
 .bars button span { display: block; width: 100%; background: var(--bg-3); border-radius: 2px 2px 0 0; }
 .bars button.has span { background: color-mix(in srgb, var(--accent) 70%, var(--bg-3)); }
 .bars button:hover span, .bars button[aria-pressed="true"] span { background: var(--accent); }
+/* The marine warnings' part of a bar, under the rest, in a calmer colour. */
+.bars button span { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+.bars button span .sea { display: block; flex: none; min-height: 2px; background: var(--muted-marine); }
+.bars button:hover span .sea, .bars button[aria-pressed="true"] span .sea { background: color-mix(in srgb, var(--muted-marine) 65%, var(--fg)); }
 .bars button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .bars button.gap { cursor: default; }
 .bars button.gap span { background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px); }
@@ -195,6 +202,26 @@ h2 { font-size: 1.4rem; margin: 0; }
 .pt.typhoon circle.now { fill: var(--c); }
 .pt.typhoon circle.forecast { fill: var(--bg-2); }
 .pt.selected, .pt:focus-visible { filter: drop-shadow(0 0 3px var(--fg)); }
+/* The time-lapse's clock over the map's top left (the zoom buttons are top right); taps pass through. */
+.play-clock { position: absolute; left: 8px; top: 8px; z-index: 1; display: grid; max-width: calc(100% - 62px); padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--bg-2) 90%, transparent);
+  box-shadow: var(--shadow); pointer-events: none; font-variant-numeric: tabular-nums; }
+.play-clock[hidden] { display: none; }
+.play-clock b { font-size: 1.9rem; line-height: 1.2; }
+.play-clock > span { font-size: .78rem; color: var(--fg-2); }
+.play-clock .clock-post { display: flex; min-width: 0; color: var(--fg); font-weight: 600; }
+.play-clock .clock-post:has(#clock-latest:empty) { display: none; }
+#clock-latest { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+#clock-more { flex: none; }
+/* The post that appeared last: a thick edge over its areas, thicker marks. Still, so reduced motion keeps it. */
+.map .m-latest { pointer-events: none; }
+.m-latest path { fill: none; stroke: var(--fg); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.m-latest path.line { stroke-width: 9; stroke-linecap: round; opacity: .55; }
+.pt.latest.hypocenter { stroke-width: 7; }
+.pt.latest.volcano { stroke: var(--fg); stroke-width: 4; }
+.pt.latest.ellipse, .pt.latest.typhoon .track, .pt.latest.typhoon circle { stroke-width: 5; }
+/* A narrow map: the north (Hokkaido) reaches its top left, so the clock sits over the sea at the bottom. */
+@media (max-width: 1000px) { .play-clock { top: auto; bottom: 8px; max-width: calc(100% - 16px); } }
 .map-zoom { position: absolute; right: 8px; top: 8px; display: grid; gap: 4px; }
 .map-zoom button { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-2); color: var(--fg);
   font: inherit; font-size: 1rem; cursor: pointer; box-shadow: var(--shadow); }
@@ -252,6 +279,10 @@ h2 { font-size: 1.4rem; margin: 0; }
 .play .btn { padding: 6px 14px; font-size: .84rem; }
 .play .btn:disabled { opacity: .45; cursor: default; }
 .play-btn { min-width: 8.5em; }
+.play-hint { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 10px; border: 1px solid var(--accent);
+  border-radius: 10px; font-size: .84rem; }
+.play-hint[hidden] { display: none; }
+.play-hint button { margin-left: auto; flex: none; border: 0; background: none; color: var(--fg); cursor: pointer; padding: 4px 8px; }
 .map-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .78rem; color: var(--fg-2); }
 .lg { --c: var(--t-other); display: inline-flex; align-items: center; gap: 5px; }
 .lg.cleared i { background: color-mix(in srgb, var(--fg) 14%, transparent); border: 1px dashed var(--fg-2); }
@@ -268,6 +299,10 @@ h2 { font-size: 1.4rem; margin: 0; }
 .card.new { animation: slide-in .45s cubic-bezier(.2, .8, .2, 1), flash 2.4s ease-out; }
 @keyframes flash { 0% { box-shadow: 0 0 0 3px var(--c); } 100% { box-shadow: var(--shadow); } }
 @keyframes slide-in { from { transform: translateY(-14px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* "いま": the time-lapse's last post, on its card or the closed fold holding it. */
+.tag-now { display: none; padding: 1px 8px; border-radius: 6px; background: var(--fg); color: var(--bg-2); font-size: .74rem; font-weight: 700; }
+.card.playing, .fold.playing .fold-btn { border-color: var(--fg); box-shadow: 0 0 0 2px var(--fg), var(--shadow); }
+.card.playing .meta .tag-now, .fold.playing .fold-title .tag-now { display: inline-block; }
 .thumb { aspect-ratio: 16 / 9; background: var(--bg-3); overflow: hidden; display: grid; place-items: center; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .3s; }
 .thumb img.ok { opacity: 1; }
@@ -276,6 +311,7 @@ h2 { font-size: 1.4rem; margin: 0; }
 .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .76rem; }
 .type { color: var(--c); font-weight: 700; background: color-mix(in srgb, var(--c) 13%, transparent); padding: 1px 8px; border-radius: 6px; }
 .tag-train { color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); padding: 0 6px; border-radius: 6px; }
+.tag-channel { color: var(--muted); border: 1px solid var(--line); padding: 0 6px; border-radius: 6px; font-size: .72rem; }
 .time { color: var(--muted); margin-left: auto; white-space: nowrap; }
 .time.at { margin-left: 0; }
 .card h3 { margin: 0; font-size: .98rem; line-height: 1.45; }
@@ -285,6 +321,35 @@ h2 { font-size: 1.4rem; margin: 0; }
   animation: sk 1.2s infinite linear; border-radius: var(--radius); border: 1px solid var(--line); }
 @keyframes sk { to { background-position: -200% 0; } }
 .more { text-align: center; margin: 18px 0 0; }
+
+/* the regular marine warnings folded into one row (js/marine.js) */
+.marine-diff { margin: 0; font-size: .82rem; font-weight: 600; color: var(--fg-2); }
+.fold { --c: var(--t-other); grid-column: 1 / -1; display: grid; gap: 10px; min-width: 0; }
+.fold-btn { display: grid; gap: 4px; width: 100%; text-align: left; font: inherit; color: var(--fg); cursor: pointer; background: var(--bg-2);
+  border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: var(--radius); padding: 10px 14px; box-shadow: var(--shadow); }
+.fold-btn:hover { border-color: var(--c); }
+.fold-btn:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+.fold-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fold-title .type { font-size: .76rem; }
+.fold-title .tag-train { font-size: .76rem; }
+.fold-range { color: var(--muted); font-size: .84rem; }
+.fold-title::after { content: "▾"; margin-left: auto; color: var(--muted); }
+.fold-btn[aria-expanded="true"] .fold-title::after { content: "▴"; }
+.fold-cards { padding-left: 12px; border-left: 2px solid var(--line); }
+.fold.new .fold-btn { animation: flash 2.4s ease-out; }
+
+/* permanent page of one report */
+.perma-state { margin: 0 0 12px; }
+.perma { --c: var(--t-other); background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
+  box-shadow: var(--shadow); max-width: 860px; }
+#permalink-body { overflow-wrap: anywhere; }
+.perma h2 { margin: 0; font-size: 1.3rem; line-height: 1.4; }
+.perma-time { margin: 0; font-size: .85rem; }
+.perma pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: .95rem; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.perma-areas h3 { margin: 0 0 6px; font-size: .95rem; }
+.perma-areas ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; font-size: .84rem; }
+.perma-areas li { border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: 6px; padding: 1px 8px; }
 
 /* detail dialog */
 .detail { --c: var(--t-other); width: min(860px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--line);
@@ -445,7 +510,10 @@ h2 { font-size: 1.4rem; margin: 0; }
   .now-btn { padding: 12px 14px; }
   .period-head .seg button { padding: 7px 4px; white-space: nowrap; }
   .play { margin-left: 0; width: 100%; }
-  .play .seg { width: auto; flex: 1; }
+  .play .seg { width: auto; flex: 1 0 100%; }
+  .play .seg button { white-space: nowrap; padding-left: 4px; padding-right: 4px; }
+  .play-clock b { font-size: 1.45rem; }
+  .m-latest path.fill { stroke-width: 1.6; }
 }
 /* The night sky (dark theme only): slow stars and now and then a satellite's trail, warm white rather than
    an official-looking blue, and no orbit drawn. Two layers that only move (transform), so the browser composites

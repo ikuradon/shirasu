@@ -38,7 +38,7 @@
 </header>
 
 <main>
-  <section id="about" class="hero">
+  <section id="about" class="hero" data-list>
     <div class="wrap hero-inner">
       <div>
         <p class="eyebrow">非公式ボット ・ 自前の受信機で受信</p>
@@ -52,18 +52,24 @@
           <a class="btn" href="https://github.com/ikuradon/shirasu" target="_blank" rel="noopener">ソースコード</a>
           <button class="btn ghost" type="button" id="copy-npub" title="公開鍵をコピー">npub をコピー</button>
         </div>
+        <p class="fine" id="channel-line" hidden>通報は<a id="channel-web" target="_blank" rel="noopener noreferrer">しらすのチャンネル</a>（NIP-28）でも読めます（<a id="channel-app">アプリで開く</a>）。訓練・試験の通報はチャンネルにだけ投稿します。</p>
         <p class="fine">公式の防災情報ではありません。避難などの判断は、気象庁・自治体などの公式の発表に従ってください。</p>
       </div>
       <ol class="flow" aria-label="しくみ">
         <li><span class="flow-ico" aria-hidden="true">🛰️</span><b>みちびき</b><small>L1S で災危通報（QZQSM）を配信</small></li>
         <li><span class="flow-ico" aria-hidden="true">📡</span><b>受信機</b><small>電文を復号・整形・署名</small></li>
         <li><span class="flow-ico" aria-hidden="true">🗺️</span><b>画像サービス</b><small>電文から地図を描画</small></li>
-        <li><span class="flow-ico" aria-hidden="true">🟣</span><b>Nostr</b><small>kind 1 として投稿</small></li>
+        <li><span class="flow-ico" aria-hidden="true">🟣</span><b>Nostr</b><small>kind 1 とチャンネルに投稿（訓練・試験はチャンネルだけ）</small></li>
       </ol>
     </div>
   </section>
 
-  <section id="reports" class="wrap section">
+  <section id="permalink" class="wrap section" hidden>
+    <p><a class="btn ghost" id="permalink-back" href="./">← 最近の通報へ</a></p>
+    <div id="permalink-body"></div>
+  </section>
+
+  <section id="reports" class="wrap section" data-list>
     <div class="section-head">
       <h2>最近の通報</h2>
       <span class="live" id="live" data-state="connecting"><i></i><span>接続中…</span></span>
@@ -109,11 +115,15 @@
             <button type="button" class="btn play-btn" id="play">▶ 再生</button>
             <button type="button" class="btn ghost" id="play-stop" disabled>■ 停止</button>
             <div class="seg" id="speeds" role="group" aria-label="再生の速さ">
-              <button type="button" data-speed="1" aria-pressed="true">×1</button>
-              <button type="button" data-speed="2" aria-pressed="false">×2</button>
-              <button type="button" data-speed="4" aria-pressed="false">×4</button>
+              <button type="button" data-rate="600" aria-pressed="true">1秒＝10分</button>
+              <button type="button" data-rate="3600" aria-pressed="false">1秒＝1時間</button>
+              <button type="button" data-rate="21600" aria-pressed="false">1秒＝6時間</button>
             </div>
           </div>
+        </div>
+        <div class="play-hint" id="play-hint" hidden>
+          <span>地図の上の時計が再生中の時刻です。速さは「1秒＝…」で変えられます</span>
+          <button type="button" id="play-hint-close" aria-label="案内を閉じる">✕</button>
         </div>
         <p class="sr" id="period-range"></p>
         <p class="sr" id="play-status" role="status"></p>
@@ -126,6 +136,11 @@
       <div class="map-body">
         <div class="map-frame">
           <svg id="map" class="map" role="group" aria-label="通報の地図。区域や印を選ぶと、その通報の一覧が出ます"></svg>
+          <div class="play-clock" id="play-clock" aria-hidden="true" hidden>
+            <b id="clock-time"></b>
+            <span id="clock-sub"></span>
+            <span class="clock-post"><span id="clock-latest"></span><span id="clock-more"></span></span>
+          </div>
           <div class="map-zoom">
             <button type="button" data-zoom="in" aria-label="拡大">＋</button>
             <button type="button" data-zoom="out" aria-label="縮小">－</button>
@@ -145,7 +160,7 @@
     <div class="more"><button class="btn" type="button" id="more">さらに読み込む</button></div>
   </section>
 
-  <section id="stats" class="wrap section">
+  <section id="stats" class="wrap section" data-list>
     <div class="section-head">
       <h2>統計</h2>
     </div>
@@ -165,7 +180,7 @@
     </div>
   </section>
 
-  <section id="status" class="wrap section">
+  <section id="status" class="wrap section" data-list>
     <div class="section-head">
       <h2>稼働状況</h2>
       <span class="beat" id="beat" data-state="unknown" title="受信機からの状態（約5分ごと）を受け取るたびに脈打ちます">
@@ -177,7 +192,7 @@
     <div class="status-overall" id="status-overall"></div>
     <div class="status-grid" id="status-grid"></div>
     <p class="fine">状態は、受信機が5分ごとに Nostr へ出す最小限の情報（正常か・最終受信時刻・未送信件数・版）だけです。
-      内部のエラー内容などは公開していません。「最終投稿」はリレーから直接読んだ値です。</p>
+      内部のエラー内容などは公開していません。「最終投稿」はリレーから直接読んだ、kind 1 とチャンネルの投稿のうち最も新しい時刻です。</p>
   </section>
 
   <section id="licenses" class="wrap section">

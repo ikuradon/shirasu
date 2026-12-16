@@ -1,16 +1,20 @@
 import { Relay, bech32, nevent } from './js/relay.js';
+import { areaNames, loadPost, noteHash, parseTarget, permalinkSearch } from './js/permalink.js';
 import { createVerifier } from './js/verifier.js';
 import { Feed, nextPage } from './js/feed.js';
+import { diffText, foldRows, marineDiffs } from './js/marine.js';
 import { wellFormed } from './js/verify.js';
 import {
-  BOT, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared, isPost, isRead, postFilter,
+  BOT, CHANNEL, CHANNEL_MESSAGE_KIND, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared, isPost, isRead,
+  postFilter,
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
 import { ReportMap } from './js/map.js';
-import { drawKey, levelText } from './js/map-model.js';
+import { LAYER, cityFile, drawKey, drawnAreas, levelText } from './js/map-model.js';
+import { features } from './js/topo.js';
 import { CatchUp, calendar, countSince, coverage, dayStart, weekStart } from './js/stats.js';
 import {
-  ALL, Q_MAX, REACH, advance, cover, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
+  ALL, Q_MAX, REACH, advance, cover, defaultRate, ends, moveThumb, playPlan, preset, presetOf, readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from './js/period.js';
 
 // ---- settings -------------------------------------------------------------
@@ -35,6 +39,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const now = () => Math.floor(Date.now() / 1000);
 const jst = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const jstTime = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
+const jstDate = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', weekday: 'short' });
 const jstMinute = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'long', timeStyle: 'short' });
 const jstFull = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'long', timeStyle: 'medium' });
 function ago(sec) {
@@ -55,6 +60,18 @@ async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast('コピーできませんでした'); }
 }
 const typeColor = (t) => `var(--t-${TYPES.includes(t) ? t : 'other'})`;
+const MARINE = '海上警報';
+/** Marine warnings are drawn muted on the map, unless they are the only type chosen. */
+const marineOnly = () => state.types.size === 1 && state.types.has(MARINE);
+const mapMuted = (family) => family === MARINE && !marineOnly();
+const mapColor = (family) => (mapMuted(family) ? 'var(--muted-marine)' : typeColor(family));
+
+/**
+ * The post that appeared last in the time-lapse (the newest of those drawn together), marked "いま"
+ * until the next one. From the plan, so a post taking its copy's place is followed.
+ */
+const playingPost = () => (state.play?.count ? state.play.plan.posts[state.play.count - 1] : null);
+const TAG_NOW = '<span class="tag-now">いま</span>';
 
 /** Re-render a container and give focus back to the element with the same data key. */
 function keepFocus(container, key, fn) {
@@ -68,9 +85,15 @@ function keepFocus(container, key, fn) {
 }
 
 // ---- state ----------------------------------------------------------------
+// An old `#note1…` link opens the permanent page, before anything else writes the URL.
+const oldLink = noteHash(location.hash);
+if (oldLink) history.replaceState(null, '', `${location.pathname}?${permalinkSearch(location.search, nevent(parseTarget(oldLink).id, RELAY, BOT))}`);
 const params = new URLSearchParams(location.search);
-// The view in the URL (js/period.js): values that do not parse are ignored.
-const view = readView(location.search, { types: TYPES, now: now() });
+// The `e` of the URL names one report: its permanent page is shown instead of the list.
+let permaValue = params.get('e');
+// The view in the URL (js/period.js): values that do not parse are ignored. A permanent page has none.
+const view = readView(permaValue === null ? location.search : '', { types: TYPES, now: now() });
+let detailId = null;     // the post in the detail dialog, whose link the URL then is
 const state = {
   events: null,            // verified posts by id (the Feed's map, set below)
   types: new Set(view.types),
@@ -78,10 +101,13 @@ const state = {
   q: view.q,
   period: view.period || ALL,   // the map's and the list's period (js/period.js)
   area: view.area,         // the area or mark chosen on the map (its key), kept in the URL
-  play: null,              // the time-lapse: {plan, at, speed, running, count, shown: Set of the ids played so far}
+  // The time-lapse: {plan, at, rate, running, count, batch: posts that appeared together last,
+  // shown: Set of the ids played so far}
+  play: null,
   bucket: null,            // index into the activity bars, or null
   bucketSize: 1,           // hours per bar (3 on narrow screens)
   shown: PAGE,
+  foldOpen: new Set(),     // the streams whose folded marine warnings are expanded
   oldest: Infinity,
   newest: 0,
   history: 'loading',      // loading | done | timeout | closed
@@ -110,26 +136,53 @@ const freshIds = new Set();
 const arrived = new Map();
 const GLOW_MS = 2600;
 
+/** The list's URL: the view, and the other parameters but `e`. */
+function listUrl() {
+  const p = new URLSearchParams(location.search);
+  p.delete('e');
+  const s = writeView(p.toString(), state);
+  return location.pathname + (s ? '?' + s : '');
+}
+const permalinkUrl = (value) => `${location.pathname}?${permalinkSearch(location.search, value)}`;
+const neventOf = (r) => nevent(r.id, RELAY, BOT, r.kind === CHANNEL_MESSAGE_KIND ? r.kind : undefined);
+
 function saveUrl() {
+  // On a permanent page or with the dialog open the URL is that report's: the view is written when it is left.
+  if (permaValue !== null || detailId) return;
   const s = writeView(location.search, state);
   const url = location.pathname + (s ? '?' + s : '') + location.hash;
   if (url !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
 }
 saveUrl();   // the link as read: what did not parse is gone, the search is cut to what the box takes
+if (permaValue !== null) history.replaceState(null, '', permalinkUrl(permaValue) + location.hash);
 
-// Posts are only ever added, so the sorted list is kept until the count changes.
-let sortedCache = { size: -1, list: [] };
+// The sorted list is kept until the posts change (a copy replaced by its post keeps the count).
+let sortedCache = { version: -1, list: [] };
 function sorted() {
-  if (sortedCache.size !== state.events.size) {
-    sortedCache = { size: state.events.size, list: [...state.events.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1)) };
+  if (sortedCache.version !== feed.version) {
+    sortedCache = { version: feed.version, list: [...state.events.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1)) };
   }
   return sortedCache.list;
 }
+/**
+ * Whether a post is marked as in the channel only: no kind 1 of it (training, or a report the receiver
+ * does not post to kind 1). Said only once the history is read, and not at the edge of what was read,
+ * where the kind 1 may be just outside.
+ */
+const channelOnly = (r) => r.kind === CHANNEL_MESSAGE_KIND && state.history === 'done' &&
+  (state.exhausted || r.created_at > state.oldest) && !state.skipped.has(r.created_at);
+const TAG_ONLY = '<span class="tag-channel">チャンネルのみ</span>';
 // The activity bars, once per drawing (matches() asks for them for every post while a bar is chosen).
 let barsCache = null;
 const bars = () => (barsCache ??= barsNow());
-const barsNow = () => buckets([...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true })).map((r) => r.created_at), now(),
-  { hours: HOURS, size: state.bucketSize, coveredSince: state.truncated ? state.oldest : null, skipped: [...state.skipped] });
+// Each bar also counts its marine warnings, drawn apart.
+const barsNow = () => {
+  const records = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true }));
+  const count = (list) => buckets(list.map((r) => r.created_at), now(),
+    { hours: HOURS, size: state.bucketSize, coveredSince: state.truncated ? state.oldest : null, skipped: [...state.skipped] });
+  const marine = count(records.filter((r) => r.type === MARINE));
+  return count(records).map((b, i) => ({ ...b, marine: marine[i].count }));
+};
 /**
  * Whether a post is in the period. During a time-lapse only the posts the play has reached count:
  * the play works on the posts it started with, so posts verified later or loaded from older pages,
@@ -173,18 +226,33 @@ function renderChips() {
 // Cards are kept by id and rebuilt only when their time text changes (once a minute), so a redraw
 // (a new post, a time-lapse step) moves existing cards instead of building every card again.
 let cardCache = new Map();
+// Against the issuance before, over every post loaded: the same whatever the page shows.
+let diffCache = { key: '', map: new Map() };
+function diffOf(r) {
+  const gaps = [...[...state.skipped].map((t) => ({ from: t, to: t })), ...missedSpans()];
+  const key = `${feed.version}|${gaps.map((g) => `${g.from}-${g.to}`)}`;
+  if (diffCache.key !== key) diffCache = { key, map: marineDiffs(state.events.values(), gaps) };
+  return diffText(diffCache.map.get(r.id));
+}
+
+/** What the live subscription missed, and what it is missing while it is away. */
+const missedSpans = () => (state.liveLost !== null ? [...state.missed, { from: state.liveLost, to: Infinity }] : state.missed);
+
 function cardFor(r) {
-  const minute = Math.floor(now() / 60);
+  const stamp = `${Math.floor(now() / 60)}:${channelOnly(r)}:${diffOf(r)}`;
   let li = cardCache.get(r.id);
-  const reused = li && li.dataset.minute === String(minute);
+  const reused = li && li.dataset.stamp === stamp;
   if (!reused) {
     li = card(r);
-    li.dataset.minute = String(minute);
+    li.dataset.stamp = stamp;
   }
   if (freshIds.has(r.id)) {
     if (reused) { li.classList.remove('new'); void li.offsetWidth; }   // restart the slide-in on a reused card
     li.classList.add('new');
   }
+  const playing = r.id === playingPost()?.id;
+  li.classList.toggle('playing', playing);
+  if (playing) li.setAttribute('aria-current', 'true'); else li.removeAttribute('aria-current');
   return li;
 }
 
@@ -195,13 +263,15 @@ function card(r) {
   li.style.setProperty('--c', typeColor(r.type));
   li.tabIndex = 0;
   li.dataset.id = r.id;
-  li.setAttribute('aria-label', `${label(r.type)} ${r.title}`);
+  const diff = diffOf(r);
+  li.setAttribute('aria-label', `${label(r.type)} ${r.title}${diff ? ` ${diff}` : ''}`);
   li.innerHTML = `
     <div class="thumb">${r.image ? `<img loading="lazy" decoding="async" alt="" src="${esc(r.image)}">` : '<span class="noimg">画像なし</span>'}</div>
     <div class="card-body">
-      <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}
+      <div class="meta">${TAG_NOW}<span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}${channelOnly(r) ? TAG_ONLY : ''}
         <time class="time" datetime="${new Date(r.created_at * 1000).toISOString()}" title="${esc(jstFull.format(r.created_at * 1000))}">${jst.format(r.created_at * 1000)}・${ago(r.created_at)}</time></div>
       <h3>${esc(r.title)}</h3>
+      ${diff ? `<p class="marine-diff">${esc(diff)}</p>` : ''}
       ${r.snippet ? `<p class="snippet">${esc(r.snippet)}</p>` : ''}
     </div>`;
   const img = li.querySelector('img');
@@ -218,18 +288,57 @@ const HISTORY_ERROR = {
   closed: 'リレーが読み込みを断りました。しばらくしてから再読み込みしてください。',
 };
 
+/** One row for a stream's regular marine warnings (js/marine.js foldRows), with each of them inside. */
+function foldRow({ stream, records }, cards) {
+  const li = document.createElement('li');
+  li.className = 'fold';
+  const open = state.foldOpen.has(stream);
+  const [newest] = records;
+  const range = `${jst.format(records.at(-1).created_at * 1000)}〜${jst.format(newest.created_at * 1000)}`;
+  const diff = diffOf(newest);
+  li.innerHTML = `<button type="button" class="fold-btn" data-id="fold:${stream}" data-fold="${stream}" aria-expanded="${open}"${open ? ` aria-controls="fold-${stream}"` : ''}>
+      <span class="fold-title">${TAG_NOW}<span class="type">${esc(label(MARINE))}</span>${newest.training ? '<span class="tag-train">訓練・試験</span>' : ''}
+        <b>定時の海上警報 ${records.length} 件</b> <span class="fold-range">（${range}）</span></span>
+      ${diff ? `<span class="marine-diff">${esc(diff)}</span>` : ''}
+    </button>${open ? `<ul class="cards fold-cards" id="fold-${stream}"></ul>` : ''}`;
+  li.style.setProperty('--c', typeColor(MARINE));
+  if (open) {
+    const inner = records.map(cardFor);
+    cards.push(...inner);
+    li.querySelector('ul').append(...inner);
+  }
+  if (records.some((r) => freshIds.has(r.id))) li.classList.add('new');
+  // A closed fold stands for the post inside that appeared last; an open one marks the card itself.
+  if (!open && records.some((r) => r.id === playingPost()?.id)) li.classList.add('playing');
+  li.addEventListener('animationend', (ev) => { if (ev.animationName === 'flash') li.classList.remove('new'); });
+  return li;
+}
+
 function renderList() {
   const all = sorted().filter((r) => matches(r));
+  const rows = foldRows(all);
   const list = $('#cards');
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.id : undefined;
   keepFocus(list, 'id', () => {
-    const cards = all.slice(0, state.shown).map(cardFor);
+    const cards = [];
+    const items = rows.slice(0, state.shown).map((row) => {
+      if (!row.record) return foldRow(row, cards);
+      const li = cardFor(row.record);
+      cards.push(li);
+      return li;
+    });
     cardCache = new Map(cards.map((li) => [li.dataset.id, li]));
-    list.replaceChildren(...cards);
+    list.replaceChildren(...items);
     if (!all.length) {
       list.innerHTML = state.history === 'loading' ? skeletons()
         : `<li class="empty">${esc(HISTORY_ERROR[state.history] && !state.events.size ? HISTORY_ERROR[state.history] : '条件に合う通報はありません')}</li>`;
     }
   });
+  // A focused card that a new warning folded away: the focus moves to its fold rather than being lost.
+  if (focused && !list.contains(document.activeElement)) {
+    const row = rows.find((x) => x.records?.some((r) => r.id === focused));
+    if (row) list.querySelector(`[data-fold="${row.stream}"]`)?.focus({ preventScroll: true });
+  }
   freshIds.clear();
   const b = state.bucket !== null ? bars()[state.bucket] : null;
   const bucketNote = b ? `（${jst.format(b.from * 1000)}〜${jstTime.format(b.to * 1000)}）` : '';
@@ -237,7 +346,7 @@ function renderList() {
   $('#result-count').textContent = state.events.size
     ? `${periodText()}の${all.length}件${bucketNote}を表示中 ・ 読み込み済み ${state.events.size}件（${jst.format(state.oldest * 1000)}以降）${rejected}` : rejected.replace(' ・ ', '');
   const more = $('#more');
-  more.hidden = state.exhausted && all.length <= state.shown;
+  more.hidden = state.exhausted && rows.length <= state.shown;
   more.disabled = state.olderLoading;
   more.textContent = state.olderLoading ? '読み込み中…' : state.olderError ? `${state.olderError}もう一度読み込む` : 'さらに読み込む';
   renderChips();
@@ -248,7 +357,7 @@ function renderActivity() {
   const bs = bars();
   if (state.bucket !== null && (state.bucket >= bs.length || bs[state.bucket].gap)) state.bucket = null;
   // The 72 bars change with the posts and the hour, not with a time-lapse step: skip a redraw that changes nothing.
-  const key = [state.bucket, state.bucketSize, state.truncated, state.oldest, state.skipped.size, ...bs.map((b) => `${b.from}:${b.count}:${+b.gap}:${+b.partial}`)].join('|');
+  const key = [state.bucket, state.bucketSize, state.truncated, state.oldest, state.skipped.size, ...bs.map((b) => `${b.from}:${b.count}:${b.marine}:${+b.gap}:${+b.partial}`)].join('|');
   if (key === activityKey) return;
   activityKey = key;
   const max = Math.max(1, ...bs.map((b) => b.count));
@@ -256,13 +365,16 @@ function renderActivity() {
   keepFocus(el, 'b', () => {
     el.innerHTML = bs.map((b, i) => {
       const when = `${jst.format(b.from * 1000)}〜${jstTime.format(b.to * 1000)}`;
-      const text = b.gap ? `${when}: 未取得` : `${when}: ${b.count}件${b.partial ? '（一部未取得の可能性）' : ''}`;
-      return `<button type="button" class="${b.count ? 'has' : ''}${b.gap ? ' gap' : ''}${b.partial ? ' partial' : ''}" data-b="${i}" aria-pressed="${state.bucket === i}"${b.gap ? ' disabled' : ''} title="${text}" aria-label="${text}"><span></span></button>`;
+      const sea = b.marine ? `（うち海上警報 ${b.marine}件）` : '';
+      const text = b.gap ? `${when}: 未取得` : `${when}: ${b.count}件${sea}${b.partial ? '（一部未取得の可能性）' : ''}`;
+      return `<button type="button" class="${b.count ? 'has' : ''}${b.gap ? ' gap' : ''}${b.partial ? ' partial' : ''}" data-b="${i}" aria-pressed="${state.bucket === i}"${b.gap ? ' disabled' : ''} title="${text}" aria-label="${text}"><span>${b.marine && !b.gap ? '<i class="sea"></i>' : ''}</span></button>`;
     }).join('');
     // Bar heights through CSSOM (CSP). The button is the full height, so the tap target is too.
     el.querySelectorAll('button').forEach((btn, i) => {
       const n = bs[i].count;
       btn.firstChild.style.height = `${bs[i].gap ? 100 : n ? Math.max(8, Math.round((n / max) * 100)) : 4}%`;
+      const sea = btn.querySelector('.sea');
+      if (sea) sea.style.height = `${(bs[i].marine / n) * 100}%`;
     });
   });
   const total = bs.reduce((a, b) => a + b.count, 0);
@@ -284,7 +396,7 @@ function render() {
   renderQueued = true;
   requestAnimationFrame(() => {
     renderQueued = false; barsCache = null;
-    renderPeriod(); renderNow(); renderList(); renderActivity(); renderStatus(); renderMap(); renderStats();
+    renderPeriod(); renderNow(); renderList(); renderActivity(); renderStatus(); renderMap(); renderStats(); renderPermalinkTime();
   });
 }
 
@@ -298,7 +410,8 @@ let pendingArea = state.area;   // from the URL, until it is drawn or another is
 
 const reportMap = new ReportMap({
   svg: $('#map'),
-  color: (family) => typeColor(family),
+  color: (family) => mapColor(family),
+  muted: (family) => mapMuted(family),
   onSelect(selection) {
     renderMapSide(selection);
     // A selection lost while a time-lapse runs comes back with the URL's value afterwards.
@@ -332,11 +445,14 @@ function renderMap() {
   if (state.play?.running && wait > 0) { mapTimer = setTimeout(renderMap, wait); return; }
   mapShown = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true }));
   const tagged = mapShown.filter((r) => r.map);
-  const key = drawKey(tagged);
+  // The marine colour follows the type filter, and the time-lapse's "いま" may move to a post with
+  // nothing to draw: both can leave the posts drawn the same.
+  const latest = playingPost()?.id ?? null;
+  const key = `${marineOnly()}|${latest}|${drawKey(tagged)}`;
   if (key !== mapKey) {
     mapKey = key;
     mapDrawnAt = performance.now();
-    reportMap.show(tagged, { glow: glowAges() });
+    reportMap.show(tagged, { glow: glowAges(), latest });
   }
   renderMapNote();
 }
@@ -362,7 +478,7 @@ function renderLegend(tagged) {
   legend.innerHTML = families.map((f) => `<span class="lg" data-f="${esc(f)}"><i></i>${esc(label(f))}</span>`).join('') +
     '<span class="lg mark">× 震源</span><span class="lg mark">● 台風（実況）○ 予報</span><span class="lg mark">▲ 火山</span>' +
     '<span class="lg mark">⬭ 対象範囲</span><span class="lg cleared"><i></i>取消・解除</span><span class="lg approx"><i></i>区域の一部を省略</span>';
-  for (const sp of legend.querySelectorAll('[data-f]')) sp.style.setProperty('--c', typeColor(sp.dataset.f));
+  for (const sp of legend.querySelectorAll('[data-f]')) sp.style.setProperty('--c', mapColor(sp.dataset.f));
 }
 
 /** The notes under the map, from what was actually drawn. */
@@ -416,7 +532,7 @@ function renderMapSide(selection) {
           <span class="t">${esc(r.title)}</span><span class="sub">${esc([label(r.map.family || r.type), level, via, ...flags, r.map.truncated ? '区域の一部を省略' : ''].filter(Boolean).join('・'))}</span></button></li>`;
       }).join('')}</ul>`;
   });
-  for (const b of side.querySelectorAll('[data-f]')) b.style.setProperty('--c', typeColor(b.dataset.f));
+  for (const b of side.querySelectorAll('[data-f]')) b.style.setProperty('--c', mapColor(b.dataset.f));
 }
 
 $('#map-side').addEventListener('click', (ev) => {
@@ -530,8 +646,33 @@ function renderPlay() {
     const min = periodMin();
     head.style.setProperty('--p', `${Math.min(100, Math.max(0, ((play.at - now() - min) / -min) * 100))}%`);
   }
-  const speed = play?.speed ?? playSpeed;
-  document.querySelectorAll('[data-speed]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.speed) === speed)));
+  // Before a play, the rate it would start with.
+  const rate = play?.rate ?? playRate ?? defaultRate(planNow());
+  document.querySelectorAll('[data-rate]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.rate) === rate)));
+  renderClock();
+}
+
+/** Text only when it changes: the clock is looked at 10 times a second. */
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/**
+ * The large date and time over the map while a time-lapse plays or is paused, with the count, the rate
+ * and the post that appeared last. For the eyes only (aria-hidden): #play-status and the slider's
+ * label say where the play is.
+ */
+function renderClock() {
+  const play = state.play;
+  $('#play-clock').hidden = !play;
+  if (!play) return;
+  const at = Math.floor(play.at) * 1000;
+  setText($('#clock-time'), `${jstDate.format(at)} ${jstTime.format(at)}`);
+  setText($('#clock-sub'), `${play.count}/${play.plan.posts.length}件・${$(`[data-rate="${play.rate}"]`).textContent}`);
+  const r = playingPost();
+  const more = play.batch > 1 ? `（ほか${play.batch - 1}件）` : '';
+  setText($('#clock-latest'), r ? `${label(r.type)}${r.training ? '（訓練・試験）' : ''} ${r.title}` : '');
+  setText($('#clock-more'), r ? more : '');
 }
 
 function setPeriod(period) {
@@ -588,19 +729,36 @@ for (const [input, which] of [[fromInput, 'from'], [toInput, 'to']]) {
 }
 
 // The time-lapse plays the chosen period: posts appear on the map and in the list in time order.
-let playSpeed = 1;
+let playRate = null;           // the rate the user chose (kept while the page is open); null: the default
 let playTimer = null;
 let playLast = 0;
 const PLAY_TICK_MS = 100;        // the play head moves 10 times a second; the page redraws only when a post appears
 const PLAY_DRAWS_PER_SECOND = 4;
 let playDrawn = 0;
+// With reduced motion the play head still moves (the user started it), but only once a second.
+const tickDelay = () => (reduceMotion.matches ? 1000 : PLAY_TICK_MS);
+
+/** What a time-lapse started now would play. */
+const planNow = () => playPlan([...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true })),
+  state.period, now());
+
+// A one-line hint on the first play, once per browser; every time where nothing can be stored.
+const HINT_KEY = 'shirasu-play-hint';
+function showPlayHint() {
+  try {
+    if (localStorage.getItem(HINT_KEY)) return;
+    localStorage.setItem(HINT_KEY, '1');
+  } catch { /* cannot remember: show it */ }
+  $('#play-hint').hidden = false;
+}
+$('#play-hint-close').addEventListener('click', () => { $('#play-hint').hidden = true; $('#play').focus(); });
 
 function startPlay() {
   if (state.play) { resumePlay(); return; }
-  const records = [...state.events.values()].filter((r) => matches(r, { ignoreBucket: true, ignorePeriod: true }));
-  const plan = playPlan(records, state.period, now());
+  const plan = planNow();
   if (!plan.posts.length) { $('#play-status').textContent = 'この期間に再生できる通報はありません。'; toast('この期間の通報はありません'); return; }
-  state.play = { plan, at: plan.start, speed: playSpeed, running: false, count: 0, shown: new Set() };
+  state.play = { plan, at: plan.start, rate: playRate ?? defaultRate(plan), running: false, count: 0, batch: 0, shown: new Set() };
+  showPlayHint();
   $('#play-status').textContent = `${plan.posts.length}件の通報をタイムラプスで再生します。`;
   resumePlay();
   render();
@@ -609,11 +767,11 @@ function startPlay() {
 function resumePlay() {
   const play = state.play;
   if (!play || play.running) return;
-  if (play.at >= play.plan.end) { play.at = play.plan.start; play.count = 0; play.shown.clear(); render(); }
+  if (play.at >= play.plan.end) { play.at = play.plan.start; play.count = 0; play.batch = 0; play.shown.clear(); render(); }
   play.running = true;
   playLast = performance.now();
   clearTimeout(playTimer);
-  playTimer = setTimeout(tickPlay, PLAY_TICK_MS);
+  playTimer = setTimeout(tickPlay, tickDelay());
   renderPlay();
 }
 
@@ -629,6 +787,8 @@ function stopPlay({ quiet = false, why = '' } = {}) {
   if (!state.play) return;
   clearTimeout(playTimer);
   state.play = null;
+  $('#play-hint').hidden = true;
+  renderClock();
   if (!quiet) {
     $('#play-status').textContent = `${why}タイムラプスを止めました。期間の全部を表示しています。`;
     // The buttons answer at once; the list and the map are drawn again after that frame.
@@ -643,14 +803,18 @@ function tickPlay() {
   const play = state.play;
   if (!play?.running) return;
   const t = performance.now();
-  // With reduced motion the play head still moves (the user started it), in whole seconds without transitions.
   const ms = Math.min(1000, t - playLast);
   playLast = t;
-  play.at = advance(play.plan, play.at, ms, play.speed);
+  play.at = advance(play.plan, play.at, ms, play.rate);
   const count = shownBy(play.plan, play.at);
   // Posts that appear close together are drawn together: at most PLAY_DRAWS_PER_SECOND redraws.
   if (count !== play.count && (t - playDrawn >= 1000 / PLAY_DRAWS_PER_SECOND || play.at >= play.plan.end)) {
-    for (const r of play.plan.posts.slice(play.count, count)) { freshIds.add(r.id); play.shown.add(r.id); markArrived(r.id); }
+    for (const r of play.plan.posts.slice(play.count, count)) {
+      play.shown.add(r.id);
+      // No slide-in or glow with reduced motion.
+      if (!reduceMotion.matches) { freshIds.add(r.id); markArrived(r.id); }
+    }
+    play.batch = count - play.count;
     play.count = count;
     playDrawn = t;
     render();
@@ -663,14 +827,14 @@ function tickPlay() {
     renderPlay();
     return;
   }
-  playTimer = setTimeout(tickPlay, reduceMotion.matches ? 1000 : PLAY_TICK_MS);
+  playTimer = setTimeout(tickPlay, tickDelay());
 }
 
 $('#play').addEventListener('click', () => (state.play?.running ? pausePlay() : startPlay()));
 $('#play-stop').addEventListener('click', () => { stopPlay(); $('#play').focus(); });
-document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => {
-  playSpeed = Number(b.dataset.speed);
-  if (state.play) state.play.speed = playSpeed;
+document.querySelectorAll('[data-rate]').forEach((b) => b.addEventListener('click', () => {
+  playRate = Number(b.dataset.rate);
+  if (state.play) state.play.rate = playRate;
   renderPlay();
 }));
 // A hidden tab does not play: pause, and let the user continue when they come back.
@@ -692,21 +856,25 @@ function renderNow() {
   const sample = SAMPLE_MAP ? '見本（署名なしの手元のデータ）・' : '';
   const aria = `${sample}しらすが受信した最新の通報（非公式）: ${label(r.type)}${r.training ? '（訓練・試験）' : ''}` +
     `${cancel ? '（取消・解除）' : ''} ${r.title}、${ago(r.created_at)}。詳細を開く`;
-  if (el.dataset.id === r.id) {
+  const only = channelOnly(r);
+  if (el.dataset.id === r.id && el.dataset.only === String(only)) {
     // The same post: only the time moves on (the button stays, and so does its focus).
     el.querySelector('.time').textContent = when;
     el.querySelector('button').setAttribute('aria-label', aria);
     return;
   }
-  const isNew = Boolean(el.dataset.id) && state.history === 'done';   // not while the history is still filling in
+  // Not while the history is still filling in, nor when only the mark changes.
+  const isNew = Boolean(el.dataset.id) && el.dataset.id !== r.id && state.history === 'done';
   const hadFocus = el.contains(document.activeElement);
   el.dataset.id = r.id;
+  el.dataset.only = String(only);
   el.className = `now${r.training ? ' training' : ''}${cancel ? ' cancel' : ''}${isNew ? ' new' : ''}`;
   el.style.setProperty('--c', typeColor(r.type));
   const flags = [
     SAMPLE_MAP && '<span class="tag-sample">見本・署名なし</span>',
     r.training && '<span class="tag-train">訓練・試験</span>',
     cancel && '<span class="tag-cancel">取消・解除</span>',
+    only && TAG_ONLY,
   ].filter(Boolean).join('');
   el.innerHTML = `<button type="button" class="now-btn" data-id="${esc(r.id)}">
       <span class="now-head"><span class="now-label">最新の受信通報</span><span class="now-source">しらす（非公式）</span>
@@ -724,7 +892,6 @@ $('#now').addEventListener('click', (ev) => { const b = ev.target.closest('[data
 
 // ---- statistics ---------------------------------------------------------------
 const WEEKDAYS = ['月', '火', '水', '木', '金', '土', '日'];
-const jstDate = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', weekday: 'short' });
 let statsKey = '';
 
 function countCard(title, c, cov) {
@@ -745,14 +912,14 @@ function renderStats() {
   const cov = coverage({
     history: state.history, oldest: state.oldest, windowStart: t - HOURS * 3600,
     truncated: state.truncated, exhausted: state.exhausted, skipped: state.skipped,
-    missed: state.liveLost !== null ? [...state.missed, { from: state.liveLost, to: Infinity }] : state.missed,
+    missed: missedSpans(),
   });
   // Posts dated after this device's clock are left out until their time comes: count them in the key.
   const records = sorted();
   let ahead = 0;
   while (ahead < records.length && records[ahead].created_at > t) ahead += 1;
   // Rebuild only when the numbers can have changed: the posts, what is loaded, or the day.
-  const key = [state.events.size, ahead, state.history, cov.since, cov.gaps.map((g) => `${g.from}-${g.to}`).join(','), dayStart(t)].join(':');
+  const key = [feed.version, ahead, state.history, cov.since, cov.gaps.map((g) => `${g.from}-${g.to}`).join(','), dayStart(t)].join(':');
   if (key === statsKey) return;
   statsKey = key;
   const today = countSince(records, dayStart(t), { order: TYPES, now: t, coverage: cov });
@@ -786,48 +953,232 @@ function renderStats() {
     }).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
-// ---- detail dialog ---------------------------------------------------------
+// ---- one report: the detail dialog and its permanent page ----------------------
+/** The links and copy buttons of a report, for the dialog and the permanent page. */
+function reportLinks(r) {
+  const ne = neventOf(r);
+  const page = `${location.origin}${location.pathname}?e=${ne}`;
+  return `<a class="btn" data-act="web" href="${WEB}/${ne}" target="_blank" rel="noopener noreferrer">Nostr で開く</a>
+    <a class="btn" data-act="app" href="nostr:${ne}">アプリで開く</a>
+    <a class="btn" data-act="njump" href="https://njump.me/${ne}" target="_blank" rel="noopener noreferrer">njump で開く</a>
+    <button class="btn" type="button" data-act="body" data-copy="${esc(r.body)}">本文をコピー</button>
+    ${r.nmea.length ? `<button class="btn" type="button" data-act="nmea" data-copy="${esc(r.nmea.join('\n'))}">NMEA をコピー</button>` : ''}
+    <button class="btn ghost" type="button" data-act="link" data-copy="${esc(page)}">このページのリンクをコピー</button>`;
+}
+
+const reportImage = (r) =>
+  // r.image is already limited to https URLs of the image service (model.safeImage).
+  (r.image ? `<a class="detail-img" data-act="image" href="${esc(r.image)}" target="_blank" rel="noopener noreferrer"><img src="${esc(r.image)}" alt="${esc(r.alt)}"></a>` : '');
+const reportNmea = (r) =>
+  (r.nmea.length ? `<details class="nmea"><summary data-act="telegrams">受信した電文（NMEA ${r.nmea.length}件）</summary>${r.nmea.map(esc).join('<br>')}</details>` : '');
+const reportFlags = (r, only) => `<span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}` +
+  `${isCleared(r) ? '<span class="tag-cancel">取消・解除</span>' : ''}${only ? TAG_ONLY : ''}`;
+
 function openDetail(id) {
   const r = state.events.get(id);
   if (!r) return;
-  const note = bech32('note', r.id);
-  const ne = nevent(r.id, RELAY, BOT);
   const d = $('#detail');
   d.style.setProperty('--c', typeColor(r.type));
-  // r.image is already limited to https URLs of the image service (model.safeImage).
-  $('#detail-body').innerHTML = `
-    ${r.image ? `<a class="detail-img" href="${esc(r.image)}" target="_blank" rel="noopener noreferrer"><img src="${esc(r.image)}" alt="${esc(r.alt)}"></a>` : ''}
+  // A redraw of an open dialog (a post took its copy's place) keeps the focus on the same control.
+  keepFocus($('#detail-body'), 'act', () => { $('#detail-body').innerHTML = `
+    ${reportImage(r)}
     <div class="detail-main">
-      <div class="meta"><span class="type">${esc(label(r.type))}</span>${r.training ? '<span class="tag-train">訓練・試験</span>' : ''}
+      <div class="meta">${reportFlags(r, channelOnly(r))}
         <span class="time at">投稿 ${esc(jstFull.format(r.created_at * 1000))}（${ago(r.created_at)}）</span></div>
       <h3 id="detail-title">${esc(r.title)}</h3>
       ${r.rest ? `<pre>${esc(r.rest)}</pre>` : ''}
-      ${r.nmea.length ? `<details class="nmea"><summary>受信した電文（NMEA ${r.nmea.length}件）</summary>${r.nmea.map(esc).join('<br>')}</details>` : ''}
+      ${reportNmea(r)}
       <div class="detail-actions">
-        <a class="btn" href="${WEB}/${ne}" target="_blank" rel="noopener">Nostr で開く</a>
-        <a class="btn" href="nostr:${ne}">アプリで開く</a>
-        <button class="btn" type="button" data-copy="${esc(r.body)}">本文をコピー</button>
-        ${r.nmea.length ? `<button class="btn" type="button" data-copy="${esc(r.nmea.join('\n'))}">NMEA をコピー</button>` : ''}
-        <button class="btn ghost" type="button" data-copy="${esc(location.origin + location.pathname)}#${note}">リンクをコピー</button>
+        <a class="btn primary" id="detail-page" data-act="page" href="${esc(permalinkUrl(neventOf(r)))}">この通報のページ</a>
+        ${reportLinks(r)}
       </div>
-    </div>`;
-  if (location.hash !== '#' + note) history.replaceState(null, '', location.pathname + location.search + '#' + note);
+    </div>`; });
+  detailId = r.id;
+  history.replaceState(null, '', permalinkUrl(neventOf(r)));
   if (!d.open) d.showModal();
 }
-$('#detail').addEventListener('close', () => {
-  if (location.hash.startsWith('#note1')) history.replaceState(null, '', location.pathname + location.search);
-});
+/** Put the list's URL back once the dialog's report is left. */
+function leaveDetail() {
+  if (!detailId) return;
+  detailId = null;
+  history.replaceState(null, '', listUrl());
+}
+$('#detail').addEventListener('close', () => { if (!$('#detail').open) leaveDetail(); });
 $('#detail').addEventListener('click', (ev) => {
   if (ev.target === ev.currentTarget) ev.currentTarget.close();   // click on backdrop
   const c = ev.target.closest('[data-copy]');
   if (c) copy(c.dataset.copy, 'コピーしました');
+  const page = ev.target.closest('#detail-page');
+  // A plain click stays in this page (the report is loaded); a new tab or window works as a link.
+  if (page && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && ev.button === 0) {
+    ev.preventDefault();
+    const value = neventOf(state.events.get(detailId) || feed.posts.get(detailId));
+    leaveDetail();
+    ev.currentTarget.close();
+    history.pushState(null, '', permalinkUrl(value));
+    focusTitle = true;   // the dialog's focus was on a card that is now hidden
+    route();
+  }
 });
-let deepLink = location.hash.startsWith('#note1') ? location.hash.slice(1) : '';
-function openDeepLink() {
-  if (!deepLink) return;
-  const r = [...state.events.values()].find((x) => bech32('note', x.id) === deepLink);
-  if (r) { deepLink = ''; openDetail(r.id); }
+
+// The area names come from the map data; what cannot be read is shown as codes.
+let areaData = null;
+async function loadNames(map) {
+  const fetchJson = async (file) => {
+    const res = await fetch(`map/${file}`);
+    if (!res.ok) throw new Error(`${file}: ${res.status}`);
+    return res.json();
+  };
+  const layers = new Map();   // `${system}:${code}` -> name
+  const add = (topology, system) => {
+    for (const f of features(topology)) {
+      const s = system || Object.keys(LAYER).find((k) => LAYER[k] === f.object);
+      if (f.code) layers.set(`${s}:${f.code}`, f.name);
+    }
+  };
+  areaData ??= Promise.all(['base', 'marine', 'tsunami', 'groups', 'volcano'].map((n) => fetchJson(`${n}.json`)));
+  let groups = {};
+  try {
+    const [base, marine, tsunami, g, volcanoes] = await areaData;
+    groups = g;
+    add(base);
+    add(marine, 'marine');
+    add(tsunami, 'tsunami');
+    for (const [code, v] of Object.entries(volcanoes)) layers.set(`volcano:${code}`, v[2]);
+    const areas = drawnAreas(map.areas, groups);
+    const files = [...new Set(areas.filter((a) => a.system === 'city').map((a) => `city/${cityFile(a.code)}.json`))];
+    if (areas.some((a) => a.system === 'flood')) files.push('flood.json');
+    const more = await Promise.allSettled(files.map(fetchJson));
+    more.forEach((r, i) => { if (r.status === 'fulfilled') add(r.value, files[i] === 'flood.json' ? 'flood' : 'city'); });
+  } catch {
+    areaData = null;   // read again next time
+  }
+  return areaNames(map, groups, (system, code) => layers.get(`${system}:${code}`) || null);
 }
+
+const PERMALINK_ERROR = {
+  link: 'リンクを読み取れません。通報の ID（nevent・note・64桁の16進）を確かめてください。',
+  author: 'このリンクは、しらすの投稿ではありません。',
+  missing: 'この通報は見つかりません。リレーに残っていないか、しらすの投稿ではありません。',
+  signature: '署名を確認できないため、表示しません。',
+  closed: 'リレーが読み込みを断りました。しばらくしてから再試行してください。',
+  timeout: 'リレーから応答がありません。しばらくしてから再試行してください。',
+};
+const LIST_TITLE = document.title;
+let permaSeq = 0;
+let permaRecord = null;
+let focusTitle = false;   // move the focus to the report's title once it is shown
+
+function permalinkShell(body) {
+  $('#permalink-body').innerHTML = body;
+}
+
+/** Show the report `value` names. It stays the one in the link, even if a copy or its post replaces it in the list. */
+async function openPermalink(value) {
+  const seq = ++permaSeq;
+  permaRecord = null;
+  document.title = LIST_TITLE;
+  const target = parseTarget(value);
+  const fail = (state) => {
+    permalinkShell(`<p class="perma-state" data-state="${state}" role="alert">${esc(PERMALINK_ERROR[state])}</p>` +
+      (state === 'timeout' || state === 'closed' ? '<button class="btn" type="button" id="permalink-retry">再試行</button>' : ''));
+  };
+  if (target.error) { focusTitle = false; fail(target.error); return; }
+  permalinkShell('<p class="perma-state muted" data-state="loading" role="status">通報を読み込み中…</p>');
+  // The sample loads at once, so a sample post is found among the loaded ones.
+  await sampleLoaded;
+  const result = await loadPost(target.id, {
+    known: feed.posts.get(target.id), fetch: (filters) => relay.fetch(filters), verify, parse,
+  });
+  if (seq !== permaSeq) return;
+  if (result.state !== 'ok') { focusTitle = false; fail(result.state); return; }
+  renderPermalink(result.record);
+}
+
+function renderPermalink(r) {
+  permaRecord = r;
+  // The mark only for a post the list also holds as it is (a fetched one may have a kind 1 unread).
+  const only = state.events.get(r.id) === r && channelOnly(r);
+  permalinkShell(`
+    <article class="perma">
+      ${reportImage(r)}
+      <div class="detail-main">
+        <div class="meta">${reportFlags(r, only)}</div>
+        <h2 id="permalink-title" tabindex="-1">${esc(r.title)}</h2>
+        <p class="perma-time muted">投稿 <time datetime="${new Date(r.created_at * 1000).toISOString()}">${esc(jstFull.format(r.created_at * 1000))}</time>
+          （<span id="permalink-ago">${ago(r.created_at)}</span>）</p>
+        ${r.rest ? `<pre>${esc(r.rest)}</pre>` : ''}
+        <div class="perma-areas" id="permalink-areas" hidden><h3>区域</h3><ul></ul></div>
+        ${reportNmea(r)}
+        <div class="detail-actions">${reportLinks(r)}</div>
+      </div>
+    </article>`);
+  // Colors go through CSSOM (CSP); on the article, which sets its own default.
+  $('#permalink-body .perma').style.setProperty('--c', typeColor(r.type));
+  document.title = `${r.title} | しらす`;
+  if (focusTitle) { focusTitle = false; $('#permalink-title').focus({ preventScroll: true }); }
+  if (r.map && (r.map.areas.length || r.map.volcanoes.length)) {
+    loadNames(r.map).then((names) => {
+      if (permaRecord !== r || !names.length) return;
+      $('#permalink-areas ul').innerHTML = names.map((n) => `<li>${esc(n)}</li>`).join('');
+      $('#permalink-areas').hidden = false;
+    });
+  }
+}
+
+function renderPermalinkTime() {
+  const el = $('#permalink-ago');
+  if (el && permaRecord) el.textContent = ago(permaRecord.created_at);
+}
+
+$('#permalink').addEventListener('click', (ev) => {
+  const c = ev.target.closest('[data-copy]');
+  if (c) copy(c.dataset.copy, 'コピーしました');
+  if (ev.target.closest('#permalink-retry')) openPermalink(permaValue);
+});
+
+/** The list or a permanent page, as the URL says. */
+function route() {
+  permaValue = new URLSearchParams(location.search).get('e');
+  const single = permaValue !== null;
+  for (const section of document.querySelectorAll('[data-list]')) section.hidden = single;
+  $('#permalink').hidden = !single;
+  $('.skip').setAttribute('href', single ? '#permalink' : '#reports');
+  if (single) {
+    pausePlay();
+    window.scrollTo(0, 0);
+    openPermalink(permaValue);
+  } else {
+    permaSeq += 1;
+    permaRecord = null;
+    focusTitle = false;
+    document.title = LIST_TITLE;
+    $('#permalink-body').replaceChildren();
+    startList();
+    render();
+  }
+}
+/** Leave the permanent page for the list, then go to the section `hash` names. */
+function showList(hash = '') {
+  history.pushState(null, '', listUrl() + hash);
+  route();
+  if (hash) document.querySelector(hash)?.scrollIntoView();
+}
+window.addEventListener('popstate', () => {
+  if (detailId) { detailId = null; $('#detail').close(); }
+  // A link to a section of the page (#licenses) also fires popstate: nothing to route then.
+  if (new URLSearchParams(location.search).get('e') !== permaValue) route();
+});
+// Links to the list's sections (and "← 最近の通報へ") on a permanent page leave it.
+document.addEventListener('click', (ev) => {
+  if (permaValue === null || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
+  const a = ev.target.closest('a');
+  const href = a?.getAttribute('href');
+  if (a?.id === 'permalink-back') { ev.preventDefault(); showList(); return; }
+  if (!href?.startsWith('#') || href === '#licenses' || href === '#permalink' || href.startsWith('#lic-')) return;
+  ev.preventDefault();
+  showList(href === '#' ? '' : href);
+});
 
 // ---- loading from the relay -------------------------------------------------
 const verify = createVerifier();
@@ -863,11 +1214,49 @@ async function ingest(e, { live = false } = {}) {
     state.oldest = Math.min(state.oldest, at);
     state.newest = Math.max(state.newest, at);
   }
-  if (!r) return false;
-  if (live) { freshIds.add(r.id); markArrived(r.id); toast(`新しい通報: ${label(r.type)}`); }
+  if (!r) { followCopy(e?.id); return false; }
+  if (r.replaced) adopt(r.replaced, r);
+  else if (live) { freshIds.add(r.id); markArrived(r.id); toast(`新しい通報: ${label(r.type)}`); }
   render();
-  openDeepLink();
   return true;
+}
+
+/** A copy that is not listed: a shared link naming it (area=post:<id>) means the post shown for it. */
+function followCopy(id) {
+  const shown = feed.shownFor(id);
+  if (!shown || shown === id || pendingArea !== `post:${id}`) return;
+  state.area = pendingArea = `post:${shown}`;
+  // Drawn already: nothing redraws for a copy, so it is chosen now.
+  if (mapDrawn?.choices.some((c) => c.key === pendingArea)) {
+    pendingArea = null;
+    reportMap.select(state.area, { keep: true });
+  }
+  saveUrl();
+}
+
+/** A post took the place of its copy: everything that holds the old id follows, so nothing shows twice. */
+function adopt(old, r) {
+  if (freshIds.delete(old)) freshIds.add(r.id);
+  if (arrived.has(old)) { arrived.set(r.id, arrived.get(old)); arrived.delete(old); }
+  const key = (k) => (k === `post:${old}` ? `post:${r.id}` : k);
+  state.area = key(state.area);
+  pendingArea = key(pendingArea);
+  mapLastChoice = key(mapLastChoice);
+  reportMap.selected = key(reportMap.selected);
+  const play = state.play;
+  if (play) {
+    const i = play.plan.posts.findIndex((p) => p.id === old);
+    if (i >= 0) play.plan.posts[i] = r;
+    if (play.shown.delete(old)) play.shown.add(r.id);
+  }
+  // Elements keep the focus across the redraw by their id.
+  for (const el of document.querySelectorAll(`#cards [data-id="${old}"], #map-side [data-id="${old}"], #now [data-id="${old}"]`)) {
+    el.dataset.id = r.id;
+    if (el.dataset.key === `id:${old}`) el.dataset.key = `id:${r.id}`;
+  }
+  if ($('#now').dataset.id === old) $('#now').dataset.id = r.id;
+  if (detailId === old) openDetail(r.id);
+  saveUrl();
 }
 
 // One subscription for history and live posts, so nothing published while the history
@@ -1036,13 +1425,23 @@ q.addEventListener('input', () => {
     state.q = value; filtersChanged(); state.shown = PAGE; saveUrl(); render();
   }, 150);
 });
-$('#cards').addEventListener('click', (ev) => { const c = ev.target.closest('.card'); if (c) openDetail(c.dataset.id); });
+$('#cards').addEventListener('click', (ev) => {
+  const fold = ev.target.closest('[data-fold]');
+  if (fold) {
+    const stream = fold.dataset.fold;
+    if (!state.foldOpen.delete(stream)) state.foldOpen.add(stream);
+    renderList();
+    return;
+  }
+  const c = ev.target.closest('.card');
+  if (c) openDetail(c.dataset.id);
+});
 $('#cards').addEventListener('keydown', (ev) => {
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList.contains('card')) { ev.preventDefault(); openDetail(ev.target.dataset.id); }
 });
 $('#more').addEventListener('click', async () => {
   state.shown += PAGE;
-  if (sorted().filter((r) => matches(r)).length < state.shown) await loadOlder();
+  if (foldRows(sorted().filter((r) => matches(r))).length < state.shown) await loadOlder();
   render();
 });
 $('#copy-npub').addEventListener('click', () => copy(bech32('npub', BOT), '公開鍵（npub）をコピーしました'));
@@ -1171,8 +1570,8 @@ async function loadSampleMap() {
     if (!res.ok) throw new Error(res.status);
     const t = now();
     for (const { age, event } of await res.json()) {
-      const r = parse({ ...event, created_at: t - age });
-      state.events.set(r.id, r);
+      const r = feed.insert({ ...event, created_at: t - age });
+      if (!r) { followCopy(event.id); continue; }
       state.oldest = Math.min(state.oldest, r.created_at);
       state.newest = Math.max(state.newest, r.created_at);
     }
@@ -1186,19 +1585,35 @@ async function loadSampleMap() {
   // so tests/page.test.mjs can check late posts against the time-lapse.
   window.shirasuPreview = {
     add(event, { age = 0 } = {}) {
-      const r = parse({ ...event, created_at: now() - age });
-      state.events.set(r.id, r);
+      const r = feed.insert({ ...event, created_at: now() - age });
+      if (!r) { followCopy(event.id); return null; }
       state.oldest = Math.min(state.oldest, r.created_at);
       state.newest = Math.max(state.newest, r.created_at);
-      freshIds.add(r.id);
+      if (r.replaced) adopt(r.replaced, r); else freshIds.add(r.id);
       render();
       return r.id;
     },
   };
 }
 
+// The channel's own link (its kind 40 event).
+if (CHANNEL) {
+  const channel = nevent(CHANNEL, RELAY, BOT, 40);
+  $('#channel-web').href = `https://njump.me/${channel}`;
+  $('#channel-app').href = `nostr:${channel}`;
+  $('#channel-line').hidden = false;
+}
+
+// The posts are read when the list is first shown: a permanent page asks only for its own.
+let listStarted = false;
+function startList() {
+  if (listStarted || SAMPLE_MAP) return;
+  listStarted = true;
+  startPosts();
+}
+
 loadLicenses();
 startStatus();
 if (!SAMPLE_STATUS) { checkImages(); setInterval(checkImages, 60000); }
-if (SAMPLE_MAP) loadSampleMap(); else startPosts();
-render();
+const sampleLoaded = SAMPLE_MAP ? loadSampleMap() : Promise.resolve();
+route();

@@ -244,7 +244,7 @@ CREATE TABLE IF NOT EXISTS weather_volume (
 5. 消去: `mark_rejected`・`mark_corrupt`・`mark_failed`（期限・`MAX_ATTEMPTS`）・`maintain_in_transaction`（期限切れと7日）・`add_channel_copy(replace=True)` で、`kind1_key` が一致する行を消す（`post_threads` と同じ箇所）。
 6. バックアップ: `backup.py` は表があれば種類が table であること・列・主キー・値（空でない鍵、有限の時刻、JSON の組、0/1 の `kind1`、整数のコード）を確かめ、無い古いバックアップも受け付ける。
 7. 設定と数: `Settings` に `SHIRASU_CHANNEL_ONLY_REPEATS`（`--check-settings`・`settings_fingerprint`・`compose.yaml`・`.env.example`）。`volume_failures` と、チャンネルだけにした件数 `channel_only_reports` を状態・メトリクス（`shirasu_volume_failures_total`・`shirasu_channel_only_reports_total`）・`--status` に出す。
-8. サイト: `site/js/model.js` の `isPost` が、チャンネルの root を持ち `reply` のない kind 42 で、訓練**または** `channel-only` の旗を持つものを表示する（訓練としては数えない）。コメントと `docs/design/nip28-channel.md` 5章・`shirasu/channel.py` の説明も直す。
+8. サイト: チャンネルの root を持ち `reply` のない kind 42 を表示する（2026-12-17 のサイトの改善で、kind 42 は訓練に限らず表示し、kind 1 の写しは1件にまとめる方式になった。`channel-only` の写しは kind 1 がないのでそのまま表示され、訓練としては数えない。旗は `isChannelOnly` で読める）。コメントと `docs/design/nip28-channel.md` 5章・`shirasu/channel.py` の説明も直す。
 
 ### 2.5 実データでの見込み（2026-12-10 07時〜12-17 07時 JST、wss://yabu.me のボットの kind 1 48 件に規則を当てた試算）
 
