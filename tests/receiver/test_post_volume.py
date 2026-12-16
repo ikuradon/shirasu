@@ -356,8 +356,10 @@ class ChannelOnlyEventTests(VolumeCase):
     def test_a_channel_only_post_records_no_thread_and_does_not_reply(self):
         self.round(marine((WIND, WEST)))
         threads = self.rows('post_threads')
-        ((_, event),) = self.summarize(marine((0, WEST), issue=1))
-        self.assertEqual([tag for tag in vectors(event) if tag[0] == 'p'], [])
+        with patch.object(self.service, '_thread', wraps=self.service._thread) as lookup:
+            # An all clear of a warned region would reply to it on kind 1.
+            self.assertEqual(self.destination(self.summarize(marine((0, WEST), issue=1))), 'channel')
+        lookup.assert_not_called()
         self.assertEqual(self.rows('post_threads'), threads)
 
 
