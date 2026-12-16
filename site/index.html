@@ -52,13 +52,14 @@
           <a class="btn" href="https://github.com/ikuradon/shirasu" target="_blank" rel="noopener">ソースコード</a>
           <button class="btn ghost" type="button" id="copy-npub" title="公開鍵をコピー">npub をコピー</button>
         </div>
+        <p class="fine" id="channel-line" hidden>通報は<a id="channel-web" target="_blank" rel="noopener noreferrer">しらすのチャンネル</a>（NIP-28）でも読めます（<a id="channel-app">アプリで開く</a>）。訓練・試験の通報はチャンネルにだけ投稿します。</p>
         <p class="fine">公式の防災情報ではありません。避難などの判断は、気象庁・自治体などの公式の発表に従ってください。</p>
       </div>
       <ol class="flow" aria-label="しくみ">
         <li><span class="flow-ico" aria-hidden="true">🛰️</span><b>みちびき</b><small>L1S で災危通報（QZQSM）を配信</small></li>
         <li><span class="flow-ico" aria-hidden="true">📡</span><b>受信機</b><small>電文を復号・整形・署名</small></li>
         <li><span class="flow-ico" aria-hidden="true">🗺️</span><b>画像サービス</b><small>電文から地図を描画</small></li>
-        <li><span class="flow-ico" aria-hidden="true">🟣</span><b>Nostr</b><small>kind 1 として投稿</small></li>
+        <li><span class="flow-ico" aria-hidden="true">🟣</span><b>Nostr</b><small>kind 1 とチャンネルに投稿（訓練・試験はチャンネルだけ）</small></li>
       </ol>
     </div>
   </section>
@@ -182,7 +183,7 @@
     <div class="status-overall" id="status-overall"></div>
     <div class="status-grid" id="status-grid"></div>
     <p class="fine">状態は、受信機が5分ごとに Nostr へ出す最小限の情報（正常か・最終受信時刻・未送信件数・版）だけです。
-      内部のエラー内容などは公開していません。「最終投稿」はリレーから直接読んだ値です。</p>
+      内部のエラー内容などは公開していません。「最終投稿」はリレーから直接読んだ、kind 1 とチャンネルの投稿のうち最も新しい時刻です。</p>
   </section>
 
   <section id="licenses" class="wrap section">

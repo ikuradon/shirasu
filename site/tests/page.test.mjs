@@ -312,6 +312,14 @@ describe('the page', { skip: chrome ? false : 'no Chrome (set CHROME to run the 
     await page.close();
   });
 
+  test('the channel is linked, and the hero says where posts go', async () => {
+    const page = await open('');
+    assert.equal(await page.eval(`document.querySelector('#channel-line').hidden`), false);
+    assert.match(await page.eval(attr('#channel-web', 'href')), /^https:\/\/njump\.me\/nevent1/);
+    assert.match(await page.eval(text('.flow')), /kind 1 とチャンネルに投稿（訓練・試験はチャンネルだけ）/);
+    await page.close();
+  });
+
   // ---- the channel copy and its post ------------------------------------------------
 
   const copyOf = (event, id) => ({ ...event, id, kind: 42, tags: [['e', CHANNEL, 'wss://yabu.me', 'root'], ...event.tags] });

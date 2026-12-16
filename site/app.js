@@ -4,7 +4,7 @@ import { createVerifier } from './js/verifier.js';
 import { Feed, nextPage } from './js/feed.js';
 import { wellFormed } from './js/verify.js';
 import {
-  BOT, CHANNEL_MESSAGE_KIND, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared, isPost, isRead,
+  BOT, CHANNEL, CHANNEL_MESSAGE_KIND, STATUS_KIND, STATUS_D, TYPES, label, parse, statusFrom, overallState, buckets, isCleared, isPost, isRead,
   postFilter,
 } from './js/model.js';
 import { renderMarkdown, repoLinkResolver } from './js/markdown.js';
@@ -1432,6 +1432,14 @@ async function loadSampleMap() {
       return r.id;
     },
   };
+}
+
+// The channel's own link (its kind 40 event).
+if (CHANNEL) {
+  const channel = nevent(CHANNEL, RELAY, BOT, 40);
+  $('#channel-web').href = `https://njump.me/${channel}`;
+  $('#channel-app').href = `nostr:${channel}`;
+  $('#channel-line').hidden = false;
 }
 
 // The posts are read when the list is first shown: a permanent page asks only for its own.
