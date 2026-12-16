@@ -529,8 +529,11 @@ class MarineCollector:
                     entries if held == listed else (),
                 )
 
-    def complete(self, batch, events, now):
-        """Commit the signed post (events as in outbox.check_events) and close its round in one transaction."""
+    def complete(self, batch, events, now, thread=None):
+        """Commit the signed post (events as in outbox.check_events) and close its round in one transaction.
+
+        ``thread`` (outbox.PostThread) is recorded only when the post's events are saved.
+        """
         now = finite_timestamp(now)
         events = check_events(batch.key, events)
         with self.connection:
@@ -546,7 +549,7 @@ class MarineCollector:
             if not existing and self.outbox.pending_count() - len(members) >= self.outbox.max_pending:
                 return 'full'
             if not existing:
-                self.outbox.insert_events_in_transaction(events, now)
+                self.outbox.insert_events_in_transaction(events, now, thread)
             self._close(batch.group_key, now, batch.pairs, 'active')
             return 'duplicate' if existing else 'queued'
 

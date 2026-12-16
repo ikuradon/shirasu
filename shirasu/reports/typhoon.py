@@ -453,8 +453,11 @@ class TyphoonCollector:
                 group['deadline'],
             )
 
-    def complete(self, batch, events, now):
-        """Commit the signed summary (events as in outbox.check_events) and close its points in one transaction."""
+    def complete(self, batch, events, now, thread=None):
+        """Commit the signed summary (events as in outbox.check_events) and close its points in one transaction.
+
+        ``thread`` (outbox.PostThread) is recorded only when the post's events are saved.
+        """
         now = finite_timestamp(now)
         events = check_events(batch.key, events)
         with self.connection:
@@ -472,7 +475,7 @@ class TyphoonCollector:
             if not existing and self.outbox.pending_count() - len(members) >= self.outbox.max_pending:
                 return 'full'
             if not existing:
-                self.outbox.insert_events_in_transaction(events, now)
+                self.outbox.insert_events_in_transaction(events, now, thread)
             self.connection.execute(
                 """
                 UPDATE typhoon_reports SET state = 'done'

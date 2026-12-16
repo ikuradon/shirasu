@@ -56,6 +56,7 @@ from shirasu.outbox import (
     DEFAULT_RETRY_MAX_AGE_SECONDS,
     MAX_ATTEMPTS,
     Outbox,
+    PostThread,
     channel_key,
     report_key,
 )
@@ -71,7 +72,15 @@ from shirasu.reports.marine import (
 )
 from shirasu.reports.nankai import NankaiCollector, late_page_message, nankai_page_message, nankai_summary
 from shirasu.reports.publication import message_hashtags, post_message
-from shirasu.reports.tags import nankai_tags, report_hashtags, report_tags
+from shirasu.reports.tags import (
+    marine_thread_keys,
+    nankai_tags,
+    nankai_thread_keys,
+    report_hashtags,
+    report_tags,
+    report_thread_keys,
+    typhoon_thread_keys,
+)
 from shirasu.reports.typhoon import TyphoonCollector, typhoon_summary
 from shirasu.status_event import STATUS_IDENTIFIER, STATUS_KIND, StatusPublisher, receiver_version
 
@@ -101,8 +110,10 @@ class Settings:
     status_event: bool = False
     # The NIP-28 channel (shirasu.channel) from SHIRASU_CHANNEL_ID; None posts kind 1 only.
     channel: Channel | None = None
-    # The relay the site reads, for the channel's e tag and --create-channel's confirmation.
+    # The relay the site reads: the hint of e tags (channel and replies) and --create-channel's confirmation.
     channel_relay: str = ''
+    # Post a follow-up as a NIP-10 reply to its first post (docs/design/post-volume.md); SHIRASU_FOLLOW_UP_REPLIES.
+    follow_up_replies: bool = True
 
     @classmethod
     def load(cls, legacy=_FIND_CONFIG, environ=None, secrets_dir=None):
@@ -132,6 +143,7 @@ class Settings:
             status_event=switch(values, 'SHIRASU_STATUS_EVENT', cls.status_event),
             channel=channel_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
             channel_relay=channel_relay_from_settings(values, configuration.required(values, 'SHIRASU_RELAY_URLS')),
+            follow_up_replies=switch(values, 'SHIRASU_FOLLOW_UP_REPLIES', cls.follow_up_replies),
         )
         if (
             not all(math.isfinite(v) for v in (settings.retry_max_age, settings.dedup_seconds, settings.read_timeout))
@@ -259,6 +271,7 @@ def settings_fingerprint(settings):
         'nankai_wait_seconds': settings.nankai_wait_seconds,
         'marine_wait_seconds': settings.marine_wait_seconds,
         'status_event': 'enabled' if settings.status_event else 'disabled',
+        'follow_up_replies': 'enabled' if settings.follow_up_replies else 'disabled',
         'channel': 'disabled'
         if settings.channel is None
         else f'{settings.channel.event_id} relay={settings.channel.relay or "(none)"}',
@@ -295,9 +308,18 @@ class Nostr:
     def identity(self):
         return self.keys.public_key().to_hex()
 
-    def build_event(self, message, image_url=None, image_alt=None, image_mime='image/png', machine_tags=()):
+    def build_event(
+        self, message, image_url=None, image_alt=None, image_mime='image/png', machine_tags=(), reply_to=None
+    ):
+        """A signed kind 1 post; ``reply_to`` (root event ID, relay hint) makes it a NIP-10 reply."""
         builder = EventBuilder(Kind(1), message)
-        tags = [Tag.parse(['t', hashtag]) for hashtag in message_hashtags(message)]
+        tags = []
+        if reply_to is not None:
+            root_id, relay = reply_to
+            author = self.keys.public_key().to_hex()
+            # A direct reply to the root: NIP-10 marks it "root" only.
+            tags += [Tag.parse(['e', root_id, relay, 'root', author]), Tag.parse(['p', author])]
+        tags += [Tag.parse(['t', hashtag]) for hashtag in message_hashtags(message)]
         if image_url is not None:
             if image_mime not in ('image/png', 'image/webp'):
                 raise ValueError('Unsupported image MIME type')
@@ -310,11 +332,12 @@ class Nostr:
     def build_channel_event(self, event, channel, training=False):
         """The kind 42 copy of a signed kind 1 post in a NIP-28 channel.
 
-        Content, created_at and tags are those of the post; NIP-28's root tag comes
+        Content, created_at and tags are those of the post, except the NIP-10 e and p
+        tags of a reply (an e root there means the channel); NIP-28's root tag comes
         first. A training copy always carries ["t", "訓練"], even when the post's
         footer (and so its hashtag) could not be made: the site reads it.
         """
-        vectors = [tag.to_vec() for tag in event.tags()]
+        vectors = [vector for tag in event.tags() if (vector := tag.to_vec())[0] not in ('e', 'p')]
         if training and TRAINING_TAG not in vectors:
             vectors.append(TRAINING_TAG)
         tags = [Tag.parse(channel.root_tag()), *(Tag.parse(vector) for vector in vectors)]
@@ -383,9 +406,13 @@ class Service:
         nankai_wait_seconds=DEFAULT_COLLECTION_WAIT_SECONDS,
         marine_wait_seconds=DEFAULT_MARINE_WAIT_SECONDS,
         channel=None,
+        channel_relay='',
+        follow_up_replies=True,
     ):
         self.nostr = nostr
         self.channel = channel
+        self.channel_relay = channel_relay
+        self.follow_up_replies = follow_up_replies
         self.outbox = outbox
         self.stop = stop
         self.clock = clock
@@ -465,7 +492,36 @@ class Service:
             logger.warning('Machine tags unavailable: %s; publishing without them', type(error).__name__)
             return ()
 
-    def _build_event(self, message, entries, *, include_image=True, machine_tags=()):
+    def _thread(self, make_keys, training, now):
+        """The PostThread of a post about to be signed, or None when it takes no part in threads.
+
+        A test or training post that goes to the channel only is neither a reply nor
+        a root. Failing to make or look up the keys leaves the post at the top level;
+        a database failure stops the receiver as any other does.
+        """
+        if not self.follow_up_replies or (training and self.channel is not None):
+            return None
+        try:
+            keys = make_keys()
+            if not (keys.first or keys.latest or keys.replies):
+                return None
+            found = (self.outbox.thread_root(group, now) for group in keys.replies)
+            return PostThread(keys.first, keys.latest, next((root for root in found if root), None))
+        except sqlite3.Error:
+            raise
+        except Exception as error:
+            self._count('thread_failures')
+            logger.warning('Follow-up thread unavailable: %s; publishing at the top level', type(error).__name__)
+            return None
+
+    def _reply_options(self, thread):
+        """build_event's arguments that make a follow-up reply to its root; none otherwise."""
+        if thread is None or thread.root is None:
+            return {}
+        return {'reply_to': (thread.root.event_id, self.channel_relay)}
+
+    def _build_event(self, message, entries, *, include_image=True, machine_tags=(), reply=None):
+        reply = reply or {}
         if self.images is not None and include_image:
             try:
                 image_url = self.images.url(entries)
@@ -488,8 +544,9 @@ class Service:
                     image_alt=alt,
                     image_mime=self.images.mime,
                     machine_tags=machine_tags,
+                    **reply,
                 )
-        return self.nostr.build_event(message, machine_tags=machine_tags)
+        return self.nostr.build_event(message, machine_tags=machine_tags, **reply)
 
     def _count(self, name):
         self.state[name] = self.state.get(name, 0) + 1
@@ -552,11 +609,13 @@ class Service:
         row_tags,
         training=lambda: False,
         row_training=None,
+        thread_keys=None,
     ):
         """Queue a collection summary, as text if only its image fails.
 
         ``tags()`` makes the summary's machine tags and ``row_tags(row)`` those of one saved report;
         ``training()`` and ``row_training(row)`` tell test or training messages (channel.is_training_report).
+        ``thread_keys()`` places the summary among follow-ups (reports.tags.ThreadKeys).
         """
         try:
             message = summary()
@@ -566,12 +625,17 @@ class Service:
             self._fail_batch(collector, batch, single, label, now, row_tags, row_training or (lambda row: training()))
             return
         machine_tags = self._machine_tags(tags)
+        thread = None if thread_keys is None else self._thread(thread_keys, is_training, now)
+        # One reply tag for every version of this post, the text fallback included.
+        reply = self._reply_options(thread)
         try:
-            event = self._build_event(message, entries, include_image=bool(entries), machine_tags=machine_tags)
+            event = self._build_event(
+                message, entries, include_image=bool(entries), machine_tags=machine_tags, reply=reply
+            )
         except Exception:
             logger.exception('%s summary image failed; publishing text', label)
             try:
-                event = self.nostr.build_event(message, machine_tags=machine_tags)
+                event = self.nostr.build_event(message, machine_tags=machine_tags, **reply)
             except Exception as error:
                 self._signing_failed(label, error, now)
                 return
@@ -582,7 +646,7 @@ class Service:
             self._signing_failed(label, error, now)
             return
         self._signing_ok(label)
-        result = collector.complete(batch, events, now)
+        result = collector.complete(batch, events, now, **({} if thread is None else {'thread': thread}))
         if result == 'full':
             # Nothing is lost: the reports stay saved in their collection and
             # the summary is tried again on every pass. It is not a dropped
@@ -642,7 +706,7 @@ class Service:
             self.typhoons.maintain(now)
         self.marine.maintain(now)
 
-    def _enqueue(self, report, key, event, now):
+    def _enqueue(self, report, key, event, now, thread=None):
         self._maintain_collections(now)
         try:
             events = self._post_events(key, event, is_training_report(report))
@@ -650,7 +714,7 @@ class Service:
             logger.exception('Report discarded report=%s; its channel copy cannot be signed', type(report).__name__)
             self._count('discarded_reports')
             return 'failed'
-        result = self.outbox.enqueue_events(key, events, now)
+        result = self.outbox.enqueue_events(key, events, now, thread)
         if result == 'queued':
             self.state['last_queued'] = now
             logger.info('Queued report=%s event=%s', type(report).__name__, ','.join(row[2] for row in events))
@@ -692,10 +756,11 @@ class Service:
         return self._post_alone(report, page, include_image, now, marine)
 
     def _post_alone(self, report, page, include_image, now, marine=None):
-        event = self._report_event(report, page, include_image, marine)
+        thread = self._thread(lambda: report_thread_keys(report, marine=marine), is_training_report(report), now)
+        event = self._report_event(report, page, include_image, marine, self._reply_options(thread))
         if event is None:
             return 'failed'
-        result = self._enqueue(report, report_key(report), event, now)
+        result = self._enqueue(report, report_key(report), event, now, thread)
         if marine is not None and result == 'queued':
             # Its listed pairs are posted now.
             self.marine.posted_alone(report, now, marine)
@@ -709,7 +774,7 @@ class Service:
             self.wake.set()
         return result
 
-    def _report_event(self, report, page, include_image, marine=None):
+    def _report_event(self, report, page, include_image, marine=None, reply=None):
         """Sign one report on its own, falling back to plain text; None when it cannot be published.
 
         ``marine`` names the pairs a marine message's post lists: body, area tags and image show only those.
@@ -727,7 +792,9 @@ class Service:
                 message = marine_message(report, marine)
             else:
                 message = late_page_message(report) if page else report_message(report)
-            event = self._build_event(message, entries, include_image=include_image, machine_tags=machine_tags)
+            event = self._build_event(
+                message, entries, include_image=include_image, machine_tags=machine_tags, reply=reply
+            )
         except Exception:
             if marine is not None:
                 # The decoder's text would list pairs that were posted or superseded.
@@ -739,7 +806,7 @@ class Service:
             logger.exception('Report could not be formatted report=%s; publishing text only', type(report).__name__)
             self._count('text_fallbacks')
             try:
-                event = self.nostr.build_event(self._text(report), machine_tags=machine_tags)
+                event = self.nostr.build_event(self._text(report), machine_tags=machine_tags, **(reply or {}))
             except Exception:
                 logger.exception('Report discarded report=%s; it cannot be published', type(report).__name__)
                 self._count('discarded_reports')
@@ -797,6 +864,7 @@ class Service:
                 lambda row: nankai_tags(batch, (row['report_key'],)),
                 # Pages are not decoded again; the issuance holds their classification.
                 training=lambda: batch.classification == 7,
+                thread_keys=lambda: nankai_thread_keys(batch.group_key, batch.mode, batch.update),
             )
 
     def _summarize_typhoons(self, typhoons):
@@ -819,6 +887,7 @@ class Service:
                 lambda row: report_tags((_saved_report(row),)),
                 training=lambda: any(is_training_report(report) for report in batch.reports),
                 row_training=lambda row: is_training_report(_saved_report(row)),
+                thread_keys=lambda: typhoon_thread_keys(batch.group_key, batch.update),
             )
 
     def _summarize_marine(self):
@@ -843,6 +912,9 @@ class Service:
                 lambda row: report_tags((_saved_report(row),), marine=batch.row_pairs(row)),
                 training=lambda: training,
                 row_training=lambda row: training,
+                thread_keys=lambda: marine_thread_keys(
+                    batch.group_key, batch.classification, batch.pairs, batch.update
+                ),
             )
 
     async def _send(self, record, event):
@@ -1017,6 +1089,8 @@ async def run(settings, stop=None):
                 nankai_wait_seconds=settings.nankai_wait_seconds,
                 marine_wait_seconds=settings.marine_wait_seconds,
                 channel=settings.channel,
+                channel_relay=settings.channel_relay,
+                follow_up_replies=settings.follow_up_replies,
             )
             service.adopt_channel()
             thread_stop = threading.Event()
