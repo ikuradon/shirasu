@@ -113,15 +113,15 @@ def _runtime(directory, *, candidate=False):
     http = importlib.import_module('image_service.app')
     for module in (protocol, http):
         _origin(module, directory)
-    expected = ('v1', 'v2', 'v3', 'v4') + (('v5', 'v6') if candidate else ())
+    expected = ('v1', 'v2', 'v3', 'v4') + (('v5', 'v6', 'v7') if candidate else ())
     _require(tuple(protocol.SUPPORTED_VERSIONS) == expected, 'Artifact URL generations differ from the rehearsal')
     _require(tuple(http.RENDERERS) == expected, 'Artifact HTTP generations differ from its protocol')
     if candidate:
         profile = importlib.import_module('shirasu.images.versions' if packaged else 'image_versions')
         _origin(profile, directory)
         _require(
-            profile.CANDIDATE_VERSION == 'v5' and profile.NANKAI_TOPIC_VERSIONS == ('v5', 'v6'),
-            'Candidate topic capability is not enabled for v5 and v6 only',
+            profile.CANDIDATE_VERSION == 'v5' and profile.NANKAI_TOPIC_VERSIONS == ('v5', 'v6', 'v7'),
+            'Candidate topic capability is not enabled for v5, v6 and v7 only',
         )
     return protocol, http.app
 
@@ -690,6 +690,34 @@ def _check_v6(app, protocol, attachments, bodies, images, *, everything=False):
     return {'scope': 'all' if everything else 'sample', 'posts': posts, 'distinct_images': len(checked), 'moved': moved}
 
 
+def marine_only(cases):
+    """Require that the images v7 draws differently from v6 are marine ones, and that there are some."""
+    _require(cases and all(case == 'marine' for case in cases), 'v7 must differ from v6 on marine images only')
+
+
+def _check_v7(app, protocol, v6, images):
+    """Render the v6-checked posts as v7: the same bytes, except the marine images."""
+    checked, posts = {}, []
+    for row in v6['posts']:
+        v6_path = urlsplit(row['url']).path
+        entries = protocol.parse_path(v6_path, {KEY_ID: KEY})
+        v7_path = protocol.make_path(entries, KEY_ID, KEY, version='v7')
+        if v7_path not in checked:
+            print(f'v7 {row["case"]} / {row["number"]}', flush=True)
+            response = _request(app, v7_path)
+            image = _png_response(response, (1920, 1080))
+            changed = image['sha256'] != row['image']['sha256']
+            path = row['image']['path']
+            if changed:
+                name = f'v7-{row["case"]}-{row["number"]:02d}.png'
+                (images / name).write_bytes(response['body'])
+                path = images.name + '/' + name
+            checked[v7_path] = {**image, 'path': path, 'changed': changed}
+        posts.append({'case': row['case'], 'number': row['number'], 'url': ORIGIN + v7_path, 'image': checked[v7_path]})
+    marine_only([row['case'] for row in posts if row['image']['changed']])
+    return {'posts': posts, 'distinct_images': len(checked)}
+
+
 def check_candidate(bundle, events, legacy_result, output, *, all_v6=False):
     """Verify real signed post URLs against only the candidate's image sources."""
     from tools.release.prepare_release_candidate import verify_bundle
@@ -752,6 +780,7 @@ def check_candidate(bundle, events, legacy_result, output, *, all_v6=False):
                 }
             )
         v6 = _check_v6(app, protocol, attachments, bodies, images, everything=all_v6)
+        v7 = _check_v7(app, protocol, v6, images)
         transition_results = []
         for number, (row, path) in enumerate(transitions, 1):
             if path is None:
@@ -812,6 +841,7 @@ def check_candidate(bundle, events, legacy_result, output, *, all_v6=False):
         'transition_posts': transition_results,
         'legacy': legacy,
         'v6': v6,
+        'v7': v7,
         'checks': {
             'isolated_runtime': True,
             'health': True,
@@ -823,6 +853,7 @@ def check_candidate(bundle, events, legacy_result, output, *, all_v6=False):
             'conditional_get': True,
             'artifact_unchanged': True,
             'v6_logo_only': True,
+            'v7_changes_marine_only': True,
             'rejected_requests': errors,
         },
         'scope': 'Local WSGI and real rendering; no CDN, TLS, deployment or relay traffic.',

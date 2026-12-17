@@ -28,8 +28,8 @@ def webp_path(payload):
 
 class WebPProtocolTests(unittest.TestCase):
     def candidate(self):
-        self.enterContext(patch.object(protocol, 'SUPPORTED_VERSIONS', ('v1', 'v2', 'v3', 'v4', 'v5', 'v6')))
-        self.enterContext(patch.object(protocol, 'WEBP_VERSIONS', ('v5', 'v6')))
+        self.enterContext(patch.object(protocol, 'SUPPORTED_VERSIONS', ('v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7')))
+        self.enterContext(patch.object(protocol, 'WEBP_VERSIONS', ('v5', 'v6', 'v7')))
 
     def test_normal_distribution_cannot_issue_or_parse_webp_even_for_old_versions(self):
         for version in ('v1', 'v2', 'v3', 'v4', 'v5'):

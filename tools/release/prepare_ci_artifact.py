@@ -265,6 +265,22 @@ def collect(root, candidate_raw, *, gallery_root, render_gallery=False):
         image(row)
     for row in webp.get('v6_receiver_posts', []):
         image(row.get('image'))
+    # v7 (marine warnings redrawn over v6) is checked from schema 9 on.
+    if candidate.get('schema_version', 0) >= 9:
+        true_checks(png, ('v7_changes_marine_only',))
+        true_checks(webp, ('v7_changes_marine_only', 'v7_receiver_w1'))
+        require(
+            png.get('v7', {}).get('posts')
+            and webp.get('v7_receiver_posts')
+            and len(webp.get('v7_corpus', [])) == len(webp.get('v6_corpus', [])),
+            'v7 verification is incomplete',
+        )
+    for row in png.get('v7', {}).get('posts', []):
+        image(row.get('image'))
+    for row in webp.get('v7_corpus', []):
+        image(row)
+    for row in webp.get('v7_receiver_posts', []):
+        image(row.get('image'))
 
     gallery_root = Path(gallery_root)
     gallery_raw = read(gallery_root, 'manifest.json')

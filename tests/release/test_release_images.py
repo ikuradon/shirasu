@@ -156,6 +156,57 @@ class ShownTagTests(unittest.TestCase):
             check.export_machine_tags({'machine_tags_format': '2'})
 
 
+class V7CheckTests(unittest.TestCase):
+    """v7 may differ from v6 on marine images only, and must differ there."""
+
+    def run_check(self, digests):
+        """Run _check_v7 over one v6 post per case; ``digests`` maps each case to its (v6, v7) image."""
+        v6 = {
+            'posts': [
+                {
+                    'case': case,
+                    'number': 1,
+                    'url': check.ORIGIN + '/v6/' + case,
+                    'image': {'sha256': before, 'path': f'images/v6-{case}-01.png'},
+                }
+                for case, (before, _) in digests.items()
+            ]
+        }
+        protocol = ModuleType('protocol')
+        protocol.parse_path = lambda path, keys: path.rsplit('/', 1)[1]
+        protocol.make_path = lambda case, key_id, key, version: f'/{version}/{case}'
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(check, '_request', lambda app, path: {'body': digests[path.rsplit('/', 1)[1]][1].encode()}),
+            patch.object(check, '_png_response', lambda response, size: {'sha256': response['body'].decode()}),
+            patch('builtins.print'),
+        ):
+            return check._check_v7(None, protocol, v6, Path(folder) / 'images')
+
+    def test_only_the_changed_marine_image_is_written(self):
+        with patch.object(Path, 'write_bytes', autospec=True) as write:
+            result = self.run_check({'marine': ('a', 'b'), 'weather': ('c', 'c')})
+        self.assertEqual([call.args[0].name for call in write.call_args_list], ['v7-marine-01.png'])
+        self.assertEqual(
+            [(row['case'], row['image']['changed'], row['image']['path']) for row in result['posts']],
+            [('marine', True, 'images/v7-marine-01.png'), ('weather', False, 'images/v6-weather-01.png')],
+        )
+        self.assertEqual(result['distinct_images'], 2)
+
+    def test_a_changed_non_marine_image_or_an_unchanged_marine_one_fails(self):
+        for digests in ({'marine': ('a', 'b'), 'weather': ('c', 'd')}, {'marine': ('a', 'a'), 'weather': ('c', 'c')}):
+            with (
+                self.subTest(digests=digests),
+                patch.object(Path, 'write_bytes'),
+                self.assertRaisesRegex(ValueError, 'marine images only'),
+            ):
+                self.run_check(digests)
+        check.marine_only(['marine'])
+        for cases in ([], ['marine', 'weather']):
+            with self.subTest(cases=cases), self.assertRaises(ValueError):
+                check.marine_only(cases)
+
+
 class ReleaseImageTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='shirasu-http-release-')

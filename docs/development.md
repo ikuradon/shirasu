@@ -13,7 +13,7 @@
 | 画像URL・ALT | `shirasu/images/protocol.py`、`publication.py`、`alt.py` |
 | 状態CLI・監視・バックアップ・稼働状況の公開 | `shirasu/inspection.py`、`health.py`、`metrics.py`、`backup*.py`、`status_event.py` |
 | 画像HTTP API | `image_service/app.py` |
-| 既存版の描画 | `image_service/render.py`、`render_v2.py`〜`render_v4.py`、`render_v6.py`（v5にロゴ） |
+| 既存版の描画 | `image_service/render.py`、`render_v2.py`〜`render_v4.py`、`render_v6.py`（v5にロゴ）、`render_v7.py`（v6の海上警報を描き直す） |
 | 次の画像デザイン | `image_service/render_preview.py`、`preview_wide_*.py` |
 | 縮尺・地名・ミニマップ | `image_service/preview_scale.py`、`preview_place_labels.py`、`preview_context.py` |
 | 固定データの配置・再加工 | `tools/assets/`、`vendor/` |
@@ -77,7 +77,7 @@ python3.12 -m venv .venv-coverage
 .venv-coverage/bin/coverage report
 ```
 
-`tests/images/test_image_bytes.py`は、公開済みのv1〜v5（PNG）とv5のw1、加えてv6（PNG・w1）が、ギャラリーの代表ケースで
+`tests/images/test_image_bytes.py`は、公開済みのv1〜v5（PNG）とv5のw1、加えてv6・v7（PNG・w1）が、ギャラリーの代表ケースで
 `tests/images/image_bytes_amd64.json`のSHA-256と同じバイトを返すことを確かめます。
 基準は本番の画像サービスと同じamd64で持ちます。arm64では一部の画像のバイトが変わるため、
 CIのamd64ジョブだけが比較を必須にし（`check-images`の`compare-image-bytes`）、arm64の公開ジョブは比較しません。
@@ -112,14 +112,16 @@ PRごとのCIは、v6のバイト比較とHTTPの検証を代表のケース（�
 正式公開のworkflowは全件で行います
 （`check-images`の`full-v6`、テストでは`SHIRASU_ALL_V6_IMAGE_BYTES=1`）。
 
-v7（`render_v7.py`、未登録の作業版）は、取消でない海上警報だけを自分で描き、ほかはv6を呼びます（同じバイト）。
+v7（`render_v7.py`）は、取消でない海上警報だけを自分で描き、ほかはv6を呼びます（同じバイト）。
 海域を警報の種類で色分けし、1つの海域に複数の警報があれば強い方（台風＞暴風＞強風＞風＞うねり＞着氷＞濃霧＞その他）で塗ります。
 広域コードは中の海域ごとに展開するので、v6で地図にできない「広域と中の海域で色が違う」組も描けます。
 URLに発表時刻の違う海上警報の電文があれば、最も新しい発表を今回、それより古いうち最も新しい発表を前回として、
 前回になかった警報（白い太枠・【新】）と今回載らなくなった海域（破線・今回は警報なし）を示します。前回の電文がなければ差は描きません。
 全国分の発表で右欄が収まらないときは、文字を小さく詰めた右欄にし、それでも収まらなければ差のない地図にします（文字の要旨にするのは今回の発表だけでも地図にできないときだけ）。
-v7は`versions.py`・リリースのprofile・`image_bytes_amd64.json`・`PREVIEW_FILES`に入っていないため、テスト
-（`tests/images/test_marine_v7.py`）は`render_v7`を直接呼びます。正式版にするにはオーナーの承認が要ります。
+v7はv6と同じく、リリースのprofileでだけ登録します（`versions.py`はv1〜v4のまま）。バイトの基準はv6の代表ケース、
+取消でない海上警報の電文を含むすべてのケース（電文の内容で選びます）、前回の発表を含むケースで持ち、毎回すべて比べます。リリース検証は、v6で描いた投稿をv7でも描き、
+海上警報以外がv6と同じバイトであることを確かめます。v7・w1を設定した受信機の投稿（海上警報1件）もHTTPの画像まで通します。
+テスト（`tests/images/test_marine_v7.py`）は`render_v7`を直接呼びます。
 
 リリース候補のファイル一覧（`tools/release/layout.py`、`prepare_release_candidate.py`の`MANIFEST_SCHEMA`）は、
 そのschemaで正式版を一度公開したら固定します（`SCHEMA5_*`はimages-v5-r8）。公開済みのschemaの一覧・版の設定を

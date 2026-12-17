@@ -71,6 +71,9 @@ PREVIEW_FILES = (
     'image_service/render_v6.py',
     # The v6 corner logo, at the path render_v6 reads it from (MIT, as LICENSE).
     'assets/brand/watermark-80.png',
+    'image_service/render_v7.py',
+    'image_service/preview_marine_v7.py',
+    'image_service/marine_regions_v7.py',
     'image_service/preview_nankai.py',
     'image_service/preview_cancellation.py',
     'image_service/preview_cancel_scope.py',

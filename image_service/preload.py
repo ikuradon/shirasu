@@ -23,6 +23,7 @@ _FALLBACK = {
     'image_service.render_v4': 'image_service.render_v3',
     'image_service.render_preview': 'image_service.render_v4',
     'image_service.render_v6': 'image_service.render_preview',
+    'image_service.render_v7': 'image_service.render_v6',
 }
 _LOADERS = {
     'image_service.render': (('image_service.render', '_land', ()),),
@@ -49,6 +50,7 @@ _LOADERS = {
         ('image_service.nwp_map', '_positions', ()),
     ),
     'image_service.render_v6': (('image_service.render_v6', '_logo', ()),),
+    'image_service.render_v7': (),
 }
 
 try:
