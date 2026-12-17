@@ -544,6 +544,49 @@ class MarineCollector:
         collected = _unique(pair for row in rows if row['state'] == 'pending' for pair in _row_pairs(row))
         return tuple(pair for pair in collected if pair not in posted and pair[1] not in covered)
 
+    def previous_entries(self, batch):
+        """(nmea, received_ms) of the previous issuance, for an image that shows the difference.
+
+        It is the latest older issue time of the batch's stream, with all its
+        stored messages (not only the pairs a post listed). Empty when a
+        comparison could mislead: an addendum or correction, a round that does
+        not list its whole issuance, a previous time with a correction or with
+        messages still waiting, or no stored message or one that no longer decodes.
+        """
+        if batch.update:
+            return ()
+        with self.connection:
+            current = self.connection.execute(
+                'SELECT * FROM marine_groups WHERE identity = ? AND group_key = ?', (self.identity, batch.group_key)
+            ).fetchone()
+            # Areas left out of a partial list would be drawn as no longer warned.
+            if (
+                current is None
+                or current['information_type'] != 0
+                or {pair for row in self._rows(batch.group_key) for pair in _row_pairs(row)} != set(batch.pairs)
+            ):
+                return ()
+            previous = self.connection.execute(
+                """
+                SELECT * FROM marine_groups WHERE identity = ? AND stream_key = ? AND issued_at < ?
+                ORDER BY issued_at DESC, information_type DESC LIMIT 1
+            """,
+                (self.identity, current['stream_key'], current['issued_at']),
+            ).fetchone()
+            # A correction names only some areas, and one image cannot hold it beside its issue.
+            if previous is None or previous['information_type'] != 0:
+                return ()
+            rows = self._rows(previous['group_key'])
+            # Messages still waiting (an addendum) leave the previous issuance partial.
+            if any(row['state'] != 'done' for row in rows):
+                return ()
+        try:
+            for row in rows:
+                _check_stored(row, previous)
+        except ValueError:
+            return ()
+        return tuple((row['nmea'], row['received_ms']) for row in rows)
+
     def due(self, now):
         now = finite_timestamp(now)
         with self.connection:
