@@ -12,6 +12,11 @@ from shirasu.images.protocol import VERSION, load_keys, make_path, validate_enco
 from shirasu.images.versions import NANKAI_TOPIC_VERSIONS
 
 
+# Renderers that draw the difference from a previous marine issuance in the same URL.
+# Kept here, not in versions.py, so the frozen release profiles need no change.
+MARINE_PREVIOUS_VERSIONS = ('v7',)
+
+
 @dataclass(frozen=True)
 class ImagePublisher:
     base_url: str
@@ -98,6 +103,21 @@ class ImagePublisher:
     @property
     def supports_nankai_topic(self):
         return self.version in NANKAI_TOPIC_VERSIONS
+
+    @property
+    def supports_marine_previous(self):
+        return self.version in MARINE_PREVIOUS_VERSIONS
+
+    def marine_entries(self, current, previous):
+        """``current`` with the previous issuance's entries, or alone when one URL cannot hold both."""
+        if not previous:
+            return current
+        entries = current + previous
+        try:
+            self.url(entries)  # Every protocol limit, checked by building the URL.
+        except ValueError:
+            return current
+        return entries
 
 
 def image_entry(report):

@@ -60,7 +60,12 @@ class GalleryPostPublicationTests(unittest.IsolatedAsyncioTestCase):
             image_inputs[url] = tuple(entries)
             return url
 
-        images = SimpleNamespace(url=Mock(side_effect=image_url), mime='image/png', supports_nankai_topic=nankai_topics)
+        images = SimpleNamespace(
+            url=Mock(side_effect=image_url),
+            mime='image/png',
+            supports_nankai_topic=nankai_topics,
+            supports_marine_previous=False,
+        )
         with Outbox(':memory:', nostr.identity) as outbox:
             self.assertEqual(outbox.connection.execute('PRAGMA database_list').fetchone()[2], '')
             service = main.Service(

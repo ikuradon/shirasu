@@ -244,4 +244,13 @@ def image_alt_text(entries):
                 facts.append(_facts(azarashi.decode(nmea, timestamp=datetime.fromtimestamp(ms / 1000, UTC))))
     except azarashi.AzarashiException as error:
         raise ValueError('Unable to decode image ALT metadata') from error
-    return _describe(facts)
+    return _describe(_current_marine(facts))
+
+
+def _current_marine(facts):
+    """Marine warnings of several issue times: the latest is shown, older ones only mark the difference."""
+    title = _DCR_TITLES[dcr.Marine]
+    if not all(item.title == title and isinstance(item.when, datetime) for item in facts):
+        return facts
+    latest = max(item.when for item in facts)
+    return [item for item in facts if item.when == latest]
