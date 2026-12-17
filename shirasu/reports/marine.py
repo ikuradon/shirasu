@@ -27,8 +27,8 @@ made for the listed pairs only, and the image is left out when its messages
 hold any pair the body does not list.
 """
 
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta, timezone
 import hashlib
 import json
 from typing import NamedTuple
@@ -37,7 +37,7 @@ import azarashi
 from azarashi.reports.dcr import Marine
 
 from shirasu.common import finite_timestamp
-from shirasu.outbox import check_events, report_key
+from shirasu.outbox import MarineState, VolumeRecord, check_events, report_key
 from shirasu.reports.format import marine_pairs, marine_text
 from shirasu.reports.publication import post_message
 from shirasu.reports.tags import report_hashtags
@@ -56,6 +56,11 @@ INFORMATION_TYPES = (0, 1)
 GROUP_STATES = ('active', 'failed')
 # done: closed; its 'shown' column holds the pairs a post actually listed from it.
 REPORT_STATES = ('pending', 'done')
+# The streams whose repeated issuances can go to the channel only (training is channel only already).
+VOLUME_STREAMS = ('1', '2', '3')
+_JST = timezone(timedelta(hours=9))
+# Storm and typhoon: a warning of these added to a region puts an issuance on kind 1.
+_SEVERE_CODES = (22, 23)
 
 
 def _aware(value):
@@ -123,6 +128,59 @@ def marine_message(report, pairs):
     return post_message(text, (report.nmea,), hashtags=report_hashtags(report))
 
 
+def _notable(information_type, pairs, before):
+    """Whether pairs show something ``before`` did not: a correction, a new warning kind or a new storm area."""
+    codes = {code for code, _ in before}
+    return (
+        information_type == 1
+        or any(code != 0 and code not in codes for code, _ in pairs)
+        or any(code in _SEVERE_CODES and (code, region) not in before for code, region in pairs)
+    )
+
+
+def _jst_date(timestamp):
+    return datetime.fromtimestamp(timestamp, _JST).date()
+
+
+def marine_volume(batch, record, *, channel):
+    """Where one round goes (rule M2, docs/design/post-volume.md 2.2) and what it records.
+
+    ``record`` is the stream's MarineState (None when there is none to compare
+    with); ``channel`` tells whether a channel can take the post instead of
+    kind 1. Returns (on kind 1, VolumeRecord); a round of an older issuance
+    records nothing.
+    """
+    stream = str(batch.classification)
+    issued, information, pairs = batch.issued_at, batch.information_type, batch.pairs
+    if record is None:
+        kind1 = True
+        state = MarineState(stream, batch.group_key, issued, information, pairs, True)
+    elif batch.group_key == record.group_key:
+        # An addendum follows its first round, unless that stayed off kind 1 and this one adds something.
+        kind1 = record.kind1 or _notable(information, pairs, record.previous_pairs or ())
+        state = replace(record, pairs=_unique((*record.pairs, *pairs)))
+    elif (issued, information) > (record.issued_at, record.information_type):
+        kind1 = _jst_date(issued) != _jst_date(record.issued_at) or _notable(information, pairs, record.pairs)
+        state = MarineState(stream, batch.group_key, issued, information, pairs, kind1, record.pairs)
+    else:
+        return information == 1 or not channel, VolumeRecord()
+    if not channel:
+        # Everything is on kind 1 then, the first round of this issuance included.
+        kind1, state = True, replace(state, kind1=True)
+    return kind1, VolumeRecord(marine=state)
+
+
+def marine_cancellation(report):
+    """The VolumeRecord of a marine cancellation (information type 2), else None.
+
+    A cancellation is posted on its own; the next issuance of its stream has nothing to compare with.
+    """
+    if not isinstance(report, Marine) or report.information_type_no != 2:
+        return None
+    stream = str(report.report_classification_no)
+    return VolumeRecord(cancelled_stream=stream) if stream in VOLUME_STREAMS else None
+
+
 def image_matches(reports, pairs):
     """Whether an image of these messages would show exactly the listed pairs."""
     return {pair for report in reports for pair in marine_pairs(report)} == set(pairs)
@@ -149,6 +207,9 @@ class MarineBatch:
     # The entries for the image, or none when they would show a pair the post does not list.
     # Decided in due() from the stored pairs, without decoding: a damaged message fails only the summary.
     image_entries: tuple[tuple[str, int], ...] = ()
+    # The issuance, to compare it with the stream's newest posted one (marine_volume).
+    issued_at: float = 0.0
+    information_type: int = 0
 
     def row_pairs(self, row):
         """The listed pairs one saved message of the round holds, for posting it on its own."""
@@ -527,10 +588,16 @@ class MarineCollector:
                     min(row['created_at'] for row in pending),
                     group['deadline'],
                     entries if held == listed else (),
+                    group['issued_at'],
+                    group['information_type'],
                 )
 
-    def complete(self, batch, events, now):
-        """Commit the signed post (events as in outbox.check_events) and close its round in one transaction."""
+    def complete(self, batch, events, now, thread=None, volume=None):
+        """Commit the signed post (events as in outbox.check_events) and close its round in one transaction.
+
+        ``thread`` (outbox.PostThread) and ``volume`` (outbox.VolumeRecord) are
+        recorded only when the post's events are saved.
+        """
         now = finite_timestamp(now)
         events = check_events(batch.key, events)
         with self.connection:
@@ -546,7 +613,7 @@ class MarineCollector:
             if not existing and self.outbox.pending_count() - len(members) >= self.outbox.max_pending:
                 return 'full'
             if not existing:
-                self.outbox.insert_events_in_transaction(events, now)
+                self.outbox.insert_events_in_transaction(events, now, thread, volume)
             self._close(batch.group_key, now, batch.pairs, 'active')
             return 'duplicate' if existing else 'queued'
 

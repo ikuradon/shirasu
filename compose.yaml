@@ -47,6 +47,8 @@ services:
       SHIRASU_STATUS_EVENT: "${SHIRASU_STATUS_EVENT:-}"
       SHIRASU_CHANNEL_ID: "${SHIRASU_CHANNEL_ID:-}"
       SHIRASU_CHANNEL_RELAY: "${SHIRASU_CHANNEL_RELAY:-}"
+      SHIRASU_FOLLOW_UP_REPLIES: "${SHIRASU_FOLLOW_UP_REPLIES:-}"
+      SHIRASU_CHANNEL_ONLY_REPEATS: "${SHIRASU_CHANNEL_ONLY_REPEATS:-}"
     stop_grace_period: 20s
     healthcheck:
       test: ["CMD", "python", "-m", "shirasu", "--health"]

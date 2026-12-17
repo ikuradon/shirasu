@@ -93,9 +93,14 @@ export function presetOf(period) {
 
 // ---- time-lapse ------------------------------------------------------------------
 
-/** One full play of the period takes this long at 1x. */
-export const PLAY_MS = 20000;
-export const SPEEDS = [1, 2, 4];
+/** How fast a time-lapse plays: seconds of the period per second of play, slowest first. */
+export const RATES = [600, 3600, 21600];
+/** The default rate is the slowest one that plays the whole period within this many seconds. */
+const PLAY_WITHIN_S = 30;
+
+export function defaultRate(plan) {
+  return RATES.find((r) => (plan.end - plan.start) / r <= PLAY_WITHIN_S) ?? RATES.at(-1);
+}
 
 /**
  * The posts of a time-lapse in the order they appear: oldest first, ties by id (the list's
@@ -112,9 +117,9 @@ export function playPlan(records, period, now) {
   return { posts, start, end };
 }
 
-/** The play head `ms` later at `speed` (Unix seconds, never past the end): a full play is PLAY_MS / speed. */
-export function advance(plan, at, ms, speed = 1) {
-  return Math.min(plan.end, at + ((plan.end - plan.start) * ms * speed) / PLAY_MS);
+/** The play head `ms` later at `rate` (Unix seconds, never past the end). */
+export function advance(plan, at, ms, rate = RATES[0]) {
+  return Math.min(plan.end, at + (ms / 1000) * rate);
 }
 
 /** How many of the plan's posts have appeared by the play head `t` (posts at t are shown). */
