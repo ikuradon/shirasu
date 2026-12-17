@@ -988,12 +988,12 @@ class Service:
         if batch is not None:
             training = batch.classification == 7
             now = self.clock()
+            entries = self._marine_image_entries(batch)
             self._summarize(
                 self.marine,
                 batch,
                 lambda: marine_summary(batch),
-                # Body, image and area tags show the same pairs: no image if its messages hold others.
-                batch.image_entries,
+                entries,
                 lambda row: marine_message(_saved_report(row), batch.row_pairs(row)),
                 'marine',
                 now,
@@ -1006,6 +1006,23 @@ class Service:
                 ),
                 volume=lambda: self._marine_volume(batch, now),
             )
+
+    def _marine_image_entries(self, batch):
+        """The image shows the body's and area tags' pairs; none if the round's messages hold others.
+
+        An image version that draws the difference also gets the previous issuance's messages.
+        """
+        entries = batch.image_entries
+        if not entries or self.images is None or not self.images.supports_marine_previous:
+            return entries
+        try:
+            return self.images.marine_entries(entries, self.marine.previous_entries(batch))
+        except sqlite3.Error:
+            raise
+        except Exception as error:
+            # The difference is optional; it must never stall publishing.
+            logger.warning('Previous marine issuance unavailable: %s; image without it', type(error).__name__)
+            return entries
 
     async def _send(self, record, event):
         """Send the outbox head once and record the outcome."""
