@@ -20,14 +20,16 @@ const inView = ([x, y]) => x >= 0 && x <= WIDTH && y >= 0 && y <= HEIGHT;
 export class ReportMap {
   /**
    * @param {{svg: SVGSVGElement, base?: string, color: (family: string) => string,
+   *          muted?: (family: string) => boolean,
    *          onSelect: (selection: {key: string, title: string, items: object[]} | null) => void,
    *          onState: (state: 'loading' | 'ready' | 'error') => void,
    *          onDrawn: (result: {choices: object[], drawn: Set<string>, failed: string[]}) => void}} opts
    */
-  constructor({ svg, base = 'map/', color, onSelect, onState, onDrawn }) {
+  constructor({ svg, base = 'map/', color, muted = () => false, onSelect, onState, onDrawn }) {
     this.svg = svg;
     this.base = base;
     this.color = color;
+    this.muted = muted;
     this.onSelect = onSelect;
     this.onState = onState;
     this.onDrawn = onDrawn;
@@ -44,7 +46,7 @@ export class ReportMap {
     this.pointers = new Map();
     svg.setAttribute('viewBox', `0 0 ${WIDTH} ${HEIGHT}`);
     this.g = {};
-    for (const name of ['land', 'outline', 'areas', 'lines', 'points']) {
+    for (const name of ['land', 'outline', 'areas', 'lines', 'latest', 'points']) {
       this.g[name] = el('g', { class: `m-${name}` });
       svg.append(this.g[name]);
     }
@@ -136,8 +138,9 @@ export class ReportMap {
 
   // ---- drawing --------------------------------------------------------------------
   /** Show these posts (already filtered by the page): areas, points and their lists. */
-  show(records, { glow = new Map() } = {}) {
+  show(records, { glow = new Map(), latest = null } = {}) {
     this.records = records;
+    this.latest = latest;  // id of the post whose areas and marks keep a thick edge (the time-lapse's last)
     this.glow = glow;      // id -> ms since the post arrived: its areas and marks glow (style.css)
     if (this.layers.size) this.draw();
   }
@@ -150,6 +153,7 @@ export class ReportMap {
     const lines = [];
     const choices = [];
     const drawn = new Set();      // ids of posts with something on the map
+    const edges = [];             // the latest post's areas again, above everything, edge only
     for (const [key, items] of index) {
       const { record, area } = items[0];
       const f = this.feature(area.system, area.code);
@@ -158,6 +162,7 @@ export class ReportMap {
       const path = el('path', { d: f.path, 'data-key': key });
       const classes = ['area', f.closed ? 'fill' : 'line'];
       if (area.system === 'marine') classes.push('sea');
+      if (this.muted(record.map.family)) classes.push('muted');
       if (record.map.cleared) classes.push('cleared');
       if (record.map.truncated && record.map.byPrefecture) classes.push('approx');
       if (this.selected === key) classes.push('selected');
@@ -165,12 +170,16 @@ export class ReportMap {
       this.glowOn(path, items.map((item) => item.record.id));
       path.style.setProperty('--c', this.color(record.map.family));
       (f.closed ? areas : lines).push([DEPTH[area.system] ?? 2, path]);
+      if (items.some((item) => item.record.id === this.latest)) {
+        edges.push(el('path', { d: f.path, class: f.closed ? 'fill' : 'line', 'data-latest': key }));
+      }
       choices.push({ key, name: f.name, family: record.map.family, count: items.length, latest: record.created_at });
     }
     // Sea areas first, then prefectures, other areas and municipalities; lines on top.
     areas.sort((a, b) => a[0] - b[0]);
     this.g.areas.replaceChildren(...areas.map(([, p]) => p));
     this.g.lines.replaceChildren(...lines.map(([, p]) => p));
+    this.g.latest.replaceChildren(...edges);
     choices.push(...this.drawPoints(drawn));
     this.choices = choices.sort((a, b) => b.latest - a.latest || (a.name < b.name ? -1 : 1));
     if (this.selected) this.select(this.selected, { keep: true });
@@ -208,6 +217,7 @@ export class ReportMap {
         node.style.setProperty('--c', this.color(m.family));
         if (this.selected === key) node.classList.add('selected');
         this.glowOn(node, [r.id]);
+        if (r.id === this.latest) node.classList.add('latest');
         nodes.push(node);
         drawn.add(r.id);
         const c = choices.get(key);

@@ -10,7 +10,7 @@ import { areaNames, loadPost, noteHash, parseTarget, permalinkSearch } from '../
 import { renderMarkdown, repoLinkResolver } from '../js/markdown.js';
 import {
   BOT, CHANNEL, CLOCK_SKEW_SECONDS, STALE_STATUS_SECONDS, STATUS_D, STATUS_KIND,
-  buckets, copyKey, isPost, isRead, isTraining, overallState, parse, postFilter, postKinds, safeImage, statusFrom,
+  buckets, copyKey, isChannelOnly, isPost, isRead, isTraining, overallState, parse, postFilter, postKinds, safeImage, statusFrom,
 } from '../js/model.js';
 import { eventId, verifyEvent, wellFormed } from '../js/verify.js';
 import { schnorr } from '../vendor/noble-secp256k1-3.2.0/index.js';
@@ -172,6 +172,18 @@ test('the machine flag alone also marks a training post, as the receiver decides
   assert.equal(isPost(flagged, CHANNEL_ID), true);
   assert.equal(parse(flagged).training, true);
   assert.equal(isTraining([['l', 'training', 'other'], ['l', 'test', 'shirasu.flag']]), false);
+});
+
+test('a channel-only repeat is shown, and not as training', () => {
+  const [, normal] = events;
+  const flagged = { ...normal, tags: [...normal.tags, ['L', 'shirasu.flag'], ['l', 'channel-only', 'shirasu.flag']] };
+  const repeat = copy(flagged);
+  assert.equal(isChannelOnly(repeat.tags), true);
+  assert.equal(isPost(repeat, CHANNEL_ID), true);
+  assert.equal(isPost(repeat, null), false);
+  assert.equal(parse(repeat).training, false);
+  assert.equal(isPost(copy(flagged, 'cd'.repeat(32)), CHANNEL_ID), false);
+  assert.equal(isChannelOnly([['l', 'channel-only', 'other'], ['t', 'channel-only']]), false);
 });
 
 // ---- status -----------------------------------------------------------------------

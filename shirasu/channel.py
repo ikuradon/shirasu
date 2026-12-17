@@ -2,7 +2,9 @@
 
 A post goes to the channel as a kind 42 copy of its kind 1 event: the same
 content, created_at and tags, after the channel's ``e`` root tag. Normal
-reports go to both kinds; test and training reports only to the channel.
+reports go to both kinds; test and training reports only to the channel, as do
+repeated marine and weather issuances (docs/design/post-volume.md 2章), which
+carry the channel-only flag (CHANNEL_ONLY_TAGS) instead of #訓練.
 Which reports are test or training is read from the decoded messages
 (is_training_report), not from the post's display tags.
 """
@@ -22,6 +24,8 @@ PICTURE = 'https://shirasu.yabu.me/icon-1024.png'
 # The tag every channel-only (test or training) post carries, added to the copy
 # when the post's own footer could not be made; the site reads it.
 TRAINING_TAG = ['t', '訓練']
+# NIP-32 label of a repeat posted to the channel only; the site shows such copies.
+CHANNEL_ONLY_TAGS = (['L', 'shirasu.flag'], ['l', 'channel-only', 'shirasu.flag'])
 # A DCX whose A1 (Message Type) is 0 (Test) but whose CAMF version is unknown or
 # does not match the DCX version: the meaning of A1 is not known there.
 # False posts it as a normal report (kind 1 and the channel); the owner decides.
@@ -149,6 +153,19 @@ def channel_from_settings(values, relay_urls):
     if value is None or not str(value).strip():
         return None
     return Channel(channel_id(str(value).strip()), channel_relay_from_settings(values, relay_urls))
+
+
+def reply_relay_from_settings(values, relay_urls):
+    """The relay hint of a follow-up reply's e tag: the channel's, else SHIRASU_CHANNEL_RELAY when set, else ''.
+
+    Without a channel it is never taken from SHIRASU_RELAY_URLS: the hint is published,
+    and a relay the operator did not name for publication may be a private one.
+    """
+    channel = channel_from_settings(values, relay_urls)
+    if channel is not None:
+        return channel.relay
+    relay = values.get('SHIRASU_CHANNEL_RELAY')
+    return relay_hint(str(relay)) if relay is not None and str(relay).strip() else ''
 
 
 def channel_content(relay_urls):

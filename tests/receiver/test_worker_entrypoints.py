@@ -124,6 +124,9 @@ class MetricsValueTests(TemporaryState):
                     'fallback_reports_total',
                     'discarded_reports_total',
                     'tag_failures_total',
+                    'thread_failures_total',
+                    'volume_failures_total',
+                    'channel_only_reports_total',
                 )
             },
             {
@@ -145,6 +148,9 @@ class MetricsValueTests(TemporaryState):
                 'fallback_reports_total': 0,
                 'discarded_reports_total': 0,
                 'tag_failures_total': 0,
+                'thread_failures_total': 0,
+                'volume_failures_total': 0,
+                'channel_only_reports_total': 0,
             },
         )
         self.assertEqual(

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  ALL, PLAY_MS, REACH, SPAN, STEP, advance, cover, ends, formatPeriod, moveThumb, parsePeriod, playPlan, preset, presetOf,
+  ALL, RATES, REACH, SPAN, STEP, advance, cover, defaultRate, ends, formatPeriod, moveThumb, parsePeriod, playPlan, preset, presetOf,
   readView, resolve, shownBy, sliderMin, thumbs, within, writeView,
 } from '../js/period.js';
 import { TYPES } from '../js/model.js';
@@ -87,21 +87,34 @@ test('a time-lapse plays the period oldest first (ties by id) and stops at its e
   assert.equal(shownBy(plan, NOW - 2 * H - 1), 0);
   assert.equal(shownBy(plan, NOW - 2 * H), 2);
   assert.equal(shownBy(plan, NOW), 3);
-  // At 1x a full play takes PLAY_MS; faster speeds take a fraction; the head never passes the end.
-  assert.equal(advance(plan, plan.start, PLAY_MS / 2), NOW - 3 * H);
-  assert.equal(advance(plan, plan.start, PLAY_MS / 4, 4), NOW);
-  assert.equal(advance(plan, plan.start, PLAY_MS * 10), NOW);
+  // A second of play is `rate` seconds of the period; the head never passes the end.
+  assert.equal(advance(plan, plan.start, 3000, 3600), NOW - 3 * H);
+  assert.equal(advance(plan, plan.start, 1000, 600), plan.start + 600);
+  assert.equal(advance(plan, plan.start, 60000, 21600), NOW);
   // Played in small ticks, every post appears once and in order.
   const seen = [];
   let at = plan.start;
   let count = 0;
   while (at < plan.end) {
-    at = advance(plan, at, 100, 2);
+    at = advance(plan, at, 100, 3600);
     const n = shownBy(plan, at);
     seen.push(...plan.posts.slice(count, n).map((r) => r.id));
     count = n;
   }
   assert.deepEqual(seen, ['a', 'b', 'c']);
+});
+
+test('the default rate is the slowest that plays the whole period within 30 seconds', () => {
+  assert.deepEqual(RATES, [600, 3600, 21600]);
+  const rate = (period, records = [rec('x', H)]) => defaultRate(playPlan(records, period, NOW));
+  assert.equal(rate(preset(1)), 600);
+  assert.equal(rate(preset(6)), 3600);       // 36 s at 10 minutes a second
+  assert.equal(rate(preset(24)), 3600);
+  assert.equal(rate(preset(72)), 21600);     // 72 s at an hour a second
+  assert.equal(rate({ kind: 'last', seconds: 31 * 24 * H }), 21600);   // about two minutes: the fastest there is
+  assert.equal(rate(ALL, [rec('x', 2 * H)]), 600);
+  assert.equal(rate(ALL, [rec('x', 100 * H)]), 21600);
+  assert.equal(rate({ kind: 'last', seconds: 5 * H }), 600);   // exactly 30 s
 });
 
 test('a time-lapse of everything starts just before the first post; a fixed window keeps its ends', () => {

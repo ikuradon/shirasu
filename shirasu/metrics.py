@@ -54,6 +54,9 @@ METRICS = {
     'fallback_reports_total': ('counter', 'Reports or collections published as plain text after a processing error.'),
     'discarded_reports_total': ('counter', 'Reports that could not be published even as plain text.'),
     'tag_failures_total': ('counter', 'Posts published without machine-readable tags after an error making them.'),
+    'thread_failures_total': ('counter', 'Posts published at the top level after an error placing them in a thread.'),
+    'volume_failures_total': ('counter', 'Posts published to kind 1 after an error checking whether they repeat.'),
+    'channel_only_reports_total': ('counter', 'Repeated marine and weather issuances posted to the channel only.'),
     'status_event_published_timestamp_seconds': (
         'gauge',
         'Unix time a relay last accepted the public status event; zero if never.',
@@ -132,6 +135,9 @@ class Collector:
                 'fallback_reports_total': number(state.get('text_fallbacks', 0)),
                 'discarded_reports_total': number(state.get('discarded_reports', 0)),
                 'tag_failures_total': number(state.get('tag_failures', 0)),
+                'thread_failures_total': number(state.get('thread_failures', 0)),
+                'volume_failures_total': number(state.get('volume_failures', 0)),
+                'channel_only_reports_total': number(state.get('channel_only_reports', 0)),
                 'status_event_published_timestamp_seconds': number(state.get('status_event_published', 0)),
                 'status_event_failures_total': number(state.get('status_event_failures', 0)),
             }

@@ -13,12 +13,13 @@ filtered by relays; the longer tags carry the values a map draws.
 from datetime import UTC, datetime
 import json
 import math
+from typing import NamedTuple
 
 from azarashi.definitions.qzss.dcx.ex1_target_area_code import ex1_target_area_code_ja
 from azarashi.reports import dcr, dcx
 
 from shirasu.channel import is_training_report
-from shirasu.outbox import report_key
+from shirasu.outbox import VolumeRecord, report_key
 from shirasu.reports.publication import DCR_TAGS, DCX_TAGS, area_hashtags
 
 
@@ -58,6 +59,10 @@ COORDINATE_PLACES = 4
 AXIS_PLACES = 3
 AZIMUTH_PLACES = 4
 _EX9_PREFECTURE_SHIFT = 17
+# Dw=0: the marine warning of a region is cleared (海上警報解除).
+_MARINE_CLEAR = 0
+# Marine warning codes an addendum must show at the top level: storm and typhoon.
+_MARINE_SEVERE = (22, 23)
 
 
 def geohash(lat, lon, precision):
@@ -433,6 +438,183 @@ def report_prefectures(report):
     else:
         raise ValueError('Unsupported report for machine tags')
     return sorted(int(value.removeprefix('JP-')) for value in tags.labels.get(PREFECTURE, ()))
+
+
+# A weather issuance whose every area was issued this recently is a repeat (docs/design/post-volume.md 2.3).
+WEATHER_REPEAT_SECONDS = 6 * 3600
+
+
+def weather_volume(report, seen, now, *, channel):
+    """Where a weather post goes and what it records: (on kind 1, VolumeRecord), or None if it takes no part.
+
+    Only DCR 10 of classifications 1-3 takes part. ``seen(classification, region,
+    sub_category)`` returns the area's outbox.WeatherSeen or None; ``channel`` tells
+    whether a channel can take the post instead of kind 1. A repeat is an issue
+    (information type 0, warning state 1) whose every area was posted with state 1
+    within WEATHER_REPEAT_SECONDS. A cancellation forgets its areas.
+    """
+    if not isinstance(report, dcr.Weather):
+        return None
+    classification = _int(report.report_classification_no)
+    if classification not in (1, 2, 3):
+        return None
+    areas = tuple(
+        dict.fromkeys(
+            (_int(code), _int(sub))
+            for code, sub in _pairs(
+                report.weather_forecast_regions_raw, report.weather_related_disaster_sub_categories_raw
+            )
+        )
+    )
+    information = _int(report.information_type_no)
+    if not areas or information not in (0, 1, 2):
+        return None
+    if information == 2:
+        return True, VolumeRecord(classification=classification, weather_areas=areas)
+    state = _int(report.weather_warning_state_raw)
+    if state not in (1, 2):
+        return None
+
+    def recent(area):
+        record = seen(classification, *area)
+        return record is not None and record.state == 1 and now - record.seen_at <= WEATHER_REPEAT_SECONDS
+
+    repeat = channel and information == 0 and state == 1 and all(recent(area) for area in areas)
+    return not repeat, VolumeRecord(classification=classification, weather_areas=areas, weather_state=state)
+
+
+class ThreadKeys(NamedTuple):
+    """Where a post stands among follow-ups (docs/design/post-volume.md 1章), from decoded values only.
+
+    ``first`` keys keep the first post under them and ``latest`` keys the newest
+    one. ``replies`` lists the groups of keys to look up, in order: the post
+    replies to the newest root of the first group whose every key is recorded.
+    """
+
+    first: tuple[str, ...] = ()
+    latest: tuple[str, ...] = ()
+    replies: tuple[tuple[str, ...], ...] = ()
+
+
+def _marine_keys(classification, pairs):
+    """The area keys a marine post records (its warnings) and looks up (only when it clears them all)."""
+    classification = _int(classification)
+
+    def key(region):
+        return f'marine-warning:{classification}:{_int(region)}'
+
+    warned = tuple(dict.fromkeys(key(region) for code, region in pairs if _int(code) != _MARINE_CLEAR))
+    cleared = () if warned else tuple(dict.fromkeys(key(region) for _, region in pairs))
+    return warned, cleared
+
+
+def marine_thread_keys(group_key, classification, pairs, update):
+    """A marine issuance's summary listing ``pairs``; ``update`` marks an addendum (F1, then F2)."""
+    group = f'marine-group:{group_key}'
+    warned, cleared = _marine_keys(classification, pairs)
+    replies = []
+    if update and not any(code in _MARINE_SEVERE for code, _ in pairs):
+        replies.append((group,))
+    if cleared:
+        replies.append(cleared)
+    return ThreadKeys((group,), warned, tuple(replies))
+
+
+def typhoon_thread_keys(group_key, update):
+    """A typhoon issuance's summary (F3)."""
+    group = f'typhoon-group:{group_key}'
+    return ThreadKeys((group,), (), ((group,),) if update else ())
+
+
+def nankai_thread_keys(group_key, mode, update):
+    """A Nankai summary (F4): only a complete text is recorded or replies."""
+    if mode != 'complete':
+        return ThreadKeys()
+    group = f'nankai-group:{group_key}'
+    return ThreadKeys((group,), (), ((group,),) if update else ())
+
+
+def _weather_thread_keys(report):
+    state = _int(report.weather_warning_state_raw)
+    classification = _int(report.report_classification_no)
+    keys = tuple(
+        dict.fromkeys(
+            f'weather:{classification}:{_int(code)}:{_int(sub)}'
+            for code, sub in _pairs(
+                report.weather_forecast_regions_raw, report.weather_related_disaster_sub_categories_raw
+            )
+        )
+    )
+    if state == 1:
+        return ThreadKeys(latest=keys)
+    if state == 2 and keys:
+        return ThreadKeys(replies=(keys,))
+    return ThreadKeys()
+
+
+def _jis_element(code):
+    """One usable JIS area of a DCX key, or None for a code the decoder's table cannot place."""
+    if code == 0 or code not in ex1_target_area_code_ja:
+        return None
+    if code % 1000 == 0:
+        number = _prefecture(code // 1000)
+        return None if number is None else f'pref-{number}'
+    return f'city-{code}'
+
+
+def _dcx_area_set(report):
+    """The areas a DCX names, sorted, or () when it names none or one that cannot be used."""
+    camf = report.camf
+    areas: list[str | None] = []
+    if type(report) in (dcx.LAlert, dcx.MTInfo):
+        if getattr(report, 'ignore_ex1', None) is False:
+            areas.append(_jis_element(_int(camf.ex1)))
+    elif getattr(report, 'ignore_ex8_to_ex9', None) is False:
+        mode, bits = _int(camf.ex8), _int(camf.ex9)
+        if mode == 0 and not bits & ((1 << _EX9_PREFECTURE_SHIFT) - 1):
+            areas = [f'pref-{bit + 1}' for bit in range(47) if (bits >> _EX9_PREFECTURE_SHIFT) & (1 << bit)]
+        elif mode == 1:
+            codes = [(bits >> shift) & 0xFFFF for shift in (48, 32, 16, 0)]
+            # A prefecture code is dropped from the tags of this mode: it is not usable here either.
+            areas = [None if code % 1000 == 0 else _jis_element(code) for code in codes if code]
+    usable = [area for area in areas if area is not None]
+    return tuple(sorted(set(usable))) if len(usable) == len(areas) else ()
+
+
+def _dcx_thread_keys(report):
+    camf = report.camf
+    state = _int(camf.a1)
+    # A1 means what it says only with a known CAMF version matching the DCX version.
+    if type(camf.vn) is not int or camf.vn not in (0, 1) or report.dcx_version != camf.vn:
+        return ThreadKeys()
+    if state not in (1, 2, 3):
+        return ThreadKeys()
+    areas = _dcx_area_set(report)
+    if not areas:
+        return ThreadKeys()
+    key = f'dcx:{DCX_TYPES[type(report)]}:{_int(camf.a3)}:{_int(camf.a4)}:{",".join(areas)}'
+    if state == 3:
+        return ThreadKeys(replies=((key,),))
+    return ThreadKeys(latest=(key,))
+
+
+def report_thread_keys(report, *, marine=None):
+    """A report posted on its own (F2, F5, F6); ``marine`` names the pairs a marine message's post lists.
+
+    A cancellation (information type 2) neither replies nor is replied to.
+    """
+    if type(report) in (dcx.JAlert, dcx.LAlert, dcx.MTInfo):
+        return _dcx_thread_keys(report)
+    if not isinstance(report, (dcr.Marine, dcr.Weather)) or report.information_type_no == 2:
+        return ThreadKeys()
+    if isinstance(report, dcr.Weather):
+        return _weather_thread_keys(report)
+    if marine is None:
+        regions = _pairs(report.marine_forecast_regions_raw, report.marine_warning_codes_raw)
+        marine = ((code, region) for region, code in regions)
+    pairs = tuple(marine)
+    warned, cleared = _marine_keys(report.report_classification_no, pairs)
+    return ThreadKeys(latest=warned, replies=(cleared,) if cleared else ())
 
 
 def report_hashtags(report):
