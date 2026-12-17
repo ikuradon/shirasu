@@ -6,9 +6,10 @@ locator moves up for the logo) and the synthetic edges. Releases set
 SHIRASU_ALL_V6_IMAGE_BYTES=1 and compare every v6 image; the baseline always
 holds all of them.
 
-v7 draws marine warnings itself and is v6 for everything else, so its baseline
-holds the same sample, every marine case and issuances with a previous one
-(v7_cases); every run compares all of it.
+v7 draws marine warnings that are not cancellations itself and is v6 for
+everything else, so its baseline holds the same sample, every case with such a
+telegram (picked by what its records decode to) and issuances with a previous
+one (v7_cases); every run compares all of it.
 
 The SHA-256 baseline is recorded on amd64, the architecture of the image
 service in production; arm64 renders some of these images differently.
@@ -36,10 +37,12 @@ import unittest
 
 HAS_RENDERER = all(importlib.util.find_spec(name) for name in ('azarashi', 'matplotlib', 'numpy'))
 if HAS_RENDERER:
+    from azarashi.reports import dcr
+
     from image_service import render, render_preview, render_v2, render_v3, render_v4, render_v6, render_v7
     from shirasu.images.publication import image_entry
     from tests.images.test_image_renderer import TYPHOON, change_fields
-    from tests.images.test_marine_v7 import CURRENT_FRAMES, PREVIOUS_FRAMES, issuance, national, recorded
+    from tests.images.test_marine_v7 import CURRENT_FRAMES, PREVIOUS_FRAMES, decode, issuance, national, recorded
     from tests.qzqsm_samples import decode_reports, manifest
     from tools.preview.gallery_catalog import load_cases
 
@@ -144,10 +147,15 @@ def v6_sample():
     )
 
 
+def _has_marine_warning(records):
+    """Whether any telegram is a marine warning that v7 draws itself (not a cancellation)."""
+    return any(type(report) is dcr.Marine and report.information_type_no in (0, 1) for report in decode(records))
+
+
 def v7_cases(every):
-    """The bundles compared as v7: the v6 sample, every marine case and issuances with a previous one."""
+    """The bundles compared as v7: the v6 sample, every marine warning and issuances with a previous one."""
     sample = set(v6_sample())
-    result = {slug: records for slug, records in every.items() if slug in sample or 'marine' in slug.lower()}
+    result = {slug: records for slug, records in every.items() if slug in sample or _has_marine_warning(records)}
     current, previous = national(30, 30)
     result.update(
         {
