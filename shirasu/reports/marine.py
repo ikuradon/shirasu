@@ -59,8 +59,9 @@ REPORT_STATES = ('pending', 'done')
 # The streams whose repeated issuances can go to the channel only (training is channel only already).
 VOLUME_STREAMS = ('1', '2', '3')
 _JST = timezone(timedelta(hours=9))
-# Storm and typhoon: a warning of these added to a region puts an issuance on kind 1.
-_SEVERE_CODES = (22, 23)
+# A typhoon warning added to a region puts an issuance on kind 1. A storm warning does only when
+# the issuance compared with had none, which makes it a new warning kind.
+_TYPHOON_WARNING = 23
 
 
 def _aware(value):
@@ -129,12 +130,12 @@ def marine_message(report, pairs):
 
 
 def _notable(information_type, pairs, before):
-    """Whether pairs show something ``before`` did not: a correction, a new warning kind or a new storm area."""
+    """Whether pairs show something ``before`` did not: a correction, a new warning kind or a new typhoon area."""
     codes = {code for code, _ in before}
     return (
         information_type == 1
         or any(code != 0 and code not in codes for code, _ in pairs)
-        or any(code in _SEVERE_CODES and (code, region) not in before for code, region in pairs)
+        or any(code == _TYPHOON_WARNING and (code, region) not in before for code, region in pairs)
     )
 
 
