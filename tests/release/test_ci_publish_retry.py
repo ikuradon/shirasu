@@ -74,6 +74,50 @@ class ErrorMessageTests(Commands):
                 self.assertNotIn(secret, message)
                 self.assertIn('[redacted]', message)
 
+    def test_credential_named_fields_are_redacted(self):
+        for stderr in (
+            '{"token":"opaque-value"}',
+            '{"access_token": "opaque-value", "expires_in": 300}',
+            '{"refresh_token":"opaque-value"}',
+            '{"identitytoken":"opaque-value"}',
+            '{"registrytoken":"opaque-value"}',
+            '{"auth":"opaque-value"}',
+            '{"password":"with \\" quote opaque-value"}',
+            "{'secret': 'opaque-value'}",
+            'body "{\\"token\\":\\"opaque-value\\"}"',
+            'token=opaque-value&x=1',
+            'password=opaque-value',
+            'passwd: opaque-value',
+            'error: secret: opaque-value',
+            'signature = "opaque-value"',
+            'API key: opaque-value',
+            'api_key=opaque-value',
+            'X-Registry-Auth: opaque-value',
+            'Set-Cookie: session=opaque-value; Path=/',
+            'bearer: opaque-value',
+            'Bearer "opaque-value"',
+            'invalid token: opaque-value-123',
+        ):
+            with self.subTest(stderr=stderr):
+                message = self.failure(stderr)
+                self.assertNotIn('opaque-value', message)
+                self.assertIn('[redacted]', message)
+
+    def test_ordinary_diagnostics_stay_readable(self):
+        for stderr in (
+            'unauthorized: authentication required',
+            'denied: permission_denied: write_package',
+            'error from registry: unauthenticated: User cannot be authenticated with the token provided.',
+            'failed to authorize: failed to fetch oauth token: unexpected status from GET request',
+            'failed to fetch anonymous token: EOF',
+            'failed to fetch oauth token: 403 Forbidden',
+            'Get "https://ghcr.io/token": dial tcp: i/o timeout',
+            'Www-Authenticate: Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:a/b:pull"',
+            'latest: digest: sha256:' + 'a' * 64 + ' size: 1234',
+        ):
+            with self.subTest(stderr=stderr):
+                self.assertEqual(self.failure(stderr), 'docker push failed (exit 1)\n| ' + stderr)
+
     def test_output_cannot_start_a_workflow_command_or_carry_control_characters(self):
         stderr = '::error::a\n  ::add-mask::b\r::warning::c\x1b[31m\x07\u2028::d\nx ##[group]e ###[f'
         message = self.failure(stderr)
@@ -161,6 +205,28 @@ class RetryTests(Commands):
             with self.assertRaisesRegex(publish.CommandError, 'budget is used up'):
                 publish.transfer(PUSH)
         self.assertLessEqual(clock[0], publish.TRANSFER_BUDGET_SECONDS)
+
+    def test_the_pull_after_a_push_is_retried(self):
+        self.process.side_effect = [
+            done(),
+            done(0, 'digest: ' + DIGEST),
+            done(0, 'linux/arm64'),
+            done(1, '', 'EOF'),
+            done(),
+            done(0, IMAGE),
+        ]
+        self.assertEqual(publish.push_image(IMAGE, NAME, 'a')['reference'], NAME + '@' + DIGEST)
+        pulls = [call.args[0] for call in self.process.call_args_list if call.args[0][1] == 'pull']
+        self.assertEqual(pulls, [['docker', 'pull', '--platform', 'linux/arm64', NAME + '@' + DIGEST]] * 2)
+
+    def test_the_bootstrap_push_is_retried(self):
+        public = {'visibility': 'public', 'repository': {'full_name': 'Example/Shirasu'}}
+        self.process.side_effect = [done(), done(1, '', 'EOF'), done()]
+        with patch.object(publish, 'api', side_effect=[None, public, public]):
+            publish.ensure_public('Example/Shirasu', 'User', 'shirasu-images', '123-1')
+        commands = [call.args[0] for call in self.process.call_args_list]
+        self.assertEqual([command[1] for command in commands], ['build', 'push', 'push'])
+        self.assertEqual(commands[1], commands[2])
 
     def test_tag_inspect_build_and_upload_are_not_retried(self):
         for arguments in (

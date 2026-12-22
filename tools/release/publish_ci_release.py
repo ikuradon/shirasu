@@ -45,15 +45,41 @@ TRANSFER_ATTEMPT_SECONDS = 180
 TRANSFER_BUDGET_SECONDS = 600
 transfer_seconds_used = 0.0
 
+# A credential-named key and its value: JSON, key=value or key: value. The key must
+# end in one of these words, so "unauthorized:" or "authentication" do not match.
+CREDENTIAL_FIELD = re.compile(
+    r"""(?i)(?<![\w./-])(?P<quote>\\*["'])?"""
+    r"""[\w.-]*?(?:token|password|passwd|secret|auth|signature|api[_ -]?key|cookie)s?"""
+    r"""(?(quote)(?P=quote))[ \t]*(?P<separator>[:=])[ \t]*"""
+    r"""(?:(?P<open>\\+["'])(?P<escaped>[^"'\\\n]+)"""
+    r"""|(?P<double>")(?P<in_double>(?:\\.|[^"\\\n])+)"""
+    r"""|(?P<single>')(?P<in_single>[^'\n]+)"""
+    r"""|(?!\[redacted\])(?P<bare>[^\s"',;&}\]\\]+))"""
+)
+
+
+def redact_field(match):
+    value = match.group('escaped') or match.group('in_double') or match.group('in_single') or match.group('bare')
+    # "failed to fetch oauth token: EOF" is a sentence, not a field: keep its
+    # next word unless that looks like a credential.
+    in_sentence = re.search(r'[A-Za-z][ \t]+$', match.string[max(0, match.start() - 20) : match.start()])
+    opaque = len(value) >= 8 and re.search(r'\d', value) and re.search(r'[A-Za-z]', value)
+    prose = match.group('bare') and match.group('separator') == ':' and not match.group('quote') and in_sentence
+    if prose and not opaque:
+        return match.group()
+    return match.group()[: -len(value)] + '[redacted]'
+
+
 # The Actions logs are public. Applied in this order to a command's stderr.
 SECRET_PATTERNS = (
     (re.compile(r'(?i)(authorization["\']?[ \t]*[:=])[^\n]*'), r'\1 [redacted]'),
-    (re.compile(r'(?i)\b(bearer|basic)([ \t]+)(?!realm=)[^\s"\',]+'), r'\1\2[redacted]'),
+    (re.compile(r'(?i)\b(bearer|basic)((?:[ \t]*[:=][ \t]*|[ \t]+)["\']?)(?!realm=)[^\s"\',]+'), r'\1\2[redacted]'),
     (re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://)[^\s/?#"\']*@'), r'\1[redacted]@'),
     # Signed upload and blob URLs carry their credential in the query string.
     (re.compile(r'(/[^\s?"\'<>]*)\?[^\s"\'<>]+'), r'\1?[redacted]'),
     (re.compile(r'eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*){2,4}'), '[redacted]'),
     (re.compile(r'(?:gh[pousr]_|github_pat_)[A-Za-z0-9_.-]+'), '[redacted]'),
+    (CREDENTIAL_FIELD, redact_field),
 )
 TERMINAL_ESCAPE = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 UNPRINTABLE = re.compile(r'[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]')
