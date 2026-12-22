@@ -37,16 +37,137 @@ from tools.release.restore_release_candidate import extract_app, validate_receip
 
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
 
+# Only docker push and pull are retried: one first try plus one per delay.
+TRANSFER_DELAYS = (5, 15)
+TRANSFER_ATTEMPT_SECONDS = 180
+# Shared by every push and pull of one process, so that the worst case stays
+# inside the job's timeout-minutes (release 45, restore 15) however many fail.
+TRANSFER_BUDGET_SECONDS = 600
+transfer_seconds_used = 0.0
+
+# A credential-named key and its value: JSON, key=value or key: value. The key must
+# end in one of these words, so "unauthorized:" or "authentication" do not match.
+CREDENTIAL_FIELD = re.compile(
+    r"""(?i)(?<![\w./-])(?P<quote>\\*["'])?"""
+    r"""[\w.-]*?(?:token|password|passwd|secret|auth|signature|api[_ -]?key|cookie)s?"""
+    r"""(?(quote)(?P=quote))[ \t]*(?P<separator>[:=])[ \t]*"""
+    r"""(?:(?P<open>\\+["'])(?P<escaped>[^"'\\\n]+)"""
+    r"""|(?P<double>")(?P<in_double>(?:\\.|[^"\\\n])+)"""
+    r"""|(?P<single>')(?P<in_single>[^'\n]+)"""
+    r"""|(?!\[redacted\])(?P<bare>[^\s"',;&}\]\\]+))"""
+)
+
+
+def redact_field(match):
+    value = match.group('escaped') or match.group('in_double') or match.group('in_single') or match.group('bare')
+    # "failed to fetch oauth token: EOF" is a sentence, not a field: keep its
+    # next word unless that looks like a credential.
+    in_sentence = re.search(r'[A-Za-z][ \t]+$', match.string[max(0, match.start() - 20) : match.start()])
+    opaque = len(value) >= 8 and re.search(r'\d', value) and re.search(r'[A-Za-z]', value)
+    prose = match.group('bare') and match.group('separator') == ':' and not match.group('quote') and in_sentence
+    if prose and not opaque:
+        return match.group()
+    return match.group()[: -len(value)] + '[redacted]'
+
+
+# The Actions logs are public. Applied in this order to a command's stderr.
+SECRET_PATTERNS = (
+    (re.compile(r'(?i)(authorization["\']?[ \t]*[:=])[^\n]*'), r'\1 [redacted]'),
+    (re.compile(r'(?i)\b(bearer|basic)((?:[ \t]*[:=][ \t]*|[ \t]+)["\']?)(?!realm=)[^\s"\',]+'), r'\1\2[redacted]'),
+    (re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://)[^\s/?#"\']*@'), r'\1[redacted]@'),
+    # Signed upload and blob URLs carry their credential in the query string.
+    (re.compile(r'(/[^\s?"\'<>]*)\?[^\s"\'<>]+'), r'\1?[redacted]'),
+    (re.compile(r'eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*){2,4}'), '[redacted]'),
+    (re.compile(r'(?:gh[pousr]_|github_pat_)[A-Za-z0-9_.-]+'), '[redacted]'),
+    (CREDENTIAL_FIELD, redact_field),
+)
+TERMINAL_ESCAPE = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+UNPRINTABLE = re.compile(r'[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]')
+MAX_ERROR_CHARACTERS = 4000
+
+
+class CommandError(ValueError):
+    """A command started by run() failed; its message is safe for public logs."""
+
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
 
 
-def run(arguments, *, input=None, cwd=None):
-    result = subprocess.run(arguments, input=input, cwd=cwd, text=True, capture_output=True, timeout=900, check=False)
-    require(result.returncode == 0, arguments[0] + ' failed; release was not completed')
+def operation(arguments):
+    """Name the command without any of its arguments, for example "docker push"."""
+    words = list(arguments[1:])
+    while words and words[0].startswith('-'):
+        if words.pop(0) in ('--config', '--context', '-c', '--host', '-H', '--log-level', '-l'):
+            del words[:1]
+    return ' '.join([arguments[0], *words[: 2 if words[:1] in (['image'], ['release']) else 1]])
+
+
+def public_error(stderr):
+    """Redact, bound and quote stderr so that it can be shown in a public Actions log."""
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode(errors='replace')
+    # Remove invisible characters first; they must not split a credential.
+    text = TERMINAL_ESCAPE.sub('', stderr or '').replace('\r', '\n')
+    text = UNPRINTABLE.sub('', text)
+    for name in ('GH_TOKEN', 'GITHUB_TOKEN'):
+        if os.environ.get(name):
+            text = text.replace(os.environ[name], '[redacted]')
+    for pattern, replacement in SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    # Truncate only after redacting, so no part of a credential can remain.
+    text = text.strip()[-MAX_ERROR_CHARACTERS:]
+    # A prefix on every line and no "##[" means no Actions workflow command.
+    return ''.join('\n| ' + line.replace('##[', '## [') for line in text.split('\n') if line.strip())
+
+
+def run(arguments, *, input=None, cwd=None, timeout=900):
+    try:
+        result = subprocess.run(
+            arguments,
+            input=input,
+            cwd=cwd,
+            text=True,
+            errors='replace',
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        # The original exception would print the whole argument list.
+        message = f'{operation(arguments)} timed out after {timeout:.0f} s'
+        raise CommandError(message + public_error(error.stderr)) from None
+    if result.returncode != 0:
+        message = f'{operation(arguments)} failed (exit {result.returncode})'
+        raise CommandError(message + public_error(result.stderr))
     return result.stdout
+
+
+def transfer(arguments):
+    """Run a docker push or pull, retrying failures; return the successful output."""
+    global transfer_seconds_used
+    name, attempts, made, failure = operation(arguments), len(TRANSFER_DELAYS) + 1, 0, None
+    while made < attempts:
+        left = TRANSFER_BUDGET_SECONDS - transfer_seconds_used
+        delay = TRANSFER_DELAYS[made - 1] if made else 0
+        if left <= delay:
+            break
+        if delay:
+            time.sleep(delay)
+            transfer_seconds_used += delay
+        made += 1
+        started = time.monotonic()
+        try:
+            return run(arguments, timeout=min(TRANSFER_ATTEMPT_SECONDS, left - delay))
+        except CommandError as error:
+            failure = error
+            print(f'{name} attempt {made}/{attempts} failed: {error}', file=sys.stderr)
+        finally:
+            transfer_seconds_used += time.monotonic() - started
+    if failure is None:
+        raise CommandError(f'{name} was not started: the {TRANSFER_BUDGET_SECONDS} s push/pull budget is used up')
+    raise CommandError(f'{name} failed after {made} of {attempts} attempts. Last error: {failure}')
 
 
 def api(path, *, method='GET', body=None, missing=False):
@@ -113,7 +234,7 @@ def ensure_public(repository, owner_type, package, run_id):
                 'FROM scratch\nLABEL org.opencontainers.image.source="https://github.com/' + repository + '"\n'
             )
             run(['docker', 'build', '--network', 'none', '--tag', bootstrap, directory])
-        run(['docker', 'push', bootstrap])
+        transfer(['docker', 'push', bootstrap])
         # A just-created package may not appear immediately in the Packages API.
         # Only an actual 404 can be retried; permission failures still stop here.
         for attempt in range(5):
@@ -153,12 +274,12 @@ def require_unused_image_tag(repository, owner_type, package, tag):
 def push_image(image_id, name, tag):
     reference = name + ':' + tag
     run(['docker', 'tag', image_id, reference])
-    pushed = run(['docker', 'push', reference])
+    pushed = transfer(['docker', 'push', reference])
     matches = re.findall(r'digest:\s*(sha256:[0-9a-f]{64})', pushed)
     require(len(set(matches)) == 1, 'Registry did not return one image digest')
     pinned = name + '@' + matches[0]
     platform = run(['docker', 'image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', image_id]).strip()
-    run(['docker', 'pull', '--platform', platform, pinned])
+    transfer(['docker', 'pull', '--platform', platform, pinned])
     require(
         run(['docker', 'image', 'inspect', '--format', '{{.Id}}', pinned]).strip() == image_id,
         'Pulled registry image differs from the tested image',

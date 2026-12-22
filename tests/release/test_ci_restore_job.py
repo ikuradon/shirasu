@@ -306,7 +306,7 @@ class AnonymousPullTests(unittest.TestCase):
         image = {'reference': 'ghcr.io/example/shirasu-images@sha256:' + 'a' * 64, 'image_id': IDS['renderer']}
         paths = []
 
-        def run(command):
+        def run(command, **kwargs):
             if command[1] == '--config':
                 directory = Path(command[2])
                 self.assertTrue(directory.is_dir())
