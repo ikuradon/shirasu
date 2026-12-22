@@ -152,14 +152,25 @@ class MarineRuleTests(VolumeCase):
         self.round(marine((WIND, WEST)))
         self.assertEqual(self.round(marine((WIND, WEST), (FOG, SOUTH), issue=1)), 'kind1')
 
-    def test_a_storm_or_typhoon_added_to_a_region_goes_to_kind1(self):
-        for first, code in ((0, STORM), (10, TYPHOON_WARNING)):
-            with self.subTest(code=code):
-                self.outbox.connection.execute('DELETE FROM marine_volume')
-                self.outbox.connection.commit()
-                self.round(marine((code, WEST), issue=first))
-                self.assertEqual(self.round(marine((code, WEST), issue=first + 1)), 'channel')
-                self.assertEqual(self.round(marine((code, WEST), (code, SOUTH), issue=first + 2)), 'kind1')
+    def test_a_storm_spreading_while_one_stands_goes_to_the_channel_only(self):
+        self.round(marine((STORM, WEST)))
+        ((_, copy),) = self.summarize(marine((STORM, WEST), (STORM, SOUTH), issue=1))
+        self.assertEqual(copy.kind().as_u16(), 42)
+        self.assertIn(FLAG, vectors(copy))
+
+    def test_a_storm_that_newly_appears_goes_to_kind1(self):
+        self.round(marine((WIND, WEST)))
+        self.assertEqual(self.round(marine((WIND, WEST), (STORM, WEST), issue=1)), 'kind1')
+
+    def test_a_storm_that_returns_after_ending_goes_to_kind1(self):
+        self.round(marine((WIND, WEST), (STORM, SOUTH)))
+        self.assertEqual(self.round(marine((WIND, WEST), issue=1)), 'channel')
+        self.assertEqual(self.round(marine((WIND, WEST), (STORM, SOUTH), issue=2)), 'kind1')
+
+    def test_a_typhoon_warning_added_to_a_region_goes_to_kind1(self):
+        self.round(marine((TYPHOON_WARNING, WEST)))
+        self.assertEqual(self.round(marine((TYPHOON_WARNING, WEST), issue=1)), 'channel')
+        self.assertEqual(self.round(marine((TYPHOON_WARNING, WEST), (TYPHOON_WARNING, SOUTH), issue=2)), 'kind1')
 
     def test_an_all_clear_is_neither_a_new_kind_nor_a_new_storm_area(self):
         self.round(marine((WIND, WEST), (STORM, SOUTH)))
@@ -196,6 +207,11 @@ class MarineRuleTests(VolumeCase):
         self.assertEqual(self.destination(added), 'kind1')
         self.assertIsNone(reply_root(added[0][1]))  # The issuance has no kind 1 post to reply to.
         self.assertEqual(self.rows('marine_volume')[0]['kind1'], 0)
+
+    def test_a_storm_spreading_in_an_addendum_of_a_channel_only_issuance_stays_there(self):
+        self.round(marine((STORM, WEST)))
+        self.assertEqual(self.round(marine((STORM, WEST), issue=1)), 'channel')
+        self.assertEqual(self.round(marine((STORM, SOUTH), issue=1, index=1)), 'channel')
 
     def test_an_older_issuance_goes_to_the_channel_unless_it_corrects_and_changes_no_record(self):
         self.round(marine((WIND, WEST), issue=5))
