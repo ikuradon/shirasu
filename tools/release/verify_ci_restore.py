@@ -68,7 +68,7 @@ def verify_anonymous_pull(images, platforms):
     """Prove the fixed public images can be pulled with an empty client config."""
     with tempfile.TemporaryDirectory(prefix='shirasu-anonymous-ghcr-') as directory:
         for role, image in images.items():
-            publication.run(
+            publication.transfer(
                 ['docker', '--config', directory, 'pull', '--platform', platforms[role], image['reference']]
             )
             actual = publication.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', image['reference']]).strip()
